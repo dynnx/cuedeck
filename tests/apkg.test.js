@@ -48,16 +48,16 @@ test('buildApkg writes a valid schema-11 collection with media', async () => {
   assert.ok(notes[0][1].includes('\x1f'));
   // Fields in the documented order; new fields filled.
   const basic = notes.find((n) => n[3] === 1733580000101)[1].split('\x1f');
-  assert.equal(basic.length, 8);
-  assert.deepEqual(basic.slice(0, 5), ['What do mitochondria make?', 'ATP', 'Energy', 'The cell\'s energy currency.', 'Mitochondria make ATP.']);
-  assert.match(basic[5], /^<img src="cuedeck-/);
-  assert.equal(basic[7], 'yt:abcdefghijk@65-95');
+  assert.equal(basic.length, 9);
+  assert.deepEqual(basic.slice(0, 6), ['What do mitochondria make?', 'ATP', 'Energy', 'The cell\'s energy currency.', '', 'Mitochondria make ATP.']);
+  assert.match(basic[6], /^<img src="cuedeck-/);
+  assert.equal(basic[8], 'yt:abcdefghijk@65-95');
   const clozeFlds = notes.find((n) => n[3] === 1733580000103)[1].split('\x1f');
-  assert.equal(clozeFlds.length, 7);
+  assert.equal(clozeFlds.length, 8);
   for (const m of Object.values(models)) {
     assert.match(m.css, /^\/\* cuedeck-template /);
     assert.deepEqual(m.flds.map((f) => f.ord), m.flds.map((_, i) => i));
   }
-  assert.deepEqual(models[1733580000103].flds.map((f) => f.name), ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(models[1733580000103].flds.map((f) => f.name), ['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
   assert.match(notes[0][2], / cuedeck biology /);
 });

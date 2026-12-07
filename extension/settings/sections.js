@@ -295,6 +295,8 @@ export function cardsSection(ctx) {
     row(ctx, 'Level', selectEl([['auto', 'Any'], ['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']], g.difficulty, (v) => set('difficulty', v), { 'aria-label': 'Level' })),
     row(ctx, g.mode === 'language' ? 'Explain in' : 'Card language', selectEl(LANGUAGES.map((l) => [l, l === 'auto' ? (g.mode === 'language' ? 'English' : 'Same as the video') : l]), g.language, (v) => set('language', v), { 'aria-label': 'Card language' })),
     switchRow(ctx, 'Add a short explanation or example', g.includeExtra, (v) => set('includeExtra', v), 'Goes in the card\'s Extra field, shown after the answer.'),
+    row(ctx, 'Diagrams', segmented([['off', 'Off'], ['auto', 'When useful'], ['more', 'Often']], g.visuals || 'auto', (v) => set('visuals', v), { label: 'Diagrams' }),
+      { wide: true, sub: ctx.settings?.provider === 'builtin' ? 'Chrome built-in AI is too small to draw them; other AI services can.' : 'Bar and line charts, graphs of functions, flows, cycles, timelines, trees and Venn diagrams, drawn on the back of the card. Numbers come only from the video.' }),
     row(ctx, 'Section length', selectEl([['0', 'Automatic'], ['2', '2 min'], ['5', '5 min'], ['10', '10 min'], ['20', '20 min'], ['40', '40 min']], String(g.sectionMinutes || 0), (v) => set('sectionMinutes', +v), { 'aria-label': 'Section length' }),
       { sub: 'The transcript is sent in sections. Smaller sections give more detailed cards.' }),
     row(ctx, g.mode === 'custom' ? 'Your instructions' : 'Extra instructions', h('textarea', { rows: 3, value: g.instructions || '', 'aria-label': 'Instructions',
@@ -373,7 +375,9 @@ export function liveSection(ctx) {
   return [card(heading(ctx, 'Live mode'),
     row(ctx, 'Make cards as I watch: every', selectEl([['1', '1 minute'], ['2', '2 minutes'], ['3', '3 minutes'], ['5', '5 minutes'], ['10', '10 minutes']], String(ctx.settings.live.everyMinutes),
       (v) => ctx.save((x) => { x.live.everyMinutes = +v; }), { 'aria-label': 'Live interval' }),
-    { sub: 'Turn live mode on in the panel\'s Create tab. Each batch covers the minutes you just watched.' }))];
+    { sub: 'Turn live mode on in the panel\'s Create tab. Each batch covers the minutes you just watched.' }),
+    switchRow(ctx, 'Pause and quiz me after each batch', !!ctx.settings.live.quiz, (v) => ctx.save((x) => { x.live.quiz = v; }),
+      'Up to 3 questions on what you just watched, then the video plays on. Answering questions while you watch helps you remember more.'))];
 }
 
 export function themeRow(ctx) {

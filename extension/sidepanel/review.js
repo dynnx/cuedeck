@@ -3,6 +3,7 @@
 // answer, then the answer with a gentle comparison, the extra and the transcript context.
 import { h, icon } from './ui.js';
 import { sanitizeHtml, stripHtml, fmtTime } from '../lib/util.js';
+import { renderVisual } from '../lib/visuals.js';
 
 const CLOZE = /\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g;
 function clozeFront(text) {
@@ -47,7 +48,7 @@ export function compareAnswer(typed, answer) {
   return { level: 'different', label: 'Different' };
 }
 
-export function openReview(app, cards) {
+export function openReview(app, cards, { title = 'Review', onClose } = {}) {
   if (!cards.length) return;
   const design = app.settings?.design || {};
   const recall = design.recall || 'tap'; // 'off' | 'tap' | 'always'
@@ -65,7 +66,7 @@ export function openReview(app, cards) {
   const bar = h('div', { class: 'rv-bar' });
   const overlay = h('div', { class: 'review', role: 'dialog', 'aria-label': 'Review' },
     h('div', { class: 'rv-head' },
-      h('span', { class: 'rv-title' }, 'Review'),
+      h('span', { class: 'rv-title' }, title),
       h('div', { class: 'rv-progress', 'aria-hidden': 'true' }, bar),
       count,
       h('button', { class: 'icon-btn', title: 'Close (Esc)', onclick: close }, icon('x'))),
@@ -132,6 +133,7 @@ export function openReview(app, cards) {
       }
       if (hint && hintOpen) card.append(h('div', { class: 'rv-hint quiet', html: sanitizeHtml(hint) }));
       if (c.extra) card.append(h('div', { class: 'rv-extra', html: sanitizeHtml(c.extra) }));
+      if (c.visual) { const html = renderVisual(c.visual); if (html) { const d = h('div', { class: 'rv-fig' }); d.innerHTML = html; card.append(d); } }
       if (c.image) card.append(h('img', { class: 'rv-img', src: c.image, alt: '' }));
       if (c.audio) card.append(h('audio', { src: c.audio, controls: true, autoplay: true }));
       const ctx = (c.context || '').trim();
@@ -162,7 +164,7 @@ export function openReview(app, cards) {
     else if (shown && e.key === '1') doAgain();
     else if (shown && (e.key === '2' || e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); good(); }
   }
-  function close() { document.removeEventListener('keydown', key); overlay.remove(); }
+  function close() { document.removeEventListener('keydown', key); overlay.remove(); onClose?.(); }
   document.addEventListener('keydown', key);
   document.body.append(overlay);
   draw();

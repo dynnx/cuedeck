@@ -12,7 +12,7 @@ It is free and open source (MIT). It isn't on the Chrome Web Store; you load it 
 4. Click **Load unpacked** and choose the `extension` folder inside it.
 5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
 
-To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.1.0.zip`. They unzip it and load that folder the same way.
+To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.2.0.zip`. They unzip it and load that folder the same way.
 
 ## Pick an AI service (once)
 
@@ -45,7 +45,9 @@ Click **Test** to check the connection. Keys are stored only on this computer.
 - **Quick recap**: a few cards for the most important points.
 - **Custom**: your own instructions.
 
-Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways**. You can also choose the card language, a time range, and how many cards: Light, Normal, Dense, Auto, or an exact number.
+Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways**.
+
+**Diagrams.** When a picture makes an answer easier to understand, the card gets one on its back: a bar or line chart, a graph of a function, a flow, a cycle, a timeline, a tree, a Venn diagram, or parts of a whole. The AI describes the diagram as data and CueDeck draws it, so the numbers come only from the video and it works in Anki on every device, in light and night mode. Choose **Off**, **When useful** or **Often**. Any card's ⋯ menu can add or redo a diagram. Diagrams need a cloud AI service or a larger local model; Chrome's built-in AI is too small for them. You can also choose the card language, a time range, and how many cards: Light, Normal, Dense, Auto, or an exact number.
 
 ### Other features
 
@@ -53,6 +55,9 @@ Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways
 - **Live mode.** Makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
 - **Card tools.** Each card has a time link that jumps the video to that moment. Its ⋯ menu can capture the video frame as an image, record an audio clip, rewrite the card (simpler, harder, split, fix, cloze, reverse, add an example), duplicate it or delete it. **Cmd/Ctrl+Shift+C** turns selected text into a cloze.
 - **Review.** A quick quiz mode inside the panel, before you send cards to Anki.
+- **Card checks.** Cards that break the flashcard rules get a short note with a one-click fix: long answers, yes/no questions, lists to recite, cards that say "in the video", clozes that hide most of the sentence.
+- **Quiz while you watch.** With Live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
+- **Study notes.** Export a printable page of the video's cards, by section, with key terms, diagrams and links back to each moment. **Test yourself** hides the answers until you click them.
 - **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.
 - **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Quizlet or Knowt, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
 - **Right-click menu.** Make flashcards from selected text on any web page, or from the video under the cursor.

@@ -2,8 +2,10 @@ import { h, icon, menu, toast, errorText, download, confirmDialog, select, trapT
 import { fmtTime, uid, sanitizeHtml, stripHtml } from '../lib/util.js';
 import { addCards as ankiAdd, openDeckInBrowser } from '../lib/anki-connect.js';
 import { buildApkg } from '../lib/apkg.js';
-import { toAnkiTsv, toTwoColumn, toMarkdown, toJson, safeFileName } from '../lib/exporters.js';
+import { toAnkiTsv, toTwoColumn, toMarkdown, toJson, safeFileName, toStudyNotes } from '../lib/exporters.js';
 import { clozeNumbers } from '../lib/anki-notes.js';
+import { renderVisual, VISUAL_LABELS } from '../lib/visuals.js';
+import { cardIssues } from '../lib/quality.js';
 import * as prompts from '../lib/prompts.js';
 import { openReview } from './review.js';
 
@@ -11,7 +13,7 @@ const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
 // Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
 // Listed in this order; type changes last.
 const REWRITE_LABEL = {
-  fix: 'Improve wording', simpler: 'Make easier', harder: 'Make deeper', hint: 'Add a hint', example: 'Add an example',
+  fix: 'Improve wording', simpler: 'Make easier', harder: 'Make deeper', hint: 'Add a hint', example: 'Add an example', visual: 'Add a diagram',
   split: 'Split into smaller cards', cloze: 'Turn into cloze', reverse: 'Make it work both ways',
 };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -87,10 +89,12 @@ function exportBar(app) {
   const connect = a.method === 'connect';
   const sendBtn = h('button', { class: 'btn primary', onclick: () => (connect ? sendToAnki(app, sendBtn) : downloadApkg(app)) },
     icon(connect ? 'send' : 'download', 15), h('span', {}, connect ? 'Send to Anki' : 'Download .apkg'));
+  deck.title = deck.value;
+  deck.addEventListener('input', () => { deck.title = deck.value; });
   return h('section', { class: 'card exportbar' },
-    h('div', { class: 'xb-fields' },
-      h('label', { class: 'xb-field' }, h('span', { class: 'label' }, 'Deck'), deck),
-      h('label', { class: 'xb-field tags-field' }, h('span', { class: 'label' }, 'Tags'), tags)),
+    h('div', { class: 'xb-group' },
+      h('label', { class: 'xb-row' }, h('span', { class: 'xb-key' }, 'Deck'), deck),
+      h('label', { class: 'xb-row tags-field' }, h('span', { class: 'xb-key' }, 'Tags'), tags)),
     h('div', { class: 'xb-actions' },
       sendBtn,
       h('button', { class: 'btn', title: 'More export options', onclick: (e) => exportMenu(app, e.currentTarget) }, 'Export', icon('down', 13)),
@@ -176,6 +180,7 @@ function exportMenu(app, anchor) {
     app.settings.anki.method === 'connect'
       ? { label: 'Anki package (.apkg)', hint: 'with images & audio', icon: 'download', run: () => downloadApkg(app, cards()) }
       : { label: 'Send to Anki (AnkiConnect)', icon: 'send', run: () => sendToAnki(app, anchor) },
+    { label: 'Study notes (.html)', hint: 'printable, with diagrams', icon: 'text', run: () => download(name + ' (study notes).html', toStudyNotes(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/html') },
     { label: 'Anki text file (.txt)', hint: 'needs the CueDeck note types', icon: 'text', run: () => download(name + '.txt', toAnkiTsv(cards(), opt), 'text/plain') },
     { label: 'Two columns (Quizlet, Knowt…)', icon: 'text', run: () => download(name + ' (two columns).txt', toTwoColumn(cards()), 'text/plain') },
     { label: 'Markdown', icon: 'text', run: () => download(name + '.md', toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/markdown') },
@@ -346,16 +351,48 @@ function cardNode(app, c) {
       h('button', { class: 'icon-btn', title: 'Preview', 'aria-label': 'Show as Anki card', onclick: () => openPreview(app, c) }, icon('eye', 16)),
       h('button', { class: 'icon-btn', title: 'Card actions', onclick: (e) => cardMenu(app, c, e.currentTarget, node) }, icon('more'))),
     front,
+    c.type === 'cloze' ? null : h('div', { class: 'cr-sep', 'aria-hidden': 'true' }),
     c.type === 'cloze' && !c.back ? null : back,
     c.type === 'cloze' && !c.back ? h('button', { class: 'link small addnote', onclick: (e) => { e.currentTarget.replaceWith(back); back.focus(); } }, 'Add a note') : null,
     h('div', { class: 'hintrow' }, h('span', { class: 'hint-label' }, 'Hint'), hint),
     extra,
+    diagramNode(app, c, redraw),
+    qualityNode(app, c, redraw),
     contextNode(app, c, redraw),
     media.childNodes.length ? media : null,
     tags,
     c._busy ? h('div', { class: 'busy-veil' }, h('span', { class: 'spinner' }), 'Rewriting…') : null,
   );
   return node;
+}
+
+// Notes on cards that break the flashcard rules, each with a one-click fix.
+function qualityNode(app, c, redraw) {
+  const issues = cardIssues(c);
+  if (!issues.length || c._busy) return null;
+  const ai = app.settings.provider !== 'offline';
+  return h('div', { class: 'qa-notes' }, issues.map((it) => h('div', { class: 'qa-note', 'data-code': it.code },
+    h('span', { class: 'qa-dot', 'aria-hidden': 'true' }),
+    h('span', { class: 'qa-text' }, it.text),
+    ai && it.fix ? h('button', { class: 'link small', onclick: () => app.rewrite(c, it.fix) }, it.fixLabel) : null,
+    h('button', { class: 'link small muted', title: 'Keep the card as it is', onclick: () => { c.qualityOk = true; app.saveSetSoon(); redraw(); } }, 'Keep'))));
+}
+
+// The card's diagram, drawn the way Anki will show it.
+function diagramNode(app, c, redraw) {
+  if (!c.visual) return null;
+  const html = renderVisual(c.visual);
+  if (!html) return null;
+  const art = h('div', { class: 'dg-art' });
+  art.innerHTML = html; // our own SVG: escaped text, no script, no links
+  return h('figure', { class: 'dg' },
+    h('figcaption', { class: 'dg-head' },
+      icon('chart', 13),
+      h('span', {}, VISUAL_LABELS[c.visual.kind] || 'Diagram'),
+      h('span', { class: 'grow' }),
+      app.settings.provider !== 'offline' ? h('button', { class: 'link small', title: 'Ask the AI for a different diagram', onclick: () => app.rewrite(c, 'visual') }, 'Redo') : null,
+      h('button', { class: 'icon-btn mini', title: 'Remove diagram', 'aria-label': 'Remove diagram', onclick: () => { delete c.visual; app.saveSetSoon(); redraw(); } }, icon('x', 11))),
+    art);
 }
 
 // The transcript excerpt around the card's moment: a quiet, read-only quote.
@@ -387,7 +424,7 @@ function cardMenu(app, c, anchor, node) {
     .filter((k) => !(k === 'cloze' && c.type === 'cloze') && !(k === 'reverse' && c.type === 'reversed'))
     .sort((a, b) => rank(a) - rank(b))
     .map((k) => ({
-      label: k === 'hint' && (c.hint || '').trim() ? 'Rewrite the hint' : prompts.REWRITE_LABELS?.[k] || REWRITE_LABEL[k] || k[0].toUpperCase() + k.slice(1),
+      label: k === 'hint' && (c.hint || '').trim() ? 'Rewrite the hint' : k === 'visual' && c.visual ? 'Redo the diagram' : prompts.REWRITE_LABELS?.[k] || REWRITE_LABEL[k] || k[0].toUpperCase() + k.slice(1),
       run: () => app.rewrite(c, k),
     })) : [];
   menu(anchor, [

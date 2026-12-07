@@ -2,6 +2,7 @@
 // SuperMemo's "20 rules of formulating knowledge" (minimum information principle, cloze,
 // avoid sets/enumerations, combat interference) and Andy Matuschak's "How to write good
 // prompts" (focused, precise, consistent, tractable, effortful).
+import { VISUAL_SCHEMA, visualRules } from './visuals.js';
 
 export const MODES = {
   standard: {
@@ -118,7 +119,13 @@ ${DIFFICULTY[opts.difficulty] || ''}
 ${opts.includeExtra === false ? 'Leave "extra" empty.' : '"extra": optional one-sentence explanation, example or mnemonic that deepens understanding (or "").'}
 ${lang}
 
-Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","hint":"…","extra":"…","t":"m:ss","tags":["…"]}]}`;
+${opts.visuals && opts.visuals !== 'off' ? '\n' + visualRules(opts.visuals) + '\n' : ''}
+Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","hint":"…","extra":"…","t":"m:ss","tags":["…"]${opts.visuals && opts.visuals !== 'off' ? ',"visual":{"kind":"none","title":"","x":"","y":"","expr":"","range":"","items":[]}' : ''}}]}`;
+}
+
+// Diagrams need a capable model: Chrome's on-device model is left out.
+export function wantsVisuals(settings) {
+  return settings?.provider !== 'builtin' && settings?.provider !== 'offline' && (settings?.gen?.visuals ?? 'auto') !== 'off';
 }
 
 export function userPrompt({ meta, chunkText, chunkIndex, chunkCount, target, covered, focus, instructions, range }) {
@@ -142,6 +149,21 @@ export function userPrompt({ meta, chunkText, chunkIndex, chunkCount, target, co
 }
 
 // JSON Schema for structured output (OpenAI strict / Chrome responseConstraint / Anthropic tool).
+// cardsSchema({ visuals: true }) adds the "visual" object (see visuals.js).
+export function cardsSchema({ visuals = false } = {}) {
+  if (!visuals) return CARDS_SCHEMA;
+  const item = CARDS_SCHEMA.properties.cards.items;
+  return {
+    ...CARDS_SCHEMA,
+    properties: {
+      cards: {
+        type: 'array',
+        items: { ...item, properties: { ...item.properties, visual: VISUAL_SCHEMA }, required: [...item.required, 'visual'] },
+      },
+    },
+  };
+}
+
 export const CARDS_SCHEMA = {
   type: 'object',
   properties: {
@@ -177,16 +199,18 @@ export const REWRITES = {
   reverse: 'Rewrite this as a "reversed" term/definition card that works in both directions.',
   example: 'Keep the card, but put a short concrete example that illustrates the answer in "extra".',
   hint: 'Add a hint',
+  visual: 'Add a diagram',
 };
 
 // Longer instructions for edits whose menu label is short.
 const REWRITE_GUIDE = {
+  visual: 'Keep this card exactly as it is (same type, front, back, hint and extra). Add a "visual": the one diagram kind from the DIAGRAMS rules that best pictures this card\'s answer, using only facts from the card and the transcript context. If no kind fits honestly, use {"kind":"none"}.',
   hint: 'Keep this card exactly as it is (same type, front, back and extra). Write a good "hint": a short nudge (under 10 words) that helps recall without giving the answer away, such as the category, the first letter, the unit or a related cue. Never include the answer itself.',
 };
 
 export function rewritePrompt(card, how, context) {
   return `${REWRITE_GUIDE[how] || REWRITES[how] || how}
-${how === 'hint' ? '' : 'Keep a useful "hint" (improve it if it gives the answer away), or write one if the card has none.\n'}
+${how === 'hint' || how === 'visual' ? '' : 'Keep a useful "hint" (improve it if it gives the answer away), or write one if the card has none.\n'}
 CARD:
 ${JSON.stringify({ type: card.type, front: card.front, back: card.back, hint: card.hint || '', extra: card.extra || '' })}
 ${context ? `\nTRANSCRIPT CONTEXT (around this card):\n${context}` : ''}

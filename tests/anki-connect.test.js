@@ -78,8 +78,8 @@ test('syncModels adds missing fields in place and updates templates + styling', 
     assert.deepEqual(res.missing, ['CueDeck Cloze']);
   });
   // New fields slot in after their neighbours; the user's own field stays.
-  assert.deepEqual(state['CueDeck Basic'].fields, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip', 'My notes']);
-  assert.deepEqual(state['CueDeck Both Ways'].fields, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(state['CueDeck Basic'].fields, ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip', 'My notes']);
+  assert.deepEqual(state['CueDeck Both Ways'].fields, ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
   const tpl = calls.filter((c) => c.action === 'updateModelTemplates').map((c) => c.params.model);
   assert.deepEqual(tpl.map((m) => m.name), ['CueDeck Basic', 'CueDeck Both Ways']);
   assert.deepEqual(Object.keys(tpl[1].templates), ['Forward', 'Reverse']);
@@ -121,7 +121,7 @@ test('addCards creates missing CueDeck types it needs and sends the new fields',
   const created = calls.filter((c) => c.action === 'createModel').map((c) => c.params);
   assert.deepEqual(created.map((p) => p.modelName), ['CueDeck Cloze']);
   assert.equal(created[0].isCloze, true);
-  assert.deepEqual(created[0].inOrderFields, ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(created[0].inOrderFields, ['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
   assert.ok(calls.some((c) => c.action === 'updateModelTemplates' && c.params.model.name === 'CueDeck Basic'));
   // Fields are fixed before templates that use them are written.
   const order = calls.map((c) => c.action);
@@ -192,6 +192,6 @@ test('adding fields asks first; declining changes nothing', async () => {
   await withFetch(fetch, async () => {
     await assert.rejects(syncModels({ confirmFields: async (list) => { asked = list; return false; } }), (e) => e.cancelled === true);
   });
-  assert.deepEqual(asked, [{ name: 'CueDeck Basic', fields: ['Hint', 'Context', 'Clip'] }]);
+  assert.deepEqual(asked, [{ name: 'CueDeck Basic', fields: ['Hint', 'Diagram', 'Context', 'Clip'] }]);
   assert.ok(!calls.some((c) => c.action === 'modelFieldAdd' || /^update/.test(c.action)));
 });

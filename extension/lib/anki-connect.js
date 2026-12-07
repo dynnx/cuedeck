@@ -226,11 +226,11 @@ export function toStock(note) {
   const hint = f.Hint ? `<div><small>Hint: ${f.Hint}</small></div>` : '';
   const context = f.Context ? `<div><small>From the video: “${f.Context}”</small></div>` : '';
   if (note.kind === 'cloze') {
-    const back = [f.Extra, context, f.Media, f.Source].filter(Boolean).join('<br><br>');
+    const back = [f.Diagram, f.Extra, context, f.Media, f.Source].filter(Boolean).join('<br><br>');
     // Anki's own cloze hint syntax isn't per note, so the hint goes on the back.
     return { modelName: 'Cloze', fields: { Text: f.Text, 'Back Extra': [hint, back].filter(Boolean).join('<br><br>') } };
   }
-  const extraBits = [f.Extra, context, f.Media, f.Source].filter(Boolean).join('<br><br>');
+  const extraBits = [f.Diagram, f.Extra, context, f.Media, f.Source].filter(Boolean).join('<br><br>');
   return {
     modelName: note.kind === 'reversed' ? 'Basic (and reversed card)' : 'Basic',
     fields: { Front: f.Front + (hint && note.kind === 'basic' ? `<br>${hint}` : ''), Back: [f.Back, extraBits].filter(Boolean).join('<br><br>') },

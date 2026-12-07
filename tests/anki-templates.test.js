@@ -14,9 +14,9 @@ test('note types: stable ids, names and field order', () => {
   assert.equal(m.reversed.id, 1733580000102);
   assert.equal(m.cloze.id, 1733580000103);
   assert.deepEqual([m.basic.name, m.reversed.name, m.cloze.name], ['CueDeck Basic', 'CueDeck Both Ways', 'CueDeck Cloze']);
-  assert.deepEqual(m.basic.fields, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
-  assert.deepEqual(m.reversed.fields, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
-  assert.deepEqual(m.cloze.fields, ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(m.basic.fields, ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(m.reversed.fields, ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(m.cloze.fields, ['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
   assert.deepEqual(m.reversed.templates.map((t) => t.name), ['Forward', 'Reverse']);
   assert.equal(m.cloze.type, 1);
   assert.equal(typeof TEMPLATE_VERSION, 'string');

@@ -254,13 +254,13 @@ try {
       const added = anki.calls.filter((c) => c.action === 'modelFieldAdd').map((c) => c.params.fieldName);
       check('A7b existing CueDeck note type brought up to date (fields, templates, styling)',
         did('updateModelTemplates') && did('updateModelStyling') && ['Hint', 'Context', 'Clip'].every((f) => added.includes(f))
-          && JSON.stringify(basic.fields) === JSON.stringify(['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'])
+          && JSON.stringify(basic.fields) === JSON.stringify(['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip'])
           && /cuedeck-template/.test(basic.css) && /cd-hint/.test(basic.templates['Card 1'].Front),
         `fields ${basic.fields.join(',')}; added ${added.join(',')}`);
       const cloze = anki.models.get('CueDeck Cloze');
       const note = anki.notes.find((x) => x.modelName === 'CueDeck Cloze') || anki.notes[0];
       check('A7c new note type and notes carry Hint, Context and Clip',
-        !!cloze && JSON.stringify(cloze.fields) === JSON.stringify(['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']) && ['Hint', 'Context', 'Clip'].every((f) => f in note.fields),
+        !!cloze && JSON.stringify(cloze.fields) === JSON.stringify(['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']) && ['Hint', 'Context', 'Clip'].every((f) => f in note.fields),
         `cloze fields ${cloze?.fields?.join(',')}; note fields ${Object.keys(note?.fields || {}).join(',')}`);
     }
     check('A8 AnkiConnect: request comes from the extension origin', anki.calls.every((c) => (c.origin || '').startsWith('chrome-extension://') && c.version === 6), anki.calls[0]?.origin);
@@ -287,11 +287,11 @@ try {
       const byName = Object.fromEntries(models.map((m) => [m.name, m]));
       const names = (m) => (m?.flds || []).map((f) => f.name).join(',');
       const tpl = (m) => (m?.tmpls || []).map((t) => t.qfmt + t.afmt).join('');
-      const ok = names(byName['CueDeck Basic']) === 'Front,Back,Hint,Extra,Context,Media,Source,Clip'
-        && names(byName['CueDeck Cloze']) === 'Text,Hint,Extra,Context,Media,Source,Clip'
+      const ok = names(byName['CueDeck Basic']) === 'Front,Back,Hint,Extra,Diagram,Context,Media,Source,Clip'
+        && names(byName['CueDeck Cloze']) === 'Text,Hint,Extra,Diagram,Context,Media,Source,Clip'
         && models.every((m) => /cd-hint|\{\{#Hint\}\}/.test(tpl(m)) && /cd-context|\{\{#Context\}\}/.test(tpl(m)) && /\{\{Clip\}\}/.test(tpl(m)) && /cuedeck-template/.test(m.css));
       const flds = db.exec('select flds from notes')[0].values.map((r) => r[0].split('\x1f').length);
-      check('A11b .apkg has the Hint, Context and Clip fields and the new templates', ok && flds.every((n) => n === 7 || n === 8),
+      check('A11b .apkg has the Hint, Context and Clip fields and the new templates', ok && flds.every((n) => n === 8 || n === 9),
         models.map((m) => `${m.name}: ${names(m)}`).join(' | '));
       db.close();
     }
@@ -336,7 +336,7 @@ try {
     // live mode: play the video and make sure a batch is generated
     const before = llmCalls.length;
     await panel.evaluate(() => { window.cuedeck.settings.live.everyMinutes = 0.25; });
-    await panel.locator('.switch .track').click();
+    await panel.locator('.live-row:not(.sub) .switch .track').click();
     await page.evaluate(() => { const v = document.querySelector('video'); v.muted = true; v.play(); });
     await panel.waitForFunction((b) => window.cuedeck.set.cards.length > 0 || false, before, { timeout: 40000 });
     check('B2 live mode makes cards while the video plays', true, `${await panel.evaluate(() => window.cuedeck.set.cards.length)} cards`);

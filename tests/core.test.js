@@ -400,13 +400,13 @@ test('Anki TSV export follows the CueDeck note-type field order', () => {
     out.push(cur);
     return out;
   };
-  assert.deepEqual(TSV_FIELDS.basic, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
-  assert.deepEqual(TSV_FIELDS.cloze, ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(TSV_FIELDS.basic, ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(TSV_FIELDS.cloze, ['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip']);
   const basic = parse(lines[5]);
   assert.equal(basic.length, 3 + TSV_FIELDS.basic.length);
-  assert.deepEqual(basic.slice(0, 8), ['CueDeck Basic', 'A::B', 'cuedeck x', 'Q\twith tab', 'A', 'Starts with a', 'E', 'He said A &amp; B.']);
-  assert.equal(basic[8], '');
-  assert.match(basic[9], /watch\?v=abcdefghijk&amp;t=65s/);
+  assert.deepEqual(basic.slice(0, 9), ['CueDeck Basic', 'A::B', 'cuedeck x', 'Q\twith tab', 'A', 'Starts with a', 'E', '', 'He said A &amp; B.']);
+  assert.equal(basic[9], '');
+  assert.match(basic[10], /watch\?v=abcdefghijk&amp;t=65s/);
   const cloze = parse(lines[6]);
   assert.equal(cloze.length, 3 + TSV_FIELDS.cloze.length);
   assert.deepEqual(cloze.slice(0, 5), ['CueDeck Cloze', 'A::B', 'cuedeck', 'The {{c1::sun}} is a star', '']);

@@ -92,6 +92,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 :root[data-theme="dark"] .seg-btn.on { background: #3a3b41; box-shadow: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .seg-btn.on { background: #3a3b41; box-shadow: none; } }
 .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.seg-btn:disabled { cursor: default; color: var(--text3); }
+.seg-btn:disabled.on { background: none; box-shadow: none; }
 .seg.small .seg-btn { font-size: 12px; padding: 0 2px; }
 
 /* focus grid on Create */
@@ -118,6 +120,7 @@ details ol { padding-left: 18px; margin: 6px 0; }
 .live-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg3); cursor: pointer; }
 .live-row .live-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .live-row b { font-weight: 600; }
+.live-row.sub { margin-top: -4px; background: transparent; border: 1px solid var(--border); }
 
 /* ---------- Create: source + transcript ---------- */
 .src { display: flex; gap: 10px; align-items: flex-start; }
@@ -251,11 +254,13 @@ audio { height: 30px; max-width: 220px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .menu { background: #2a2b30; } }
 .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; text-align: left; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--text); cursor: pointer; }
 .menu-item .icon { color: var(--text2); }
-.menu-item:hover, .menu-item:focus-visible { background: var(--accent); color: #fff; outline: none; }
-.menu-item:hover .icon, .menu-item:focus-visible .icon, .menu-item:hover .menu-hint, .menu-item:focus-visible .menu-hint { color: rgba(255, 255, 255, .85); }
+.menu-item:hover, .menu-item:focus-visible { background: var(--bg3); color: var(--text); outline: none; }
+:root[data-theme="dark"] .menu-item:hover, :root[data-theme="dark"] .menu-item:focus-visible { background: #3a3b41; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .menu-item:hover, :root:not([data-theme="light"]) .menu-item:focus-visible { background: #3a3b41; } }
+.menu-item:hover .icon, .menu-item:focus-visible .icon { color: var(--text); }
 .menu-item.danger, .menu-item.danger .icon { color: var(--bad); }
-.menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--bad); color: #fff; }
-.menu-item.danger:hover .icon, .menu-item.danger:focus-visible .icon { color: #fff; }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: color-mix(in srgb, var(--bad) 11%, transparent); color: var(--bad); }
+.menu-item.danger:hover .icon, .menu-item.danger:focus-visible .icon { color: var(--bad); }
 .menu-item:disabled { opacity: .45; pointer-events: none; }
 .menu-hint { margin-left: auto; font-size: 11px; color: var(--text2); }
 .menu-sep { height: 1px; background: var(--border); margin: 4px 8px; }

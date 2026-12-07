@@ -303,6 +303,24 @@ export function sampleCards() {
       back: 'Light reactions: the <b>thylakoid membranes</b>.<br>Calvin cycle: the <b>stroma</b>.',
       hint: '', extra: 'The overall reaction: <code>6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂</code>', context: '',
     },
+    {
+      id: 'demo-7', type: 'basic', t: 610, tags: ['biology', 'limiting_factors'], selected: true,
+      front: 'How does the rate of photosynthesis change as light gets brighter?',
+      back: 'It rises steadily, then <b>levels off</b> once another factor, such as CO₂, limits it.',
+      hint: 'Think about what else the plant needs.', extra: '',
+      context: 'Turn up the light and the plant photosynthesises faster, but only up to a point. After that the curve flattens out, because now carbon dioxide or temperature is holding it back.',
+      visual: { kind: 'line', title: 'Light intensity and photosynthesis', x: 'Light intensity (klx)', y: 'Rate (relative)', expr: '', range: '',
+        items: [['0', '0'], ['5', '30'], ['10', '55'], ['15', '74'], ['20', '86'], ['25', '92'], ['30', '94'], ['35', '95']].map(([label, value]) => ({ label, value, group: '' })) },
+    },
+    {
+      id: 'demo-8', type: 'basic', t: 530, tags: ['biology', 'calvin_cycle'], selected: true,
+      front: 'Why is the Calvin cycle called a cycle?',
+      back: 'Its last stage <b>rebuilds RuBP</b>, the molecule its first stage needs, so it can run again.',
+      hint: 'Look at what the last step makes.', extra: '',
+      context: 'Finally the cycle regenerates RuBP so it can start again.',
+      visual: { kind: 'cycle', title: 'Calvin cycle', x: '', y: '', expr: '', range: '',
+        items: [{ label: 'Carbon fixation', value: '', group: '' }, { label: 'Reduction to G3P', value: '', group: '' }, { label: 'RuBP regenerated', value: '', group: '' }] },
+    },
   ];
   return { source, cards };
 }

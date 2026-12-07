@@ -18,6 +18,7 @@ export const DEFAULTS = {
     focus: '',
     instructions: '',
     includeExtra: true,
+    visuals: 'auto', // 'off' | 'auto' (when a picture helps) | 'more'
     sectionMinutes: 0, // 0 = automatic
   },
   anki: {
@@ -42,6 +43,7 @@ export const DEFAULTS = {
   },
   live: {
     everyMinutes: 3,
+    quiz: false, // pause after each live batch and ask its questions
   },
   // How CueDeck's Anki note types look and behave. Baked into the note type templates.
   design: {

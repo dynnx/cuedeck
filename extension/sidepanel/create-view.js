@@ -330,6 +330,14 @@ function generateCard(app) {
   card.append(h('div', { class: 'label' }, 'Card type'));
   card.append(segmented(Object.entries(CARD_TYPES).map(([k, v]) => [k, v === 'Question & answer' ? 'Q & A' : v === 'Cloze (fill in)' ? 'Cloze' : v === 'Both directions' ? 'Both ways' : v]), g.cardType, (v) => set('cardType', v, false), { label: 'Card type' }));
 
+  // Diagrams: drawn from data the AI returns (lib/visuals.js).
+  const canDraw = app.settings.provider !== 'offline' && app.settings.provider !== 'builtin';
+  card.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'Diagrams'),
+    h('span', { class: 'est' }, canDraw ? 'Charts, flows, cycles, timelines' : app.settings.provider === 'builtin' ? 'Not with Chrome built-in AI' : 'Need an AI service')));
+  const dg = segmented([['off', 'Off'], ['auto', 'When useful'], ['more', 'Often']], canDraw ? (g.visuals || 'auto') : 'off', (v) => set('visuals', v, false), { label: 'Diagrams' });
+  if (!canDraw) dg.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  card.append(dg);
+
   // Amount
   const range = app.range();
   const segs = sliceSegments(app.transcript.segs, range.from, range.to);
@@ -421,6 +429,9 @@ function generateCard(app) {
     card.append(h('label', { class: 'live-row' + (app.live.on ? ' on' : '') },
       h('span', { class: 'live-text' }, h('b', {}, 'Make cards as I watch'), liveNote),
       h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: app.live.on, onchange: (e) => app.setLive(e.target.checked) }), h('span', { class: 'track' }))));
+    card.append(h('label', { class: 'live-row sub' + (app.settings.live.quiz ? ' on' : '') },
+      h('span', { class: 'live-text' }, h('b', {}, 'Pause and quiz me'), h('span', { class: 'small muted' }, 'After each batch, the video pauses for up to 3 questions on what you just watched.')),
+      h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!app.settings.live.quiz, onchange: (e) => app.updateSettings((s) => { s.live.quiz = e.target.checked; }, { rerender: false }) }), h('span', { class: 'track' }))));
   }
 
   // Provider line

@@ -2,7 +2,8 @@
 // provider allows) → parse → clean → dedupe. No length limit: a 6-hour lecture just
 // becomes more chunks.
 import { paragraphs, sliceSegments, toPromptText, hasTiming, contextAround } from './transcript.js';
-import { systemPrompt, userPrompt, CARDS_SCHEMA, rewritePrompt, selectionPrompt } from './prompts.js';
+import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, selectionPrompt } from './prompts.js';
+import { normalizeVisual } from './visuals.js';
 import { makeProvider, providerLimits, parseCardsJson, ProviderError } from './providers.js';
 import { heuristicCards } from './heuristic.js';
 import { uid, estimateTokens, fmtTime, parseTime, wordSet, jaccard, cleanTag, abortError, sanitizeHtml, stripHtml, normalizeForCompare, clozeAnswers, trimWords } from './util.js';
@@ -192,7 +193,10 @@ export function normalizeCard(raw, chunk, opts = {}) {
   let context = '';
   if (chunk?.segs && t != null) context = contextAround(chunk.segs, t);
   else if (typeof raw.context === 'string') context = trimWords(stripHtml(raw.context), 60);
-  return { id: uid(), type, front, back, hint, extra, context, t, tags, selected: true };
+  const card = { id: uid(), type, front, back, hint, extra, context, t, tags, selected: true };
+  const visual = opts.visuals === false ? null : normalizeVisual(raw.visual);
+  if (visual) card.visual = visual;
+  return card;
 }
 
 export function isDuplicate(card, pool, threshold = 0.72) {
@@ -269,7 +273,9 @@ export async function generateCards({ segs, meta, settings, range, existing = []
   }
 
   const provider = makeProvider(settings, { onStatus });
-  const system = systemPrompt(gen);
+  const visuals = wantsVisuals(settings);
+  const system = systemPrompt({ ...gen, visuals: visuals ? gen.visuals || 'auto' : 'off' });
+  const schema = cardsSchema({ visuals });
   const queue = chunks.map((c, i) => ({ ...c, index: i }));
   let total = queue.length;
   let done = 0;
@@ -290,7 +296,7 @@ export async function generateCards({ segs, meta, settings, range, existing = []
     });
     let raw;
     try {
-      raw = await provider.generate({ system, user, schema: CARDS_SCHEMA, signal });
+      raw = await provider.generate({ system, user, schema, signal });
     } catch (e) {
       if (e.tooLong) {
         const halves = splitChunk(chunk);
@@ -310,12 +316,12 @@ export async function generateCards({ segs, meta, settings, range, existing = []
     let cards = parseCardsJson(raw);
     if (!cards.length && typeof raw === 'string' && raw.trim().length > 20 && !/"cards"\s*:\s*\[\s*\]/.test(raw)) {
       // One retry with a firmer instruction (small local models sometimes drift).
-      raw = await provider.generate({ system, user: user + '\n\nReply with valid JSON only, in the exact format {"cards":[...]}.', schema: CARDS_SCHEMA, signal });
+      raw = await provider.generate({ system, user: user + '\n\nReply with valid JSON only, in the exact format {"cards":[...]}.', schema, signal });
       cards = parseCardsJson(raw);
     }
     const fresh = [];
     for (const r of cards) {
-      const c = normalizeCard(r, chunk, { forceType: gen.cardType });
+      const c = normalizeCard(r, chunk, { forceType: gen.cardType, visuals });
       if (!c) continue;
       if (isDuplicate(c, pool)) continue;
       pool.push(c);
@@ -360,15 +366,22 @@ export async function generateCards({ segs, meta, settings, range, existing = []
 // Rewrite one card (simpler / harder / split …). Returns 1+ replacement cards.
 export async function rewriteCard({ card, how, settings, context, signal, onStatus }) {
   if (settings.provider === 'offline') throw new ProviderError('Rewriting needs an AI provider.', { hint: 'Choose one in Settings.' });
+  const visuals = how === 'visual' || wantsVisuals(settings);
+  if (how === 'visual' && settings.provider === 'builtin') throw new ProviderError('Diagrams need a cloud AI service or a larger local model.', { hint: 'Chrome\'s built-in AI is too small for them. Choose Gemini or another service in Settings.' });
   const provider = makeProvider(settings, { onStatus });
   try {
     const raw = await provider.generate({
-      system: systemPrompt({ ...settings.gen, cardType: how === 'cloze' ? 'cloze' : how === 'reverse' ? 'reversed' : 'mixed' }),
+      system: systemPrompt({ ...settings.gen, cardType: how === 'cloze' ? 'cloze' : how === 'reverse' ? 'reversed' : 'mixed', visuals: visuals ? (how === 'visual' ? 'more' : settings.gen.visuals || 'auto') : 'off' }),
       user: rewritePrompt({ ...card, tLabel: card.t != null ? fmtTime(card.t) : '' }, how, context),
-      schema: CARDS_SCHEMA,
+      schema: cardsSchema({ visuals }),
       signal,
     });
     const out = parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean);
+    if (how === 'visual') {
+      const visual = out.map((c) => c.visual).find(Boolean);
+      if (!visual) throw new ProviderError('No diagram fits this card.', { hint: 'Diagrams suit numbers, processes, cycles, timelines, hierarchies and comparisons.' });
+      return [{ ...card, visual }];
+    }
     if (how === 'hint') {
       // Same card, new hint only. normalizeCard already dropped a hint that gives the answer away.
       const hint = out.map((c) => c.hint).find(Boolean) || '';
@@ -381,7 +394,9 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
       // Keep the old hint when the rewrite dropped it and it still doesn't give the new answer away.
       let hint = c.hint;
       if (!hint && card.hint && out.length === 1 && !hintRevealsAnswer(card.hint, cardAnswers(c.type, c.front, c.back))) hint = card.hint;
-      return { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+      const keep = { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+      if (!keep.visual && card.visual && out.length === 1) keep.visual = card.visual;
+      return keep;
     });
   } finally {
     provider?.dispose?.();
@@ -396,10 +411,11 @@ export async function cardsFromText({ text, source, settings, t = null, signal, 
   }
   const provider = makeProvider(settings, { onStatus });
   try {
+    const visuals = wantsVisuals(settings);
     const raw = await provider.generate({
-      system: systemPrompt(settings.gen),
+      system: systemPrompt({ ...settings.gen, visuals: visuals ? settings.gen.visuals || 'auto' : 'off' }),
       user: selectionPrompt(text, source),
-      schema: CARDS_SCHEMA,
+      schema: cardsSchema({ visuals }),
       signal,
     });
     return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t, context: textContext(text, c) }));

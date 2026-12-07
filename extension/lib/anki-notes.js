@@ -8,17 +8,18 @@
 // side includes the front through {{FrontSide}}).
 import { escapeHtml, fmtTime, hash, cleanTag, dataUrlMime, extForMime } from './util.js';
 import { DEFAULTS } from './settings.js';
+import { renderVisual } from './visuals.js';
 
 // Bump whenever templates, styling or the script change: AnkiConnect compares it with the
 // marker stored in the note type's styling and updates the note types in Anki when it differs.
-export const TEMPLATE_VERSION = '2.1.0';
+export const TEMPLATE_VERSION = '2.2.0';
 
 const IDS = { basic: 1733580000101, reversed: 1733580000102, cloze: 1733580000103 };
 const NAMES = { basic: 'CueDeck Basic', reversed: 'CueDeck Both Ways', cloze: 'CueDeck Cloze' };
 export const FIELDS = {
-  basic: ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
-  reversed: ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
-  cloze: ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
+  basic: ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip'],
+  reversed: ['Front', 'Back', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip'],
+  cloze: ['Text', 'Hint', 'Extra', 'Diagram', 'Context', 'Media', 'Source', 'Clip'],
 };
 
 const SIZES = {
@@ -229,6 +230,11 @@ details[open] > summary .cd-chev { transform: rotate(90deg); }
 .cd-player { position: relative; width: 100%; margin-top: 12px; padding-top: 56.25%; border-radius: 14px; overflow: hidden; background: #000; }
 .cd-player iframe { position: absolute; inset: 0; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
 
+.cd-fig { margin: 0 auto !important; max-width: 480px; padding: 16px 16px 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--cd-line); color: var(--cd-text); }
+.cd-fig .cd-fig-cap { margin: 0 0 12px !important; font-size: 13px; font-weight: 600; color: var(--cd-text2); opacity: 1 !important; text-align: var(--cd-align) !important; }
+.cd-viz { display: block; width: 100%; height: auto; max-width: 448px !important; margin: 0 auto; }
+.cd .cdv-a { fill: var(--cd-accent); }
+.cd .cdv-as { stroke: var(--cd-accent); }
 .cd-media { text-align: center; }
 .cd-media img, .cd-a img, .cd-body img, .cd-q img { border-radius: 12px; max-height: 360px; vertical-align: middle; }
 .cd-zoomable { cursor: zoom-in; }
@@ -255,6 +261,7 @@ details[open] > summary .cd-chev { transform: rotate(90deg); }
   .card { --cd-q: ${Math.round(s.q * 0.9)}px; --cd-a: ${Math.round(s.a * 0.92)}px; }
   .cd-top { margin-bottom: 18px; }
   .cd-panel, .cd-wrote { padding: 12px 14px; }
+  .cd-fig { padding: 12px 10px 10px; }
   .cd-context { padding: 0 14px; }
   .cd-context[open] { padding-bottom: 12px; }
   .cd ol > li { padding-left: 36px; }
@@ -678,6 +685,7 @@ function recallBlock(d) {
 function backPanels(d) {
   const out = [];
   out.push('<div class="cd-wrote" hidden></div>');
+  out.push('{{#Diagram}}<div class="cd-diagram">{{Diagram}}</div>{{/Diagram}}');
   out.push('{{#Media}}<div class="cd-media">{{Media}}</div>{{/Media}}');
   // For cloze notes the Extra field holds the explanation; same panel either way.
   out.push('{{#Extra}}<div class="cd-panel cd-extra"><span class="cd-label">Note</span><div class="cd-body">{{Extra}}</div></div>{{/Extra}}');
@@ -816,9 +824,10 @@ export function cardToNote(card, opts = {}) {
   const hint = card.hint || '';
   const tags = [...new Set([...(opts.baseTags || []), ...(card.tags || [])].map(cleanTag).filter(Boolean))];
   const kind = card.type === 'cloze' ? 'cloze' : card.type === 'reversed' ? 'reversed' : 'basic';
+  const diagram = opts.includeDiagram === false || !card.visual ? '' : renderVisual(card.visual);
   const fields = kind === 'cloze'
-    ? { Text: ensureCloze(card.front || ''), Hint: hint, Extra: [card.back, card.extra].filter(Boolean).join('<br><br>'), Context: context, Media: mediaHtml, Source: src, Clip: clip }
-    : { Front: card.front || '', Back: card.back || '', Hint: hint, Extra: card.extra || '', Context: context, Media: mediaHtml, Source: src, Clip: clip };
+    ? { Text: ensureCloze(card.front || ''), Hint: hint, Extra: [card.back, card.extra].filter(Boolean).join('<br><br>'), Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip }
+    : { Front: card.front || '', Back: card.back || '', Hint: hint, Extra: card.extra || '', Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip };
   // GUID from the source + original card id keeps re-imports of the same card as updates.
   const guid = 'cd' + hash((source?.videoId || source?.url || '') + '|' + (card.id || card.front));
   return { kind, model: buildModels(opts.design)[kind], fields, tags, guid, media };

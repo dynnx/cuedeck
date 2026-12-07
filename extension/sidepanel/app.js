@@ -10,6 +10,7 @@ import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
 import { renderCreate } from './create-view.js';
 import { renderCards, appendCardNodes } from './cards-view.js';
 import { renderLibrary } from './library-view.js';
+import { openReview } from './review.js';
 import { renderSettings } from './settings-view.js';
 
 const app = {
@@ -480,7 +481,7 @@ app.addCards = (cards, { atTop = false, set = app.set } = {}) => {
 app.replaceCard = (id, replacements) => {
   const i = app.set.cards.findIndex((c) => c.id === id);
   if (i < 0) return;
-  app.set.cards.splice(i, 1, ...replacements);
+  app.set.cards.splice(i, 1, ...replacements.map(({ _busy, ...c }) => c));
   saveSetSoon();
   app.render();
 };
@@ -532,6 +533,7 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
   app.gen = { abort, progress: { done: 0, total: 1, cards: 0 }, status: '', range, quiet, set, title: set.source?.title || app.source?.title || '' };
   app.render();
   const before = set.cards.length;
+  const fresh = [];
   try {
     const cards = await generateCards({
       segs,
@@ -540,7 +542,7 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
       range,
       existing: set.cards,
       signal: abort.signal,
-      onCards: (cs) => app.addCards(cs, { set }),
+      onCards: (cs) => { fresh.push(...cs); app.addCards(cs, { set }); },
       onProgress: (p) => { if (app.gen) { app.gen.progress = p; app.renderSoft(); } },
       onStatus: (s) => { if (app.gen) { app.gen.status = s; app.renderSoft(); } },
     });
@@ -554,6 +556,12 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
     }
     if (cards.errors?.length) toast(`${cards.errors.length} section${cards.errors.length > 1 ? 's' : ''} failed: ${cards.errors[0]}`, { kind: 'error', timeout: 8000 });
     if (range?.to != null && set === app.set) app.live.lastEnd = Math.max(app.live.lastEnd ?? 0, range.to);
+    // Quiz as I watch: pause and ask about the part just watched (testing during a video
+    // keeps attention up and helps it stick), then carry on playing.
+    if (quiet && app.live.on && app.settings.live.quiz && set === app.set) {
+      const ask = fresh.map((c) => set.cards.find((x) => x.id === c.id)).filter(Boolean).slice(0, 3);
+      if (ask.length) quizNow(ask);
+    }
   } catch (e) {
     if (e.name !== 'AbortError') {
       toast(errorText(e), { kind: 'error', timeout: 9000 });
@@ -564,6 +572,13 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
     app.render();
   }
 };
+
+async function quizNow(cards) {
+  const st = await app.videoOp('state').catch(() => null);
+  const wasPlaying = st && !st.paused;
+  if (wasPlaying) await app.videoOp('pause').catch(() => {});
+  openReview(app, cards, { title: 'Quick check', onClose: () => { if (wasPlaying) app.videoOp('play').catch(() => {}); } });
+}
 
 app.cancelGenerate = () => {
   app.gen?.abort.abort();
