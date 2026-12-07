@@ -9,6 +9,7 @@ import { PROVIDERS, OPENAI_PRESETS, BuiltinProvider, makeProvider, GEMINI_DEFAUL
 import { status as ankiStatus, ANKICONNECT_CODE } from '../lib/anki-connect.js';
 import { MODES, CARD_TYPES } from '../lib/prompts.js';
 import { DEFAULTS } from '../lib/settings.js';
+import { syncNow, TOKEN_URL } from '../lib/sync.js';
 
 // Load the shared stylesheet once, next to this file.
 if (!document.querySelector('link[data-cds]')) {
@@ -378,6 +379,77 @@ export function liveSection(ctx) {
     { sub: 'Turn live mode on in the panel\'s Create tab. Each batch covers the minutes you just watched.' }),
     switchRow(ctx, 'Pause and quiz me after each batch', !!ctx.settings.live.quiz, (v) => ctx.save((x) => { x.live.quiz = v; }),
       'Up to 3 questions on what you just watched, then the video plays on. Answering questions while you watch helps you remember more.'))];
+}
+
+// ---------------------------------------------------------------- Phone & sync
+function ago(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const hrs = Math.round(m / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+/** Status dot + text, kept up to date from chrome.storage.local.syncState. */
+function syncStatusLine(ctx) {
+  const dot = h('span', { class: 'dot' });
+  const title = h('div', { class: 'st-title' });
+  const sub = h('div', { class: 'st-sub' });
+  let busy = false;
+  const btn = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    busy = true; paint(lastState);
+    try {
+      const st = await syncNow();
+      ctx.toast(st.wrote ? 'Synced.' : 'Already up to date.', { kind: 'ok' });
+    } catch (e) {
+      ctx.toast(errorText(e), { kind: 'error', timeout: 8000 });
+    } finally { busy = false; load(); }
+  } }, 'Sync now');
+  const el = h('div', { class: 'status' }, dot, h('div', { class: 'st-text' }, title, sub), btn);
+  let lastState = {};
+  function paint(st) {
+    lastState = st || {};
+    const token = !!ctx.settings.sync?.token;
+    btn.disabled = busy || !token;
+    sub.replaceChildren();
+    if (busy) { dot.className = 'dot warn'; title.textContent = 'Syncing…'; sub.hidden = true; return; }
+    if (!token) { dot.className = 'dot'; title.textContent = 'Not connected'; sub.textContent = 'Paste a GitHub token below to sync.'; sub.hidden = false; return; }
+    if (st.lastError && (st.lastErrorAt || 0) >= (st.last || 0)) {
+      dot.className = 'dot bad'; title.textContent = 'Sync failed'; sub.textContent = st.lastError; sub.hidden = false; return;
+    }
+    if (!st.last) { dot.className = 'dot'; title.textContent = 'Not synced yet'; sub.textContent = 'Press Sync now.'; sub.hidden = false; return; }
+    dot.className = 'dot ok';
+    title.textContent = `Synced ${ago(st.last)}`;
+    sub.append(`${st.decks || 0} ${st.decks === 1 ? 'deck' : 'decks'} · ${st.cards || 0} cards`);
+    if (st.gistUrl) sub.append(' · ', ext(st.gistUrl, 'Gist'));
+    sub.hidden = false;
+  }
+  const load = () => chrome.storage.local.get('syncState').then(({ syncState }) => paint(syncState || {})).catch(() => paint({}));
+  const onChange = (changes, area) => {
+    if (!el.isConnected && el._seen) { chrome.storage.onChanged.removeListener(onChange); return; }
+    if (area === 'local' && changes.syncState) paint(changes.syncState.newValue || {});
+  };
+  chrome.storage.onChanged.addListener(onChange);
+  requestAnimationFrame(() => { el._seen = true; });
+  paint({});
+  load();
+  return el;
+}
+
+export function syncSection(ctx) {
+  const y = ctx.settings.sync || DEFAULTS.sync;
+  const c = card(heading(ctx, 'Phone & sync'),
+    h('p', { class: 'hint' }, 'The CueDeck app for iPhone studies these decks, with spaced repetition and no Anki needed. They travel through a private gist in your own GitHub account; your study progress comes back the same way.'),
+    syncStatusLine(ctx),
+    h('div', { class: 'sep' }),
+    row(ctx, 'GitHub token', secret(ctx, y.token, (v) => ctx.save((x) => { x.sync = { ...(x.sync || DEFAULTS.sync), token: v }; }, { rerender: true })
+      .then(() => { ctx.toast(v ? 'Token saved. Syncing…' : 'Token removed.'); if (v) syncNow().then(() => ctx.toast('Synced.', { kind: 'ok' })).catch((e) => ctx.toast(errorText(e), { kind: 'error', timeout: 8000 })); }), 'github_pat_…'),
+    { wide: true, sub: h('span', {}, 'The same token as Subling\'s sync works. To make one: ', ext(TOKEN_URL, 'new fine-grained token'), ', Account permissions → Gists: Read and write. Enter the same token in the iPhone app.') }),
+    switchRow(ctx, 'Sync automatically', y.auto !== false, (v) => ctx.save((x) => { x.sync = { ...(x.sync || DEFAULTS.sync), auto: v }; }),
+      'When the panel opens and a few seconds after cards change.'));
+  return [c];
 }
 
 export function themeRow(ctx) {

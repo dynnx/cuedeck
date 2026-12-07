@@ -447,7 +447,7 @@ try {
       const { settings: cur = {} } = await chrome.storage.local.get('settings');
       await chrome.storage.local.set({ settings: { ...cur, anki: { ...(cur.anki || {}), ...s.anki }, provider: cur.provider || s.provider, providers: cur.providers || s.providers } });
     }, MOCK_SETTINGS);
-    const routes = ['welcome', 'ai', 'cards', 'design', 'anki', 'stt', 'live', 'library', 'about'];
+    const routes = ['welcome', 'ai', 'cards', 'design', 'anki', 'sync', 'stt', 'live', 'library', 'about'];
     const loaded = [];
     for (const r of routes) {
       await op.goto(`chrome-extension://${extId}/options/options.html#${r}`);
@@ -457,6 +457,10 @@ try {
     const relevant = errs.filter((e) => !/favicon|ERR_FILE_NOT_FOUND|Failed to load resource/.test(e));
     check('I1 settings page: every route loads with no console errors', loaded.length === routes.length && relevant.length === 0,
       `${loaded.length}/${routes.length} routes${relevant.length ? '; ' + relevant.slice(0, 3).join(' | ') : ''}`);
+    await op.goto(`chrome-extension://${extId}/options/options.html#sync`);
+    const syncTitle = await op.locator('#sync .status .st-title').innerText({ timeout: 5000 }).catch(() => '');
+    const syncBtn = await op.getByRole('button', { name: 'Sync now' }).isDisabled().catch(() => false);
+    check('I1b phone & sync page: not connected without a token', syncTitle === 'Not connected' && syncBtn, `"${syncTitle}", Sync now disabled ${syncBtn}`);
     await op.goto(`chrome-extension://${extId}/options/options.html#design`);
     const f = op.frameLocator('.pv-frame iframe');
     await f.locator('.cd-q').waitFor({ timeout: 15000 });

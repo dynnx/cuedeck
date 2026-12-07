@@ -1,0 +1,137 @@
+import SwiftUI
+import CueDeckCore
+
+struct DeckListView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showSettings = false
+    @State private var studying: StudyTarget?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.decks.isEmpty {
+                    emptyState
+                } else {
+                    let all = model.counts(model.decks)
+                    Section {
+                        TodayRow(counts: all, decks: model.decks.count) { studying = StudyTarget(deckIds: nil) }
+                    }
+                    Section {
+                        ForEach(model.decks) { deck in
+                            NavigationLink(value: deck.id) { DeckRow(deck: deck) }
+                        }
+                    } header: {
+                        Text("Decks")
+                    } footer: {
+                        syncFooter
+                    }
+                }
+                if let err = model.syncError {
+                    Section { Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.footnote) }
+                }
+            }
+            .navigationTitle("CueDeck")
+            .navigationDestination(for: String.self) { id in DeckView(deckId: id, studying: $studying) }
+            .refreshable { await model.sync() }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.syncing { ProgressView() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
+                }
+            }
+            .sheet(isPresented: $showSettings) { SettingsView() }
+            .fullScreenCover(item: $studying) { t in
+                StudyView(deckIds: t.deckIds)
+            }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if !model.hasToken {
+            ContentUnavailableView {
+                Label("Connect your decks", systemImage: "rectangle.stack")
+            } description: {
+                Text("Cards you make with CueDeck in Chrome come here through a private GitHub gist. Add the same GitHub token you use for Subling.")
+            } actions: {
+                Button("Add GitHub token") { showSettings = true }.buttonStyle(.borderedProminent)
+            }
+            .listRowBackground(Color.clear)
+        } else if model.syncing && model.lastSync == nil {
+            HStack { Spacer(); ProgressView("Loading decks…"); Spacer() }.listRowBackground(Color.clear).padding(.vertical, 40)
+        } else {
+            ContentUnavailableView {
+                Label("No decks yet", systemImage: "rectangle.stack.badge.plus")
+            } description: {
+                Text(model.gistHasNoDecks || model.lastSync != nil
+                     ? "Make cards with CueDeck in Chrome and turn on Phone & sync in its settings, with the same token. Then pull down here."
+                     : "Pull down to sync.")
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder private var syncFooter: some View {
+        if let last = model.lastSync {
+            Text("Synced \(last, format: .relative(presentation: .named))")
+        }
+    }
+}
+
+struct StudyTarget: Identifiable {
+    let deckIds: [String]?
+    var id: String { deckIds?.joined(separator: ",") ?? "all" }
+}
+
+private struct TodayRow: View {
+    let counts: Counts
+    let decks: Int
+    let study: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(counts.total == 0 ? "All caught up" : "\(counts.total) to study")
+                        .font(.title2.weight(.bold))
+                    Text(counts.total == 0 ? "Nothing is due right now." : "Across \(decks) \(decks == 1 ? "deck" : "decks")")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                CountsView(counts: counts)
+            }
+            if counts.total > 0 {
+                Button(action: study) {
+                    Text("Study all").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct DeckRow: View {
+    @Environment(AppModel.self) private var model
+    let deck: Deck
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(deck.displayName).font(.body.weight(.medium)).lineLimit(2)
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            CountsView(counts: model.counts([deck]), size: .footnote)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var subtitle: String {
+        let n = deck.cards.count
+        let cards = "\(n) \(n == 1 ? "note" : "notes")"
+        return deck.source.channel.isEmpty ? cards : "\(deck.source.channel) · \(cards)"
+    }
+}

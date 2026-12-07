@@ -1,0 +1,99 @@
+import SwiftUI
+import CueDeckCore
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var token = ""
+    @State private var confirmDisconnect = false
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            Form {
+                Section {
+                    if model.hasToken {
+                        LabeledContent("GitHub", value: "Connected")
+                        statusRow
+                        Button("Sync now") { Task { await model.sync() } }.disabled(model.syncing)
+                        Button("Disconnect", role: .destructive) { confirmDisconnect = true }
+                    } else {
+                        SecureField("GitHub token", text: $token)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                        Button("Connect") { Task { await model.setToken(token); token = "" } }
+                            .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+                    }
+                } header: {
+                    Text("Sync")
+                } footer: {
+                    Text(model.hasToken
+                         ? "Decks come from CueDeck in Chrome. Your progress is saved to the same private gist, so it's kept if you reinstall."
+                         : "Use the same token as Subling. A new token needs Account permissions → Gists: Read and write. It stays on this iPhone.")
+                }
+
+                Section {
+                    Stepper(value: $model.newPerDay, in: 0...500, step: 5) {
+                        LabeledContent("New cards a day", value: "\(model.newPerDay)")
+                    }
+                    Stepper(value: $model.reviewsPerDay, in: 10...5000, step: 50) {
+                        LabeledContent("Reviews a day", value: "\(model.reviewsPerDay)")
+                    }
+                } header: {
+                    Text("Daily limits")
+                } footer: {
+                    Text("For each deck. A day starts at 4 am.")
+                }
+
+                Section {
+                    Picker("Target recall", selection: $model.retention) {
+                        Text("80%").tag(0.8)
+                        Text("85%").tag(0.85)
+                        Text("90%").tag(0.9)
+                        Text("95%").tag(0.95)
+                    }
+                } header: {
+                    Text("Scheduling")
+                } footer: {
+                    Text("How likely you are to remember a card when it comes back. Higher means more reviews. CueDeck schedules with FSRS, the same method as Anki.")
+                }
+
+                Section {
+                    Text("Make cards from any video with CueDeck in Chrome, then turn on Phone & sync in its settings with the same token. New decks show up here when you pull down to refresh.")
+                        .font(.subheadline)
+                    Text("CueDeck also runs in Safari on this iPhone: Settings → Apps → Safari → Extensions.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } header: {
+                    Text("Making cards")
+                }
+
+                Section {
+                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Link("CueDeck on GitHub", destination: URL(string: "https://github.com/dynnx/cuedeck")!)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Disconnect GitHub?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                Button("Disconnect", role: .destructive) { model.disconnect() }
+            } message: {
+                Text("Your decks and progress stay on this iPhone. Syncing stops until you add a token again.")
+            }
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        if model.syncing {
+            HStack { Text("Syncing…").foregroundStyle(.secondary); Spacer(); ProgressView() }
+        } else if let err = model.syncError {
+            Text(err).foregroundStyle(.red).font(.footnote)
+        } else if model.gistHasNoDecks {
+            Text("Connected. No CueDeck decks in the gist yet.").font(.footnote).foregroundStyle(.secondary)
+        } else if let last = model.lastSync {
+            LabeledContent("Last sync") { Text(last, format: .relative(presentation: .named)) }
+        }
+    }
+}

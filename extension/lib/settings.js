@@ -57,6 +57,11 @@ export const DEFAULTS = {
     showTags: true,
     showDeck: true,
   },
+  // Sync with the CueDeck iPhone app through a secret GitHub Gist (docs/SYNC.md).
+  sync: {
+    token: '', // GitHub token with Gists: Read and write (the same one Subling uses works)
+    auto: true, // sync a few seconds after the library changes, and when the panel opens
+  },
   ui: {
     theme: 'auto',
     onboarded: false,

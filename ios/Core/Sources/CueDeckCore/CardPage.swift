@@ -1,0 +1,159 @@
+import Foundation
+
+public enum Cloze {
+    static let re = try! NSRegularExpression(pattern: #"\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}"#)
+
+    public static func numbers(in text: String) -> [Int] {
+        let ns = text as NSString
+        let nums = re.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .compactMap { Int(ns.substring(with: $0.range(at: 1))) }
+        return Array(Set(nums)).sorted()
+    }
+
+    /// The text with gap `n` hidden (front) or shown highlighted (back); other gaps read as text.
+    public static func render(_ text: String, n: Int, reveal: Bool) -> String {
+        let ns = text as NSString
+        var out = ""
+        var last = 0
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let num = Int(ns.substring(with: m.range(at: 1))) ?? 0
+            let body = ns.substring(with: m.range(at: 2))
+            let hint = m.range(at: 3).location != NSNotFound ? ns.substring(with: m.range(at: 3)) : ""
+            if num == n {
+                out += reveal ? "<span class=\"cloze\">\(body)</span>"
+                              : "<span class=\"cloze gap\">\(hint.isEmpty ? "…" : hint)</span>"
+            } else {
+                out += body
+            }
+            last = m.range.location + m.range.length
+        }
+        out += ns.substring(from: last)
+        return out
+    }
+}
+
+/// The HTML page for one side of a card. The web view shows it with JavaScript off, so a card
+/// can only be text, pictures and the pre-drawn diagram SVG.
+public enum CardPage {
+    public enum Side { case front, back }
+
+    /// `hint`: show the hint on the front (the app has a Hint button; with the button off it always shows).
+    public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false) -> String {
+        let c = sc.card
+        var body = ""
+        let reversed = c.type == .reversed && sc.ord == 1
+        let question: String
+        let answer: String
+        switch c.type {
+        case .cloze:
+            let n = sc.ord + 1
+            question = Cloze.render(c.front, n: n, reveal: false)
+            answer = Cloze.render(c.front, n: n, reveal: true)
+        case .basic, .reversed:
+            question = reversed ? c.back : c.front
+            answer = reversed ? c.front : c.back
+        }
+
+        if design.showDeck, let deck {
+            body += "<div class=\"deck\">\(esc(deck.displayName))\(reversed ? " · reverse" : "")</div>"
+        }
+        if side == .front {
+            body += "<div class=\"q\">\(question)</div>"
+            if !c.hint.isEmpty && (hint || !design.hintButton) {
+                body += "<div class=\"hint\">\(c.hint)</div>"
+            }
+        } else if c.type == .cloze {
+            body += "<div class=\"q\">\(answer)</div>"
+            let more = [c.back, c.extra].filter { !$0.isEmpty }.joined(separator: "<br><br>")
+            if !more.isEmpty { body += "<div class=\"extra\">\(more)</div>" }
+        } else {
+            body += "<div class=\"q dim\">\(question)</div><hr><div class=\"a\">\(answer)</div>"
+            if !c.extra.isEmpty { body += "<div class=\"extra\">\(c.extra)</div>" }
+        }
+        if side == .back {
+            if !c.diagram.isEmpty { body += "<div class=\"diagram\">\(c.diagram)</div>" }
+            if let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"\"></div>" }
+            if design.context && !c.context.isEmpty {
+                body += "<blockquote class=\"context\"><div class=\"label\">From the video</div>\(esc(c.context))</blockquote>"
+            }
+            if let deck, let link = momentURL(deck.source, t: c.t) {
+                let at = c.t.map { " at " + clock($0) } ?? ""
+                body += "<a class=\"source\" href=\"\(esc(link))\">\(esc(deck.source.title.isEmpty ? "Open the video" : deck.source.title))\(esc(at))</a>"
+            }
+            if design.showTags && !c.tags.isEmpty {
+                body += "<div class=\"tags\">" + c.tags.map { "<span>\(esc($0))</span>" }.joined() + "</div>"
+            }
+        }
+        return page(body, design: design, side: side)
+    }
+
+    public static func momentURL(_ s: Source, t: Double?) -> String? {
+        if !s.videoId.isEmpty {
+            return "https://www.youtube.com/watch?v=\(s.videoId)" + (t.map { "&t=\(Int($0))s" } ?? "")
+        }
+        guard s.url.hasPrefix("https://") || s.url.hasPrefix("http://") else { return nil }
+        return s.url
+    }
+
+    public static func clock(_ t: Double) -> String {
+        let s = Int(t)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    public static func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// Plain text of a card's HTML, for lists.
+    public static func plain(_ html: String) -> String {
+        var s = html.replacingOccurrences(of: #"\{\{c\d+::([\s\S]*?)(::[\s\S]*?)?\}\}"#, with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "<br\\s*/?>|</(p|div|li|tr)>", with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for (a, b) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+            s = s.replacingOccurrences(of: a, with: b)
+        }
+        return s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func page(_ body: String, design: Design, side: Side) -> String {
+        let size = ["small": 19, "medium": 21, "large": 24][design.fontSize] ?? 21
+        let accent = design.accent
+        return """
+        <!DOCTYPE html><html><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'">
+        <style>
+        :root { color-scheme: light dark; --accent: \(accent); --text: #1d1d1f; --text2: #6e6e73; --line: rgba(0,0,0,.1); --soft: color-mix(in srgb, var(--accent) 12%, transparent); }
+        @media (prefers-color-scheme: dark) { :root { --text: #f5f5f7; --text2: #a1a1a6; --line: rgba(255,255,255,.14); --soft: color-mix(in srgb, var(--accent) 22%, transparent); } }
+        html, body { margin: 0; background: transparent; color: var(--text); -webkit-text-size-adjust: 100%; }
+        body { font: -apple-system-body; font-size: \(size)px; line-height: 1.45; padding: 20px 22px 40px; text-align: \(design.align); overflow-wrap: anywhere; }
+        .deck { font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 18px; }
+        .q { font-weight: 600; font-size: 1.08em; }
+        .q.dim { font-weight: 500; font-size: .95em; color: var(--text2); }
+        hr { border: 0; height: 1px; background: var(--line); margin: 18px 0; }
+        .a { font-size: 1.05em; }
+        .extra { margin-top: 16px; font-size: .86em; color: var(--text2); }
+        .cloze { font-weight: 650; color: var(--accent); background: var(--soft); border-radius: 8px; padding: .02em .32em; -webkit-box-decoration-break: clone; }
+        .cloze.gap { display: inline-block; min-width: 2.4em; padding: 0 .5em; border-radius: 999px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); text-align: center; }
+        .hint { margin-top: 18px; font-size: .86em; color: var(--text2); }
+        .diagram { margin-top: 20px; }
+        .cd-fig { margin: 0 auto !important; max-width: 480px; padding: 14px 14px 12px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+        .cd-fig-cap { margin: 0 0 10px !important; font-size: 13px; font-weight: 600; color: var(--text2); text-align: \(design.align); }
+        .cd-viz { display: block; width: 100%; height: auto; max-width: 448px; margin: 0 auto; }
+        .cdv-a { fill: var(--accent); } .cdv-as { stroke: var(--accent); }
+        .media { margin-top: 18px; } .media img, .q img, .a img { max-width: 100%; max-height: 340px; border-radius: 12px; }
+        .context { margin: 20px 0 0; padding: 10px 14px; border-left: 3px solid var(--line); text-align: left; font-size: .8em; color: var(--text2); }
+        .context .label { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+        a { color: var(--accent); }
+        .source { display: inline-block; margin-top: 18px; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .tags { margin-top: 14px; font-size: 12px; color: var(--text2); }
+        .tags span { display: inline-block; margin: 2px 3px; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
+        table { border-collapse: collapse; margin: 10px auto; font-size: .9em; } td, th { border: 1px solid var(--line); padding: 4px 8px; }
+        ul, ol { text-align: left; display: inline-block; margin: 6px 0; padding-left: 1.2em; }
+        code, pre { font: 0.88em ui-monospace, Menlo, monospace; }
+        </style></head><body class="\(side == .front ? "front" : "back")">\(body)</body></html>
+        """
+    }
+}

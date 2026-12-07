@@ -1,0 +1,541 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		15D37E40F99DE96E2D48D1D0 /* CardWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DA859CBEB802580427997 /* CardWebView.swift */; };
+		1A2BFCCA26C6A23DB4A90973 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */; };
+		1B870D7437332644569903EB /* DeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41F53BBEE4F211465ADAFC5F /* DeckView.swift */; };
+		6CC5F046BCCD97B3DA37E004 /* CueDeckApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */; };
+		7D1101EEC3969DDFE37E1095 /* DeckListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447AC3DCD8708152C7BEB094 /* DeckListView.swift */; };
+		857DCF2A4C21474FFA50CD3F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A57FE7D0BB78837E27C248 /* SettingsView.swift */; };
+		9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */; };
+		B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 58378E667B3D5C78447C2D22 /* Assets.xcassets */; };
+		C4ACDBAD241476D244F9E764 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBD7E20A57255467B655648 /* AppModel.swift */; };
+		D28FFBE30BE6AD67E5512269 /* CueDeckExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA69F1388D72719B1F507695 /* CueDeckCore */; };
+		F60778E802B49C7650946C4A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074086BD2BA90EAD352EE635 /* Keychain.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		9F4770E70EFAD24E41B6E9A0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C45328C6EA4A5A6C50E6C95B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BD23960A8F7F50BFD10ACF5F;
+			remoteInfo = CueDeckExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8FF3AD6F48FAF1DC5F895165 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D28FFBE30BE6AD67E5512269 /* CueDeckExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		074086BD2BA90EAD352EE635 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
+		41F53BBEE4F211465ADAFC5F /* DeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckView.swift; sourceTree = "<group>"; };
+		447AC3DCD8708152C7BEB094 /* DeckListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckListView.swift; sourceTree = "<group>"; };
+		58378E667B3D5C78447C2D22 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueDeckExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		94755BCBA7170772504CAAA0 /* Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Core; path = Core; sourceTree = SOURCE_ROOT; };
+		9DBD7E20A57255467B655648 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyView.swift; sourceTree = "<group>"; };
+		A8A57FE7D0BB78837E27C248 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		B8A07F0C9AEE651EA20CF5E0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDeckApp.swift; sourceTree = "<group>"; };
+		DF03E4ABC803AC9EE0847C9C /* CueDeck.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueDeck.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F01DA859CBEB802580427997 /* CardWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardWebView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A8525D43E81810FA3A0D06DB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		13D9D394A503F2FB6E217ECC /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				94755BCBA7170772504CAAA0 /* Core */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		1F921C94B57BA4F7795BC19D = {
+			isa = PBXGroup;
+			children = (
+				5803B113F3C1D0EDF7E4670E /* App */,
+				9DA907F32B86035CA16885DE /* Extension */,
+				13D9D394A503F2FB6E217ECC /* Packages */,
+				BB3B8E858ADF6D2528F3BAE2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5803B113F3C1D0EDF7E4670E /* App */ = {
+			isa = PBXGroup;
+			children = (
+				9DBD7E20A57255467B655648 /* AppModel.swift */,
+				58378E667B3D5C78447C2D22 /* Assets.xcassets */,
+				F01DA859CBEB802580427997 /* CardWebView.swift */,
+				C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */,
+				447AC3DCD8708152C7BEB094 /* DeckListView.swift */,
+				41F53BBEE4F211465ADAFC5F /* DeckView.swift */,
+				074086BD2BA90EAD352EE635 /* Keychain.swift */,
+				A8A57FE7D0BB78837E27C248 /* SettingsView.swift */,
+				9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		9DA907F32B86035CA16885DE /* Extension */ = {
+			isa = PBXGroup;
+			children = (
+				B8A07F0C9AEE651EA20CF5E0 /* Info.plist */,
+				35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */,
+			);
+			path = Extension;
+			sourceTree = "<group>";
+		};
+		BB3B8E858ADF6D2528F3BAE2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DF03E4ABC803AC9EE0847C9C /* CueDeck.app */,
+				6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		765CAA9285287D2E252AC97D /* CueDeck */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 46FD11CC2322FEBA7790FEE6 /* Build configuration list for PBXNativeTarget "CueDeck" */;
+			buildPhases = (
+				514778A01C93CAE0878143C5 /* Sources */,
+				85EE7305EBF93B597FB44838 /* Resources */,
+				A8525D43E81810FA3A0D06DB /* Frameworks */,
+				8FF3AD6F48FAF1DC5F895165 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2ECE1483D1F40C2F01B82638 /* PBXTargetDependency */,
+			);
+			name = CueDeck;
+			packageProductDependencies = (
+				BA69F1388D72719B1F507695 /* CueDeckCore */,
+			);
+			productName = CueDeck;
+			productReference = DF03E4ABC803AC9EE0847C9C /* CueDeck.app */;
+			productType = "com.apple.product-type.application";
+		};
+		BD23960A8F7F50BFD10ACF5F /* CueDeckExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D829FE1A486F0B79753DDEDF /* Build configuration list for PBXNativeTarget "CueDeckExtension" */;
+			buildPhases = (
+				394D1060F53E77056AB945D2 /* Sources */,
+				1393E603B91C37877A8274FE /* Copy the web extension (build/safari/extension) */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CueDeckExtension;
+			packageProductDependencies = (
+			);
+			productName = CueDeckExtension;
+			productReference = 6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C45328C6EA4A5A6C50E6C95B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					765CAA9285287D2E252AC97D = {
+						DevelopmentTeam = 2VR5L58D7U;
+						ProvisioningStyle = Automatic;
+					};
+					BD23960A8F7F50BFD10ACF5F = {
+						DevelopmentTeam = 2VR5L58D7U;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 5C29A7458680BCC4C16B1683 /* Build configuration list for PBXProject "CueDeck" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1F921C94B57BA4F7795BC19D;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9B8727F7D1AF557FBEEE73C2 /* XCLocalSwiftPackageReference "Core" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = BB3B8E858ADF6D2528F3BAE2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				765CAA9285287D2E252AC97D /* CueDeck */,
+				BD23960A8F7F50BFD10ACF5F /* CueDeckExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		85EE7305EBF93B597FB44838 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		1393E603B91C37877A8274FE /* Copy the web extension (build/safari/extension) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy the web extension (build/safari/extension)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nSRC=\"${PROJECT_DIR}/../build/safari/extension\"\nif [ ! -f \"$SRC/manifest.json\" ]; then echo \"error: run node scripts/safari.mjs first\"; exit 1; fi\nrsync -a --delete --exclude '*.swift' --exclude Info.plist --exclude _CodeSignature --exclude '*.mobileprovision' --exclude CueDeckExtension \"$SRC/\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\" --filter 'protect Info.plist' --filter 'protect CueDeckExtension' --filter 'protect _CodeSignature' --filter 'protect embedded.mobileprovision'\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		394D1060F53E77056AB945D2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A2BFCCA26C6A23DB4A90973 /* SafariWebExtensionHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		514778A01C93CAE0878143C5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C4ACDBAD241476D244F9E764 /* AppModel.swift in Sources */,
+				15D37E40F99DE96E2D48D1D0 /* CardWebView.swift in Sources */,
+				6CC5F046BCCD97B3DA37E004 /* CueDeckApp.swift in Sources */,
+				7D1101EEC3969DDFE37E1095 /* DeckListView.swift in Sources */,
+				1B870D7437332644569903EB /* DeckView.swift in Sources */,
+				F60778E802B49C7650946C4A /* Keychain.swift in Sources */,
+				857DCF2A4C21474FFA50CD3F /* SettingsView.swift in Sources */,
+				9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2ECE1483D1F40C2F01B82638 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BD23960A8F7F50BFD10ACF5F /* CueDeckExtension */;
+			targetProxy = 9F4770E70EFAD24E41B6E9A0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		5E432C020E353FBF03D5F6FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 2VR5L58D7U;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.3.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		60A962E6A315D7D673763E7D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = Extension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.dynnx.cuedeck.Extension;
+				PRODUCT_NAME = CueDeckExtension;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		812AC2045EF96759C31E73CE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 2VR5L58D7U;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.3.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		85592AE40E447AAF88B04391 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = CueDeck;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.dynnx.cuedeck;
+				PRODUCT_NAME = CueDeck;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8D836CB7AA694ED030EEDA56 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = Extension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.dynnx.cuedeck.Extension;
+				PRODUCT_NAME = CueDeckExtension;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D33A527064F323C878D70C6D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = CueDeck;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.dynnx.cuedeck;
+				PRODUCT_NAME = CueDeck;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		46FD11CC2322FEBA7790FEE6 /* Build configuration list for PBXNativeTarget "CueDeck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				85592AE40E447AAF88B04391 /* Debug */,
+				D33A527064F323C878D70C6D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5C29A7458680BCC4C16B1683 /* Build configuration list for PBXProject "CueDeck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E432C020E353FBF03D5F6FC /* Debug */,
+				812AC2045EF96759C31E73CE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D829FE1A486F0B79753DDEDF /* Build configuration list for PBXNativeTarget "CueDeckExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				60A962E6A315D7D673763E7D /* Debug */,
+				8D836CB7AA694ED030EEDA56 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		9B8727F7D1AF557FBEEE73C2 /* XCLocalSwiftPackageReference "Core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Core;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		BA69F1388D72719B1F507695 /* CueDeckCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CueDeckCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C45328C6EA4A5A6C50E6C95B /* Project object */;
+}

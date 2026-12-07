@@ -1,7 +1,7 @@
 // Side panel Settings tab: a compact view of the settings page. The AI and Anki sections are the
 // same builders the settings page uses (settings/sections.js); everything else links to the page.
 import { h, icon, toast } from './ui.js';
-import { aiSection, ankiSection, themeRow, openSettingsPage } from '../settings/sections.js';
+import { aiSection, ankiSection, syncSection, themeRow, openSettingsPage } from '../settings/sections.js';
 import { DEFAULTS, mergeSettings } from '../lib/settings.js';
 
 let watching = false;
@@ -24,6 +24,7 @@ export function renderSettings(app) {
       h('button', { class: 'btn', type: 'button', onclick: () => openSettingsPage() }, 'All settings'))),
     ...aiSection(ctx),
     ...ankiSection(ctx),
+    ...syncSection(ctx),
     h('section', { class: 'card form' },
       h('div', { class: 'links' },
         link('design', 'Card design', 'Colours, hint button, typing box, video clip'),

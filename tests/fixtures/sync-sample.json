@@ -1,0 +1,100 @@
+{
+  "format": "cuedeck-sync",
+  "version": 1,
+  "decks": {
+    "set-photosynthesis": {
+      "id": "set-photosynthesis",
+      "title": "Photosynthesis, explained",
+      "deck": "CueDeck::Photosynthesis, explained",
+      "source": {
+        "title": "Photosynthesis, explained",
+        "url": "https://www.youtube.com/watch?v=CueDeckDemo",
+        "videoId": "CueDeckDemo",
+        "channel": "Science Explained"
+      },
+      "updated": 1796644740000,
+      "cards": [
+        {
+          "id": "demo-8",
+          "type": "basic",
+          "front": "Why is the Calvin cycle called a cycle?",
+          "back": "Its last stage <b>rebuilds RuBP</b>, the molecule its first stage needs, so it can run again.",
+          "hint": "Look at what the last step makes.",
+          "context": "Finally the cycle regenerates RuBP so it can start again.",
+          "t": 530,
+          "tags": [
+            "biology",
+            "calvin_cycle"
+          ],
+          "visual": {
+            "kind": "cycle",
+            "title": "Calvin cycle",
+            "x": "",
+            "y": "",
+            "expr": "",
+            "range": "",
+            "items": [
+              {
+                "label": "Carbon fixation",
+                "value": "",
+                "group": ""
+              },
+              {
+                "label": "Reduction to G3P",
+                "value": "",
+                "group": ""
+              },
+              {
+                "label": "RuBP regenerated",
+                "value": "",
+                "group": ""
+              }
+            ]
+          },
+          "diagram": "<figure class=\"cd-fig cd-fig-cycle\" style=\"margin:16px auto;max-width:480px\"><svg class=\"cd-viz\" viewBox=\"0 0 400 249\" width=\"100%\" role=\"img\" aria-label=\"Calvin cycle\" xmlns=\"http://www.w3.org/2000/svg\" style=\"display:block;max-width:480px;height:auto;margin:0 auto;overflow:visible;font-family:-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, Roboto, &quot;Noto Sans&quot;, sans-serif\"><title>Calvin cycle</title><path d=\"M261.8,51.1 A96,96 0 0 1 293.9,144.7\" fill=\"none\" stroke=\"#0a84ff\" class=\"cdv-as\" stroke-width=\"2\" stroke-linecap=\"round\"/><path d=\"M292.7,149.5 L290.6,142.8 L297.8,144.8 Z\" fill=\"#0a84ff\" class=\"cdv-a\"/><path d=\"M265.2,194.9 A96,96 0 0 1 149.4,206.1\" fill=\"none\" stroke=\"#0a84ff\" class=\"cdv-as\" stroke-width=\"2\" stroke-linecap=\"round\"/><path d=\"M145.2,203.3 L152.2,203.6 L147.9,209.8 Z\" fill=\"#0a84ff\" class=\"cdv-a\"/><path d=\"M105.4,141.1 A96,96 0 0 1 134.4,54.4\" fill=\"none\" stroke=\"#0a84ff\" class=\"cdv-as\" stroke-width=\"2\" stroke-linecap=\"round\"/><path d=\"M138.2,51.1 L136.1,57.8 L131.2,52 Z\" fill=\"#0a84ff\" class=\"cdv-a\"/><rect x=\"140.4\" y=\"12.3\" width=\"119.2\" height=\"32.5\" rx=\"14\" fill=\"#0a84ff\" fill-opacity=\"0.12\" class=\"cdv-a\"/><rect x=\"140.9\" y=\"12.8\" width=\"118.2\" height=\"31.5\" rx=\"14\" fill=\"none\" stroke=\"#0a84ff\" stroke-opacity=\"0.45\" class=\"cdv-as\"/><text x=\"200\" y=\"33\" font-size=\"13\" font-weight=\"600\" text-anchor=\"middle\" fill=\"currentColor\">Carbon fixation</text><rect x=\"219.1\" y=\"156.3\" width=\"128\" height=\"32.5\" rx=\"14\" fill=\"currentColor\" fill-opacity=\".05\"/><rect x=\"219.6\" y=\"156.8\" width=\"127\" height=\"31.5\" rx=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-opacity=\".16\"/><text x=\"283.1\" y=\"177\" font-size=\"13\" font-weight=\"600\" text-anchor=\"middle\" fill=\"currentColor\">Reduction to G3P</text><rect x=\"67.3\" y=\"148\" width=\"99.2\" height=\"49\" rx=\"14\" fill=\"currentColor\" fill-opacity=\".05\"/><rect x=\"67.8\" y=\"148.5\" width=\"98.2\" height=\"48\" rx=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-opacity=\".16\"/><text x=\"116.9\" y=\"168.8\" font-size=\"13\" font-weight=\"600\" text-anchor=\"middle\" fill=\"currentColor\"><tspan x=\"116.9\">RuBP</tspan><tspan x=\"116.9\" dy=\"16.5\">regenerated</tspan></text><text x=\"200\" y=\"129.5\" font-size=\"14\" font-weight=\"650\" text-anchor=\"middle\" fill=\"currentColor\" fill-opacity=\"0.75\">Calvin cycle</text></svg></figure>"
+        },
+        {
+          "id": "demo-3",
+          "type": "reversed",
+          "front": "Stomata",
+          "back": "Small pores in a leaf that let CO₂ in and water vapour out.",
+          "extra": "Plants close them on hot, dry days to save water.",
+          "t": 410,
+          "tags": [
+            "terms"
+          ]
+        },
+        {
+          "id": "demo-2",
+          "type": "cloze",
+          "front": "Photosynthesis takes place in the {{c1::chloroplasts}}, where the pigment {{c2::chlorophyll::a green pigment}} absorbs red and blue light.",
+          "extra": "Green light is mostly reflected, which is why leaves look green.",
+          "context": "Inside every leaf cell you will find dozens of chloroplasts, and they are packed with chlorophyll, a pigment that soaks up red and blue light but bounces green light back.",
+          "t": 95,
+          "tags": [
+            "biology"
+          ]
+        }
+      ]
+    },
+    "set-deleted": {
+      "id": "set-deleted",
+      "updated": 1796558400000,
+      "deleted": true
+    }
+  },
+  "reviews": {},
+  "design": {
+    "accent": "#0a84ff",
+    "fontSize": "medium",
+    "align": "center",
+    "hintButton": true,
+    "recall": "tap",
+    "context": true,
+    "clip": "button",
+    "showTags": true,
+    "showDeck": true
+  },
+  "designUpdated": 1796641200000,
+  "updated": 1796644800000
+}

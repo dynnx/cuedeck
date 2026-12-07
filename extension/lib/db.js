@@ -32,9 +32,35 @@ async function tx(mode, fn) {
 
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-export const putSet = (set) => tx('readwrite', (s) => reqP(s.put({ ...set, updatedAt: Date.now() })));
+// Called after every change to the library (sync listens here; no import of sync.js, so no cycle).
+export const changeListeners = new Set();
+const changed = (what, id) => { for (const f of changeListeners) { try { f(what, id); } catch (e) { console.warn(e); } } };
+
+// A deleted set leaves a tombstone so other devices drop it too (docs/SYNC.md); saving it again clears it.
+async function tombstone(id, add) {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  const { syncState = {} } = await chrome.storage.local.get('syncState');
+  const t = { ...(syncState.tombstones || {}) };
+  if (add) t[id] = Date.now();
+  else if (id in t) delete t[id];
+  else return;
+  await chrome.storage.local.set({ syncState: { ...syncState, tombstones: t } });
+}
+
+export async function putSet(set) {
+  const r = await tx('readwrite', (s) => reqP(s.put({ ...set, updatedAt: Date.now() })));
+  await tombstone(set.id, false).catch(() => {});
+  changed('put', set.id);
+  return r;
+}
 export const getSet = (id) => tx('readonly', (s) => reqP(s.get(id)));
-export const deleteSet = (id) => tx('readwrite', (s) => reqP(s.delete(id)));
+export const getAllSets = () => tx('readonly', (s) => reqP(s.getAll()));
+export async function deleteSet(id) {
+  const r = await tx('readwrite', (s) => reqP(s.delete(id)));
+  await tombstone(id, true).catch(() => {});
+  changed('delete', id);
+  return r;
+}
 export const findByKey = (key) => tx('readonly', (s) => reqP(s.index('key').getAll(key)));
 
 // Light listing (no transcript, no media) for the Library view.
@@ -50,5 +76,9 @@ export async function listSets() {
 }
 
 export async function clearAll() {
-  return tx('readwrite', (s) => reqP(s.clear()));
+  const ids = (await getAllSets()).map((x) => x.id);
+  const r = await tx('readwrite', (s) => reqP(s.clear()));
+  for (const id of ids) await tombstone(id, true).catch(() => {});
+  changed('clear');
+  return r;
 }

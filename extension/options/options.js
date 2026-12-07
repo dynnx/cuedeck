@@ -3,16 +3,17 @@
 import { h, icon, segmented, confirmDialog, download, errorText, keys, isMac, commandKeys, fillShortcuts } from '../sidepanel/ui.js';
 import {
   aiSection, ankiSection, ankiSetupSteps, ankiStatusLine, cardsSection, designSection, sttSection, liveSection,
-  themeRow, card, row,
+  syncSection, themeRow, card, row,
 } from '../settings/sections.js';
 import * as AnkiConnect from '../lib/anki-connect.js';
 import { ANKICONNECT_CODE } from '../lib/anki-connect.js';
 import { loadSettings, saveSettings, mergeSettings, DEFAULTS } from '../lib/settings.js';
-import { listSets, getSet, putSet, clearAll } from '../lib/db.js';
+import { listSets, getSet, putSet, clearAll, changeListeners } from '../lib/db.js';
+import { scheduleSync } from '../lib/sync.js';
 import { fillTemplate, cleanDeckName, stripHtml, uid } from '../lib/util.js';
 
-const ROUTES = ['welcome', 'ai', 'cards', 'design', 'anki', 'stt', 'live', 'library', 'about'];
-const TITLES = { welcome: 'Get started', ai: 'How cards are written', cards: 'Cards', design: 'Card design', anki: 'Anki', stt: 'Videos without captions', live: 'Live mode & shortcuts', library: 'Library & backup', about: 'About' };
+const ROUTES = ['welcome', 'ai', 'cards', 'design', 'anki', 'sync', 'stt', 'live', 'library', 'about'];
+const TITLES = { welcome: 'Get started', ai: 'How cards are written', cards: 'Cards', design: 'Card design', anki: 'Anki', sync: 'Phone & sync', stt: 'Videos without captions', live: 'Live mode & shortcuts', library: 'Library & backup', about: 'About' };
 const main = document.getElementById('main');
 let settings = null;
 let route = 'welcome';
@@ -74,6 +75,7 @@ function onHash() {
   if (settings) render();
 }
 window.addEventListener('hashchange', onHash);
+changeListeners.add(() => scheduleSync());
 
 const lead = (text) => h('p', { class: 'lead muted' }, text);
 const stack = (...nodes) => h('div', { class: 'cds' }, ...nodes);
@@ -156,6 +158,13 @@ const PAGES = {
       stack(...ankiSection(ctx), ...(settings.anki.method === 'connect' ? ankiSetupSteps(ctx) : []))];
   },
 
+  // ---------------- Phone & sync
+  sync() {
+    return [h('h2', {}, 'Phone & sync'),
+      lead('Study your decks on iPhone in the CueDeck app. Decks go to a private gist in your GitHub account; the app keeps your progress there too.'),
+      stack(...syncSection(ctx))];
+  },
+
   // ---------------- Speech to text
   stt() {
     return [h('h2', {}, 'Videos without captions'),
@@ -209,7 +218,7 @@ const PAGES = {
             h('li', {}, h('b', {}, 'Cards.'), ' The transcript is split into sections at natural pauses, sent to the service you chose, and duplicates are removed across sections. Any length works.'),
             h('li', {}, h('b', {}, 'Anki.'), ' Notes go in through AnkiConnect or an .apkg file, with a link back to each moment and, if you like, a frame and audio clip.'))),
         card(h('h3', { class: 'ch' }, 'Privacy'),
-          h('p', { class: 'small muted' }, 'CueDeck has no account, no server and no tracking. Transcripts go only to the AI service you pick (nothing at all with Chrome built-in AI or No AI). Keys, settings and your library stay on this computer, and cards go only to your own Anki.')),
+          h('p', { class: 'small muted' }, 'CueDeck has no account, no server and no tracking. Transcripts go only to the AI service you pick (nothing at all with Chrome built-in AI or No AI). Keys, settings and your library stay on this computer, and cards go only to your own Anki. If you turn on Phone & sync, your decks also go to a private gist in your own GitHub account.')),
         card(h('h3', { class: 'ch' }, 'Credits'),
           h('ul', { class: 'about small' },
             h('li', {}, 'Card writing follows ', ext('https://www.supermemo.com/en/blog/twenty-rules-of-formulating-knowledge', 'SuperMemo\'s 20 rules of formulating knowledge'), ' and ', ext('https://andymatuschak.org/prompts/', 'Andy Matuschak\'s guide to writing good prompts'), '.'),

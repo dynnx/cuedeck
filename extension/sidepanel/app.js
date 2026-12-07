@@ -5,7 +5,8 @@ import { probeFrame, ytInfo, ytTranscript, collectCaptions, videoOp } from '../l
 import { parseJson3, parseInnertubeTranscript, parseAny, parsePlain, finalize, transcriptDuration, sliceSegments, paragraphs } from '../lib/transcript.js';
 import { generateCards, cardsFromText, rewriteCard } from '../lib/generate.js';
 import { GeminiProvider } from '../lib/providers.js';
-import { putSet, findByKey, getSet } from '../lib/db.js';
+import { putSet, findByKey, getSet, changeListeners } from '../lib/db.js';
+import { scheduleSync } from '../lib/sync.js';
 import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
 import { renderCreate } from './create-view.js';
 import { renderCards, appendCardNodes } from './cards-view.js';
@@ -781,6 +782,9 @@ app.renderSoft = () => { for (const f of app.soft) { try { f(); } catch { app.so
   app.settings = await loadSettings();
   applyTheme();
   app.render();
+  // Sync with the iPhone app: when the panel opens and a few seconds after each library change.
+  changeListeners.add(() => scheduleSync());
+  scheduleSync({ delay: 1500 });
   await app.detect();
   await handlePending();
 })();

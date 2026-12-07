@@ -1,0 +1,157 @@
+import SwiftUI
+import CueDeckCore
+
+struct StudyView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let deckIds: [String]?
+
+    @State private var current: StudyCard?
+    @State private var revealed = false
+    @State private var showHint = false
+    @State private var answered = 0
+    @State private var started = false
+    @State private var feedback = 0
+
+    private var decks: [Deck] {
+        guard let ids = deckIds else { return model.decks }
+        return model.decks.filter { ids.contains($0.id) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let card = current {
+                    CardWebView(html: CardPage.html(card, side: revealed ? .back : .front,
+                                                    deck: model.deck(card.deckId), design: model.design, hint: showHint))
+                        .id(card.id)
+                        .transition(.opacity)
+                    answerBar(card)
+                } else if started {
+                    finished
+                }
+            }
+            .background(Color(.systemBackground))
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
+                }
+                ToolbarItem(placement: .principal) {
+                    if current != nil { CountsView(counts: model.counts(decks)) }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!model.canUndo || answered == 0)
+                        .accessibilityLabel("Undo")
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: feedback)
+        .onAppear { if !started { advance(); started = true } }
+    }
+
+    @ViewBuilder private func answerBar(_ card: StudyCard) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            Group {
+                if revealed {
+                    let p = model.scheduler.preview(model.review(for: card), now: nowMs())
+                    HStack(spacing: 8) {
+                        ForEach(Rating.allCases) { r in
+                            Button { answer(card, r) } label: {
+                                VStack(spacing: 3) {
+                                    Text(Scheduler.label(ms: p[r] ?? 0)).font(.caption).monospacedDigit().opacity(0.8)
+                                    Text(r.title).font(.subheadline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(color(r))
+                            .keyboardShortcut(KeyEquivalent(Character("\(r.rawValue)")), modifiers: [])
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        if !card.card.hint.isEmpty && model.design.hintButton && !showHint {
+                            Button { showHint = true } label: {
+                                Label("Hint", systemImage: "lightbulb").font(.headline).frame(minHeight: 50).padding(.horizontal, 6)
+                            }
+                            .buttonStyle(.bordered)
+                            .keyboardShortcut("h", modifiers: [])
+                        }
+                        Button { withAnimation(.easeOut(duration: 0.15)) { revealed = true } } label: {
+                            Text("Show answer").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.space, modifiers: [])
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+        }
+        .background(.bar)
+    }
+
+    private var finished: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "checkmark.circle").font(.system(size: 52, weight: .light)).foregroundStyle(.green)
+            Text(answered > 0 ? "Done for now" : "Nothing to study").font(.title2.weight(.bold))
+            Group {
+                if answered > 0 { Text("You answered \(answered) \(answered == 1 ? "card" : "cards").") }
+                if let next = model.nextDue(decks) {
+                    Text("The next card is due \(next, format: .relative(presentation: .named)).")
+                }
+            }
+            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Spacer()
+            Button { close() } label: { Text("Back to decks").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
+                .buttonStyle(.borderedProminent)
+                .padding(16)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    private func color(_ r: Rating) -> Color {
+        switch r { case .again: .red; case .hard: .orange; case .good: .green; case .easy: .blue }
+    }
+
+    private func answer(_ card: StudyCard, _ r: Rating) {
+        model.answer(card, r)
+        answered += 1
+        feedback += 1
+        advance()
+    }
+
+    private func advance() {
+        revealed = false
+        showHint = false
+        let plan = model.plan(decks)
+        var next = StudyQueue.next(plan, answeredInSession: answered, now: nowMs())
+        // Don't show the card just answered straight away if something else is waiting.
+        if next?.id == current?.id, current != nil {
+            var p = plan
+            p.learning.removeAll { $0.id == current!.id }
+            p.later.removeAll { $0.card.id == current!.id }
+            next = StudyQueue.next(p, answeredInSession: answered, now: nowMs()) ?? next
+        }
+        withAnimation(.easeOut(duration: 0.15)) { current = next }
+    }
+
+    private func undo() {
+        guard let key = model.undo() else { return }
+        answered = max(answered - 1, 0)
+        let card = decks.flatMap(\.studyCards).first { $0.id == key }
+        revealed = false
+        showHint = false
+        current = card ?? current
+    }
+
+    private func close() {
+        dismiss()
+        Task { await model.syncIfDirty() }
+    }
+}

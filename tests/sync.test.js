@@ -1,0 +1,295 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  buildDeck, buildLocalDoc, mergeDocs, defaultDeckName, syncNow, findGist, readGist, fitFile,
+  FILE, SUBLING_FILE, FORMAT, IMAGE_MAX, KEEP_TOMBSTONES, SyncError,
+} from '../extension/lib/sync.js';
+import { DEFAULTS } from '../extension/lib/settings.js';
+import { fixtureDoc } from '../scripts/make-sync-fixture.mjs';
+
+const NOW = Date.UTC(2026, 11, 7, 12);
+const DAY = 86400000;
+const cycle = { kind: 'cycle', title: 'Water cycle', x: '', y: '', expr: '', range: '', items: ['Evaporation', 'Condensation', 'Precipitation'].map((label) => ({ label, value: '', group: '' })) };
+const img = (n) => 'data:image/jpeg;base64,' + 'A'.repeat(n - 23);
+
+function sampleSet(over = {}) {
+  return {
+    id: 'set-1', key: 'yt:abc', deckName: '', createdAt: NOW - DAY, updatedAt: NOW - 1000,
+    source: { kind: 'youtube', title: 'Water::Cycle', url: 'https://www.youtube.com/watch?v=abc', videoId: 'abc', channel: 'Sci', duration: 600 },
+    transcript: { segs: [{ t: 0, text: 'long transcript' }] },
+    cards: [
+      { id: 'c1', type: 'basic', front: 'Q?', back: 'A', hint: '', extra: 'E', context: 'ctx', t: 12.5, tags: ['x'], visual: cycle, selected: true, exported: true, audio: 'data:audio/mp3;base64,AAAA', image: img(100) },
+      { id: 'c2', type: 'reversed', front: 'Term', back: 'Meaning', t: null, tags: [] },
+      { id: 'c3', type: 'cloze', front: '{{c1::a}} and {{c2::b::hint}}', back: '', selected: false },
+      { id: 'c4', type: 'basic', front: 'Broken diagram?', back: 'A', visual: { kind: 'bar', items: [] } },
+    ],
+    ...over,
+  };
+}
+
+// ------------------------------------------------------------------ pure parts
+
+test('a library set becomes a deck: selected cards, known fields, a drawn diagram, no audio', () => {
+  const d = buildDeck(sampleSet());
+  assert.equal(d.id, 'set-1');
+  assert.equal(d.title, 'Water::Cycle');
+  assert.equal(d.deck, 'CueDeck::Water Cycle');
+  assert.deepEqual(d.source, { title: 'Water::Cycle', url: 'https://www.youtube.com/watch?v=abc', videoId: 'abc', channel: 'Sci' });
+  assert.equal(d.updated, NOW - 1000);
+  assert.deepEqual(d.cards.map((c) => c.id), ['c1', 'c2', 'c4']);
+  const [c1, c2, c4] = d.cards;
+  assert.deepEqual(Object.keys(c1).sort(), ['back', 'context', 'diagram', 'extra', 'front', 'id', 'image', 't', 'tags', 'type', 'visual']);
+  assert.match(c1.diagram, /^<figure class="cd-fig cd-fig-cycle"[\s\S]*<svg class="cd-viz"/);
+  assert.equal(c1.t, 12.5);
+  assert.equal(c2.t, null);
+  assert.equal(c4.visual, undefined, 'a diagram that cannot be drawn is left out');
+  assert.equal(c4.diagram, undefined);
+  for (const c of d.cards) assert.equal(c.audio, undefined);
+  assert.equal(buildDeck(sampleSet({ deckName: 'Mine::Deck' })).deck, 'Mine::Deck');
+  assert.equal(defaultDeckName(sampleSet(), '{channel}::{date}'), 'Sci::2026-12-06');
+});
+
+test('pictures: too big ones stay home, and newest decks keep theirs first', () => {
+  const big = buildDeck(sampleSet({ cards: [{ id: 'x', front: 'Q', back: 'A', image: img(IMAGE_MAX + 1) }, { id: 'y', front: 'Q', back: 'A', image: 'https://not-a-data-url' }] }));
+  assert.equal(big.cards[0].image, undefined);
+  assert.equal(big.cards[1].image, undefined);
+  const many = (id, updatedAt) => sampleSet({ id, updatedAt, cards: Array.from({ length: 11 }, (_, i) => ({ id: `${id}-${i}`, front: 'Q', back: 'A', image: img(140000) })) });
+  const doc = buildLocalDoc([many('old', NOW - 5000), many('new', NOW - 10)], { now: NOW });
+  const count = (id) => doc.decks[id].cards.filter((c) => c.image).length;
+  assert.equal(count('new'), 11);
+  assert.equal(count('old'), 10, '22 × 140 000 is over 3 000 000: the older deck loses one');
+});
+
+test('local doc: tombstones for deleted sets, old ones forgotten, empty sets left out, no reviews', () => {
+  const doc = buildLocalDoc([sampleSet(), sampleSet({ id: 'empty', cards: [] })], {
+    tombstones: { gone: NOW - DAY, ancient: NOW - KEEP_TOMBSTONES - DAY, 'set-1': NOW - DAY },
+    design: DEFAULTS.design, designUpdated: 5, now: NOW,
+  });
+  assert.deepEqual(Object.keys(doc.decks).sort(), ['gone', 'set-1']);
+  assert.deepEqual(doc.decks.gone, { id: 'gone', updated: NOW - DAY, deleted: true });
+  assert.equal(doc.reviews, undefined);
+  assert.equal(doc.designUpdated, 5);
+});
+
+test('merge: newer deck wins, a tombstone wins a tie, old tombstones go, reviews pass through', () => {
+  const review = { state: 2, step: 0, due: NOW + DAY, s: 3.1, d: 5, reps: 4, lapses: 0, last: NOW - DAY, updated: NOW - DAY };
+  const remote = {
+    format: FORMAT, version: 1, updated: NOW - 100, phoneOnly: { keep: true },
+    decks: {
+      a: { id: 'a', title: 'remote newer', updated: 20, cards: [] },
+      b: { id: 'b', title: 'remote older', updated: 10, cards: [] },
+      c: { id: 'c', title: 'tie', updated: NOW - 30, cards: [] },
+      old: { id: 'old', updated: NOW - KEEP_TOMBSTONES - 1, deleted: true },
+      other: { id: 'other', title: 'from another browser', updated: 5, cards: [] },
+    },
+    reviews: { 'c1|0': review },
+    design: { accent: '#ff3b30' }, designUpdated: 50,
+  };
+  const local = {
+    format: FORMAT, version: 1, updated: 0,
+    decks: {
+      a: { id: 'a', title: 'local older', updated: 10, cards: [] },
+      b: { id: 'b', title: 'local newer', updated: 20, cards: [] },
+      c: { id: 'c', updated: NOW - 30, deleted: true },
+    },
+    design: { accent: '#0a84ff' }, designUpdated: 40,
+  };
+  const { doc, changed } = mergeDocs(local, remote, NOW);
+  assert.equal(changed, true);
+  assert.equal(doc.decks.a.title, 'remote newer');
+  assert.equal(doc.decks.b.title, 'local newer');
+  assert.equal(doc.decks.c.deleted, true);
+  assert.equal(doc.decks.old, undefined);
+  assert.equal(doc.decks.other.title, 'from another browser');
+  assert.deepEqual(doc.reviews, { 'c1|0': review });
+  assert.deepEqual(doc.phoneOnly, { keep: true });
+  assert.deepEqual(doc.design, { accent: '#ff3b30' }, 'the newer design wins');
+  assert.equal(doc.updated, NOW);
+
+  // Nothing new: no write, and `updated` stays.
+  const again = mergeDocs({ format: FORMAT, decks: { a: doc.decks.a } }, doc, NOW + 5);
+  assert.equal(again.changed, false);
+  assert.equal(again.doc.updated, NOW);
+  // No remote file yet: everything is new.
+  assert.equal(mergeDocs(local, null, NOW).changed, true);
+});
+
+test('fitFile drops pictures from the oldest decks to stay under the limit', () => {
+  const doc = { format: FORMAT, decks: {
+    old: { id: 'old', updated: 1, cards: [{ id: 'o', image: img(4000) }] },
+    new: { id: 'new', updated: 2, cards: [{ id: 'n', image: img(4000) }] },
+  } };
+  const text = fitFile(doc, 6000);
+  const out = JSON.parse(text);
+  assert.equal(out.decks.old.cards[0].image, undefined);
+  assert.ok(out.decks.new.cards[0].image);
+  assert.throws(() => fitFile({ format: FORMAT, decks: { a: { id: 'a', updated: 1, cards: [{ id: 'x', front: 'y'.repeat(500) }] } } }, 100), SyncError);
+});
+
+test('the fixture for the iPhone app is up to date (node scripts/make-sync-fixture.mjs)', () => {
+  const file = JSON.parse(readFileSync(new URL('./fixtures/sync-sample.json', import.meta.url), 'utf8'));
+  assert.deepEqual(file, JSON.parse(JSON.stringify(fixtureDoc())));
+  const deck = file.decks['set-photosynthesis'];
+  assert.deepEqual(deck.cards.map((c) => c.type), ['basic', 'reversed', 'cloze']);
+  assert.ok(deck.cards[0].diagram);
+  assert.deepEqual(file.reviews, {});
+});
+
+// ------------------------------------------------------------------ fake GitHub
+
+function fakeGitHub({ token = 'good', gists = [], status = null, headers = {} } = {}) {
+  const calls = [];
+  let n = 0;
+  const json = (body, st = 200, h = {}) => new Response(JSON.stringify(body), { status: st, headers: { 'content-type': 'application/json', ...h } });
+  const summary = (g) => ({ id: g.id, description: g.description, public: g.public, html_url: `https://gist.github.com/${g.id}`, updated_at: g.updated_at,
+    files: Object.fromEntries(Object.keys(g.files).map((k) => [k, { filename: k, raw_url: `https://gist.githubusercontent.com/raw/${g.id}/${k}` }])) });
+  const full = (g) => ({ ...summary(g), files: Object.fromEntries(Object.entries(g.files).map(([k, f]) => {
+    const big = f.content.length > 1000 && g.truncate;
+    return [k, { filename: k, raw_url: `https://gist.githubusercontent.com/raw/${g.id}/${k}`, truncated: !!big, content: big ? f.content.slice(0, 1000) : f.content }];
+  })) });
+  const fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ url, method, body, headers: opts.headers || {}, credentials: opts.credentials });
+    const u = new URL(url);
+    if (u.host === 'gist.githubusercontent.com') {
+      const [, , id, name] = u.pathname.split('/');
+      return new Response(gists.find((g) => g.id === id).files[name].content);
+    }
+    if (status) return json({ message: status.message || 'nope' }, status.code, headers);
+    if (opts.headers?.Authorization !== 'Bearer ' + token) return json({ message: 'Bad credentials' }, 401);
+    if (u.pathname === '/gists' && method === 'GET') {
+      const page = +u.searchParams.get('page'), per = +u.searchParams.get('per_page');
+      return json(gists.slice((page - 1) * per, page * per).map(summary));
+    }
+    if (u.pathname === '/gists' && method === 'POST') {
+      const g = { id: 'new' + ++n, description: body.description, public: body.public, updated_at: new Date(NOW).toISOString(), files: body.files };
+      gists.push(g);
+      return json(full(g), 201);
+    }
+    const id = u.pathname.split('/')[2];
+    const g = gists.find((x) => x.id === id);
+    if (!g) return json({ message: 'Not Found' }, 404);
+    if (method === 'GET') return json(full(g));
+    if (method === 'PATCH') {
+      for (const [k, f] of Object.entries(body.files)) g.files[k] = { content: f.content };
+      return json(full(g));
+    }
+    return json({}, 405);
+  };
+  return { fetch, gists, calls };
+}
+
+function memStorage(init = {}) {
+  let state = { ...init };
+  return { get: async () => ({ ...state }), set: async (s) => { state = { ...s }; }, get state() { return state; } };
+}
+const settings = (over = {}) => ({ ...DEFAULTS, sync: { token: 'good', auto: true }, ...over });
+const gist = (id, files, updated = NOW - DAY) => ({ id, description: 'x', public: false, updated_at: new Date(updated).toISOString(), files });
+const subling = () => ({ content: JSON.stringify({ format: 'subling-sync', version: 1, words: { hola: 1 } }) });
+
+test('first sync with no gist creates a secret "CueDeck sync" gist', async () => {
+  const gh = fakeGitHub({ gists: [gist('unrelated', { 'notes.md': { content: 'hi' } })] });
+  const storage = memStorage();
+  const st = await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage });
+  const created = gh.gists.find((g) => g.id === 'new1');
+  assert.equal(created.description, 'CueDeck sync');
+  assert.equal(created.public, false);
+  assert.deepEqual(Object.keys(created.files), [FILE]);
+  const doc = JSON.parse(created.files[FILE].content);
+  assert.equal(doc.format, FORMAT);
+  assert.equal(doc.decks['set-1'].cards.length, 3);
+  assert.deepEqual(doc.reviews, {});
+  assert.equal(st.gistId, 'new1');
+  assert.equal(st.decks, 1);
+  assert.equal(st.cards, 3);
+  assert.equal(storage.state.lastError, '');
+});
+
+test('Subling\'s gist is shared: our file goes in beside theirs, and only ours is ever sent', async () => {
+  const gh = fakeGitHub({ gists: [gist('other', { 'a.txt': { content: 'a' } }, NOW), gist('sub', { [SUBLING_FILE]: subling() })] });
+  const storage = memStorage();
+  await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage });
+  const sub = gh.gists.find((g) => g.id === 'sub');
+  assert.deepEqual(Object.keys(sub.files).sort(), [FILE, SUBLING_FILE]);
+  assert.deepEqual(JSON.parse(sub.files[SUBLING_FILE].content).words, { hola: 1 });
+  const patches = gh.calls.filter((c) => c.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.deepEqual(Object.keys(patches[0].body), ['files']);
+  assert.deepEqual(Object.keys(patches[0].body.files), [FILE]);
+  assert.equal(storage.state.gistId, 'sub');
+  assert.equal(gh.calls.filter((c) => c.method === 'POST').length, 0);
+});
+
+test('a gist that already has cuedeck-sync.json beats Subling\'s, across pages', async () => {
+  const filler = Array.from({ length: 100 }, (_, i) => gist('f' + i, { 'x.txt': { content: '' } }, NOW));
+  const gh = fakeGitHub({ gists: [gist('sub', { [SUBLING_FILE]: subling() }, NOW), ...filler,
+    gist('ours', { [FILE]: { content: JSON.stringify({ format: FORMAT, version: 1, updated: 1, decks: {}, reviews: {} }) } }, NOW - DAY)] });
+  const found = await findGist(gh.fetch, 'good');
+  assert.equal(found.id, 'ours');
+  assert.ok(gh.calls.some((c) => c.url.includes('page=2')));
+});
+
+test('phone reviews survive a browser sync; nothing new means no write', async () => {
+  const review = { state: 1, step: 1, due: NOW + 600000, s: 2.3, d: 5.2, reps: 1, lapses: 0, last: NOW, updated: NOW };
+  const first = fakeGitHub();
+  const storage = memStorage();
+  await syncNow({ fetch: first.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage });
+  // The phone studies a card and writes its review.
+  const g = first.gists[0];
+  const doc = JSON.parse(g.files[FILE].content);
+  doc.reviews['c1|0'] = review;
+  g.files[FILE].content = JSON.stringify(doc);
+  // The browser syncs again with nothing new: reads, doesn't write.
+  const n = first.calls.length;
+  const st = await syncNow({ fetch: first.fetch, now: NOW + 1000, settings: settings(), sets: [sampleSet()], storage });
+  assert.equal(st.wrote, false);
+  assert.equal(first.calls.slice(n).filter((c) => c.method === 'PATCH').length, 0);
+  // A card changes: the browser writes, and the review is still there.
+  const edited = sampleSet({ updatedAt: NOW + 2000 });
+  edited.cards[0].back = 'A, edited';
+  await syncNow({ fetch: first.fetch, now: NOW + 3000, settings: settings(), sets: [edited], storage });
+  const after = JSON.parse(g.files[FILE].content);
+  assert.equal(after.decks['set-1'].cards[0].back, 'A, edited');
+  assert.deepEqual(after.reviews['c1|0'], review);
+});
+
+test('deleting a set sends a tombstone', async () => {
+  const gh = fakeGitHub();
+  const storage = memStorage();
+  await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage });
+  await storage.set({ ...storage.state, tombstones: { 'set-1': NOW + 10 } });
+  await syncNow({ fetch: gh.fetch, now: NOW + 20, settings: settings(), sets: [], storage });
+  const doc = JSON.parse(gh.gists[0].files[FILE].content);
+  assert.deepEqual(doc.decks['set-1'], { id: 'set-1', updated: NOW + 10, deleted: true });
+  assert.equal(storage.state.decks, 0);
+});
+
+test('a big file is read from raw_url without the token', async () => {
+  const content = JSON.stringify({ format: FORMAT, version: 1, updated: 1, decks: { z: { id: 'z', title: 'big', updated: 1, cards: [{ id: 'q', front: 'x'.repeat(5000) }] } }, reviews: {} });
+  const gh = fakeGitHub({ gists: [{ ...gist('ours', { [FILE]: { content } }), truncate: true }] });
+  const r = await readGist(gh.fetch, 'good', 'ours');
+  assert.equal(r.doc.decks.z.title, 'big');
+  const raw = gh.calls.find((c) => c.url.startsWith('https://gist.githubusercontent.com/'));
+  assert.ok(raw);
+  assert.equal(raw.headers.Authorization, undefined);
+  assert.equal(raw.credentials, 'omit');
+});
+
+test('errors are explained, and stored for the settings page', async () => {
+  const run = (gh, over = {}) => syncNow({ fetch: gh.fetch, now: NOW, settings: settings(over), sets: [sampleSet()], storage: memStorage() });
+  await assert.rejects(run(fakeGitHub(), { sync: { token: '', auto: true } }), /Add a GitHub token/);
+  await assert.rejects(run(fakeGitHub({ token: 'other' })), /didn't accept this token/);
+  await assert.rejects(run(fakeGitHub({ status: { code: 403, message: 'Resource not accessible by personal access token' } })), /Gists: Read and write/);
+  await assert.rejects(run(fakeGitHub({ status: { code: 403, message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.round(Date.now() / 1000) + 600) } })), /slow down/);
+  await assert.rejects(run({ fetch: async () => { throw new TypeError('Failed to fetch'); } }), /Can't reach GitHub/);
+  // A token without the Gists permission gets 404 when creating.
+  const gh = fakeGitHub();
+  const orig = gh.fetch;
+  gh.fetch = async (url, o) => (o?.method === 'POST' ? new Response('{"message":"Not Found"}', { status: 404 }) : orig(url, o));
+  const storage = memStorage();
+  await assert.rejects(syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage }), /can't create gists/);
+  assert.match(storage.state.lastError, /can't create gists/);
+  assert.equal(storage.state.lastErrorAt, NOW);
+});
