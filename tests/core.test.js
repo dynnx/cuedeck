@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseJson3, parseVtt, parseSrt, parseTtml, parsePlain, parseAny, parseTimedTextXml, parseInnertubeTranscript, paragraphs, toPromptText, sliceSegments } from '../extension/lib/transcript.js';
-import { chunkSegments, normalizeCard, isDuplicate, generateCards } from '../extension/lib/generate.js';
+import { parseJson3, parseVtt, parseSrt, parseTtml, parsePlain, parseAny, parseTimedTextXml, parseInnertubeTranscript, paragraphs, toPromptText, sliceSegments, contextAround } from '../extension/lib/transcript.js';
+import { chunkSegments, normalizeCard, isDuplicate, generateCards, mdToHtml, sentenceWith } from '../extension/lib/generate.js';
+import { CARDS_SCHEMA, systemPrompt, REWRITES, rewritePrompt } from '../extension/lib/prompts.js';
 import { parseCardsJson } from '../extension/lib/providers.js';
-import { heuristicCards } from '../extension/lib/heuristic.js';
+import { heuristicCards, hintFor } from '../extension/lib/heuristic.js';
 import { fmtTime, parseTime, sanitizeHtml, cleanDeckName } from '../extension/lib/util.js';
-import { toAnkiTsv, toTwoColumn } from '../extension/lib/exporters.js';
+import { toAnkiTsv, toTwoColumn, toMarkdown, TSV_FIELDS } from '../extension/lib/exporters.js';
 import { cardToNote } from '../extension/lib/anki-notes.js';
 import { DEFAULTS, mergeSettings } from '../extension/lib/settings.js';
 
@@ -151,6 +152,85 @@ test('normalizeCard: cloze handling, markdown, sanitising, time clamp', () => {
   assert.equal(c4.front, '2*3*4 = ?');
 });
 
+test('schema: hint is a required string, prompt asks for it', () => {
+  const item = CARDS_SCHEMA.properties.cards.items;
+  assert.equal(item.properties.hint.type, 'string');
+  assert.ok(item.required.includes('hint'));
+  // OpenAI strict mode: every property required, no extras.
+  assert.deepEqual([...item.required].sort(), Object.keys(item.properties).sort());
+  assert.equal(item.additionalProperties, false);
+  const sys = systemPrompt({ mode: 'deep', cardType: 'mixed' });
+  assert.match(sys, /"hint":"…"/);
+  assert.match(sys, /<table>/);
+  assert.match(sys, /<ol>/);
+  assert.match(systemPrompt({ mode: 'exam' }), /Comparisons/);
+  assert.equal(REWRITES.hint, 'Add a hint');
+  assert.match(rewritePrompt({ type: 'basic', front: 'Q', back: 'A', hint: 'H' }, 'fix'), /"hint":"H"/);
+  assert.match(rewritePrompt({ type: 'basic', front: 'Q', back: 'A' }, 'hint'), /Never include the answer/);
+});
+
+test('parseCardsJson salvages truncated cards that start with "hint"', () => {
+  const got = parseCardsJson('{"cards":[{"hint":"a gas","type":"basic","front":"Q1","back":"A1","extra":"","t":"","tags":[]},{"hint":"x","front":"Q2');
+  assert.deepEqual(got.map((c) => [c.front, c.hint]), [['Q1', 'a gas']]);
+});
+
+test('normalizeCard: hint kept, sanitised, dropped when it repeats the answer', () => {
+  const ok = normalizeCard({ type: 'basic', front: 'What gas do plants release?', back: 'Oxygen', hint: 'Think about **what we breathe**<script>x</script>' }, null);
+  assert.equal(ok.hint, 'Think about <b>what we breathe</b>');
+  assert.equal(normalizeCard({ type: 'basic', front: 'What gas?', back: 'Oxygen', hint: 'It is oxygen' }, null).hint, '');
+  assert.equal(normalizeCard({ type: 'basic', front: 'What gas?', back: 'Oxygen.', hint: 'OXYGEN' }, null).hint, '');
+  assert.equal(normalizeCard({ type: 'cloze', front: 'Plants release {{c1::oxygen}}', back: '', hint: 'a gas, not oxygen' }, null).hint, '');
+  assert.equal(normalizeCard({ type: 'cloze', front: 'Plants release {{c1::oxygen}}', back: '', hint: 'a gas' }, null).hint, 'a gas');
+  // Partial overlap with a longer answer is fine.
+  assert.equal(normalizeCard({ type: 'basic', front: 'What is ATP?', back: 'The energy currency of the cell', hint: 'Think energy' }, null).hint, 'Think energy');
+  // Missing hint/context become ''.
+  const bare = normalizeCard({ type: 'basic', front: 'Q', back: 'A' }, null);
+  assert.equal(bare.hint, '');
+  assert.equal(bare.context, '');
+});
+
+test('context: transcript words around the card moment, cut at word boundaries', () => {
+  const segs = [];
+  for (let i = 0; i < 30; i++) segs.push({ start: i * 5, end: i * 5 + 5, text: `Sentence number ${i} has six words.` });
+  const c = contextAround(segs, 50);
+  // Segments overlapping [40, 75]: 8 through 15 (edges touch), whole sentences, no cut.
+  assert.ok(c.startsWith('Sentence number 8 has'), c);
+  assert.ok(c.endsWith('words.'));
+  assert.ok(c.split(' ').length <= 60);
+  assert.ok(!c.includes('…'));
+  const long = contextAround(segs, 50, { before: 30, after: 60 });
+  assert.ok(long.replace('…', '').split(' ').length <= 60);
+  assert.ok(long.startsWith('…') || long.endsWith('…'));
+  assert.equal(contextAround(segs, null), '');
+  assert.equal(contextAround([{ start: null, end: null, text: 'x y z' }], 10), '');
+  // Mid-sentence edges get an ellipsis.
+  const mid = contextAround([{ start: 0, end: 3, text: 'Earlier words.' }, { start: 3, end: 5, text: 'and the start of a' }, { start: 5, end: 10, text: 'thought that ends' }, { start: 100, end: 105, text: 'Later.' }], 6, { before: 2, after: 2 });
+  assert.equal(mid, '…and the start of a thought that ends…');
+  // normalizeCard uses the chunk's segments.
+  const card = normalizeCard({ type: 'basic', front: 'Q', back: 'A', t: '0:50' }, { start: 0, end: 150, segs });
+  assert.equal(card.context, c);
+  assert.equal(normalizeCard({ type: 'basic', front: 'Q', back: 'A', t: '0:50' }, { start: 0, end: 150 }).context, '');
+});
+
+test('mdToHtml: markdown tables and lists become HTML', () => {
+  assert.equal(mdToHtml('| Type | Speed |\n|---|:--:|\n| **A** | fast |\n| B | slow |'),
+    '<table><thead><tr><th>Type</th><th>Speed</th></tr></thead><tbody><tr><td><b>A</b></td><td>fast</td></tr><tr><td>B</td><td>slow</td></tr></tbody></table>');
+  assert.equal(mdToHtml('Steps:\n1. Mix\n2. Heat\n3. Cool'), 'Steps:<ol><li>Mix</li><li>Heat</li><li>Cool</li></ol>');
+  assert.equal(mdToHtml('- one\n- two\nafter'), '<ul><li>one</li><li>two</li></ul>after');
+  assert.equal(mdToHtml('1. Only one item'), '1. Only one item');
+  assert.equal(mdToHtml('a | b'), 'a | b');
+  assert.equal(mdToHtml('line1\n\nline2'), 'line1<br><br>line2');
+  // HTML written by the model keeps its structure without stray <br>s.
+  assert.equal(mdToHtml('<table>\n<tr><th>X</th></tr>\n<tr><td onclick="x">1</td></tr>\n</table>'), '<table><tr><th>X</th></tr><tr><td>1</td></tr></table>');
+  assert.equal(mdToHtml('<ol>\n<li>a</li>\n<li>b</li>\n</ol>'), '<ol><li>a</li><li>b</li></ol>');
+});
+
+test('sentenceWith finds the sentence holding the answer', () => {
+  const text = 'Plants are green. Chlorophyll absorbs red and blue light. It reflects green.';
+  assert.equal(sentenceWith(text, 'red and blue'), 'Chlorophyll absorbs red and blue light.');
+  assert.equal(sentenceWith(text, 'ultraviolet'), '');
+});
+
 test('duplicate detection', () => {
   const pool = [{ front: 'What does the mitochondria produce?', back: 'ATP' }];
   assert.equal(isDuplicate({ front: 'What does the mitochondria produce', back: 'ATP.' }, pool), true);
@@ -162,6 +242,12 @@ test('sanitizeHtml keeps formatting, drops scripts and handlers', () => {
     '<b>bold</b><a href="https://a.b">l</a><a>j</a>');
   assert.equal(sanitizeHtml('<img src="cuedeck-abc.jpg" onerror="x">'), '<img src="cuedeck-abc.jpg">');
   assert.equal(sanitizeHtml('<iframe src="x"></iframe>ok'), 'ok');
+});
+
+test('sanitizeHtml allows tables but strips their attributes and scripts', () => {
+  assert.equal(sanitizeHtml('<table border="1" style="x"><thead><tr><th onclick="a()">H</th></tr></thead><tbody><tr><td class="c">1<script>bad()</script></td></tr></tbody></table>'),
+    '<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>');
+  assert.equal(sanitizeHtml('<td><img src=x onerror=alert(1)></td><caption>c</caption><colgroup></colgroup>'), '<td></td>c');
 });
 
 // ---------- no-AI generator ----------
@@ -176,6 +262,23 @@ test('heuristic cards from a transcript', () => {
   assert.ok(cards.length >= 2);
   assert.ok(!cards.some((c) => /subscribe/i.test(c.front)));
   assert.ok(cards.some((c) => c.type === 'cloze' && /\{\{c1::/.test(c.front)));
+  // Hints that narrow the answer without giving it away, and transcript context.
+  for (const c of cards) {
+    assert.equal(typeof c.hint, 'string');
+    assert.ok(c.hint.length > 0, 'every heuristic card has a hint');
+    const answer = c.type === 'cloze' ? /\{\{c1::(.*?)\}\}/.exec(c.front)[1] : c.back;
+    assert.ok(!c.hint.toLowerCase().includes(answer.toLowerCase()), 'hint does not contain the answer');
+    assert.ok(c.context.length > 0);
+  }
+});
+
+test('heuristic hints', () => {
+  assert.equal(hintFor('photosynthesis'), 'Starts with "p" · 14 letters');
+  assert.equal(hintFor('carbon dioxide'), 'Starts with "c" · 2 words');
+  assert.equal(hintFor('30 percent'), 'A percentage');
+  assert.equal(hintFor('6'), 'A number');
+  assert.equal(hintFor('5 years'), 'A number of years');
+  assert.equal(hintFor('ox'), '');
 });
 
 // ---------- full pipeline with a mocked OpenAI-compatible server ----------
@@ -274,16 +377,49 @@ test('generateCards: no-AI provider works offline', async () => {
 });
 
 // ---------- exports ----------
-test('Anki TSV export with headers and stock note types', () => {
+test('Anki TSV export follows the CueDeck note-type field order', () => {
+  const src = { title: 'Vid', videoId: 'abcdefghijk', url: 'https://www.youtube.com/watch?v=abcdefghijk' };
   const tsv = toAnkiTsv([
-    { id: '1', type: 'basic', front: 'Q\twith tab', back: 'A', extra: 'E', t: 65, tags: ['x'] },
+    { id: '1', type: 'basic', front: 'Q\twith tab', back: 'A', hint: 'Starts with a', extra: 'E', context: 'He said A & B.', t: 65, tags: ['x'] },
     { id: '2', type: 'cloze', front: 'The {{c1::sun}} is a star', back: '', extra: '', t: null, tags: [] },
-  ], { deckName: 'A::B', source: { title: 'Vid', videoId: 'abcdefghijk', url: 'https://www.youtube.com/watch?v=abcdefghijk' }, baseTags: ['cuedeck'] });
+    { id: '3', type: 'reversed', front: 'Term', back: 'Definition', extra: '', t: 5, tags: [] },
+  ], { deckName: 'A::B', source: src, baseTags: ['cuedeck'] });
   const lines = tsv.trim().split('\n');
-  assert.equal(lines[0], '#separator:tab');
-  assert.equal(lines[5], 'Basic\tA::B\t"Q\twith tab"\t"A<br><br>E<br><br><a href=""https://www.youtube.com/watch?v=abcdefghijk&amp;t=65s"">Vid</a> · 1:05"\tcuedeck x');
-  assert.match(lines[6], /^Cloze\tA::B\tThe \{\{c1::sun\}\} is a star\t/);
+  assert.deepEqual(lines.slice(0, 5), ['#separator:tab', '#html:true', '#notetype column:1', '#deck column:2', '#tags column:3']);
+  // Split a TSV row, honouring quoted cells.
+  const parse = (line) => {
+    const out = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === '\t') { out.push(cur); cur = ''; } else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  };
+  assert.deepEqual(TSV_FIELDS.basic, ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  assert.deepEqual(TSV_FIELDS.cloze, ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']);
+  const basic = parse(lines[5]);
+  assert.equal(basic.length, 3 + TSV_FIELDS.basic.length);
+  assert.deepEqual(basic.slice(0, 8), ['CueDeck Basic', 'A::B', 'cuedeck x', 'Q\twith tab', 'A', 'Starts with a', 'E', 'He said A &amp; B.']);
+  assert.equal(basic[8], '');
+  assert.match(basic[9], /watch\?v=abcdefghijk&amp;t=65s/);
+  const cloze = parse(lines[6]);
+  assert.equal(cloze.length, 3 + TSV_FIELDS.cloze.length);
+  assert.deepEqual(cloze.slice(0, 5), ['CueDeck Cloze', 'A::B', 'cuedeck', 'The {{c1::sun}} is a star', '']);
+  const rev = parse(lines[7]);
+  assert.deepEqual(rev.slice(0, 5), ['CueDeck Both Ways', 'A::B', 'cuedeck', 'Term', 'Definition']);
   assert.equal(toTwoColumn([{ type: 'cloze', front: 'The {{c1::sun}} shines', back: '' }]), 'The ____ shines\tsun\n');
+});
+
+test('Markdown export includes hint and context', () => {
+  const md = toMarkdown([{ type: 'basic', front: 'Q?', back: '<table><tr><th>A</th><th>B</th></tr></table>', hint: 'Think <b>energy</b>', extra: '', context: 'The cell burns sugar.', t: 3 }], { title: 'T' });
+  assert.match(md, /\*\*A:\*\* A B/);
+  assert.match(md, /^ {3}Hint: Think energy$/m);
+  assert.match(md, /^ {3}> The cell burns sugar\.$/m);
 });
 
 test('cardToNote: stable guid, media fields, deck name cleaning', () => {
@@ -294,4 +430,14 @@ test('cardToNote: stable guid, media fields, deck name cleaning', () => {
   assert.match(a.fields.Media, /^<img src="cuedeck-[a-z0-9]+\.jpg">$/);
   assert.deepEqual(a.tags, ['t_1']);
   assert.equal(cleanDeckName(' a :: "b"\n:: '), 'a::b');
+});
+
+test('normalizeCard: a hint that names a key term of the answer is dropped', () => {
+  const back = '<b>ATP</b> and <b>NADPH</b>, with oxygen released as a by-product.';
+  for (const hint of ['ATP and NADPH', 'One is ATP']) assert.equal(normalizeCard({ type: 'basic', front: 'What does the light stage make?', back, hint }, null).hint, '', hint);
+  assert.equal(normalizeCard({ type: 'basic', front: 'Where?', back: 'The <b>chloroplast</b>.', hint: 'Chloroplast' }, null).hint, '');
+  assert.equal(normalizeCard({ type: 'basic', front: 'Where?', back: 'Chloroplasts', hint: 'starts with chloroplast' }, null).hint, '');
+  assert.equal(normalizeCard({ type: 'cloze', front: 'It happens in {{c1::chloroplasts}}', back: '', hint: 'Chloroplast' }, null).hint, '');
+  // A hint about the topic, not the answer, stays.
+  assert.equal(normalizeCard({ type: 'basic', front: 'Where?', back: 'The <b>chloroplast</b>.', hint: 'A green organelle' }, null).hint, 'A green organelle');
 });

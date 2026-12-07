@@ -17,15 +17,19 @@ Mix "what" questions with a few "why/how" questions.`,
 - Ask about mechanisms, reasons and causes ("Why does…", "How does… lead to…", "What happens if…").
 - Include one card per key concept defining it in plain words, then cards that connect it to other concepts.
 - Add application cards: a short concrete scenario where the learner must apply the idea.
-- Add contrast cards for easily confused ideas ("How does X differ from Y?").
-- Put a one-sentence intuition, example or analogy from the video in "extra" so the answer sticks.`,
+- Add contrast cards for easily confused ideas ("How does X differ from Y?"). When two or three ideas differ on the same few features, a tiny comparison <table> in "back" works well.
+- For a process the video walks through, prefer one card per step; a short <ol> on the back only for the overview (4–6 steps at most).
+- Put a one-sentence intuition, example or analogy from the video in "extra" so the answer sticks.
+- Give most cards a "hint" that points the learner at the reasoning, not the answer.`,
   },
   exam: {
     label: 'Exam prep',
     hint: 'Definitions, numbers, steps and likely test questions.',
     guide: `Write cards the way a strict examiner would test this material.
 - Precise definitions, formulas, numbers, dates, names, units, thresholds and conditions.
-- Ordered processes: one card per step ("In <process>, what comes right after <step>?") rather than one list card.
+- Ordered processes: one card per step ("In <process>, what comes right after <step>?") rather than one list card. If the order itself is worth testing, add at most one overview card with a short <ol> (4–6 steps).
+- Comparisons an examiner would ask about ("X vs Y"): a tiny <table> with a header row, at most 4 rows × 3 columns.
+- Formulas in LaTeX \\( … \\), with each symbol explained in "extra".
 - Common misconceptions the speaker warns about, phrased as a question with the correct answer.`,
   },
   terms: {
@@ -94,9 +98,16 @@ CARD-WRITING RULES (apply to every card)
 5. Faithful: use only information stated or clearly implied in the transcript. Silently fix obvious speech-recognition errors (misheard words, missing punctuation). If you add a brief clarification of your own, put it in "extra".
 6. Worth remembering: skip greetings, sponsor messages, calls to like/subscribe, housekeeping, jokes and anecdotes that carry no lesson.
 7. Cloze cards: put the full statement in "front" with ONE key deletion written as {{c1::answer}} (optionally {{c1::answer::hint}}). Delete the meaningful term, not filler words. "back" may hold a short note or be empty.
-8. Formatting: plain text. You may use <b>, <i>, <code>, <br> and LaTeX \\( … \\) for math. No markdown.
-9. "t": the [m:ss] timestamp of the transcript paragraph the card comes from, copied exactly (e.g. "12:05"). Use "" if the transcript has no timestamps.
-10. "tags": 0–3 short lowercase topic tags (single words or hyphenated), e.g. "photosynthesis".
+8. Hint ("hint"): a short nudge shown before the answer, for when the learner is stuck. It must NOT give the answer away and must never contain the answer word or number. Good hints: the category ("a gas", "a year in the 1800s"), the first letter ("starts with P"), a related cue ("think about what the cell needs for energy"), or the unit ("in milliseconds"). Under 10 words. Use "" when no hint would help, or when the question is already easy.
+9. Visual formatting, only when it helps recall (most cards need none):
+   - <b> around the one key word in the question or answer.
+   - <ol><li>…</li></ol> for ordered steps (4–6 items at most; prefer several cards instead).
+   - A tiny <table> for comparisons: header row with <th>, at most 4 rows × 3 columns, a few words per cell.
+   - LaTeX \\( … \\) for math, <code> for code, <i> for titles and foreign words, <br> for a line break.
+   Write HTML, not markdown. No other tags, no attributes, no styling.
+10. Answers stay short even with formatting: a table or list is still one idea, never a dump of everything said.
+11. "t": the [m:ss] timestamp of the transcript paragraph the card comes from, copied exactly (e.g. "12:05"). Use "" if the transcript has no timestamps.
+12. "tags": 0–3 short lowercase topic tags (single words or hyphenated), e.g. "photosynthesis".
 
 CARD TYPE
 ${TYPE_RULES[opts.cardType] || TYPE_RULES.mixed}
@@ -107,7 +118,7 @@ ${DIFFICULTY[opts.difficulty] || ''}
 ${opts.includeExtra === false ? 'Leave "extra" empty.' : '"extra": optional one-sentence explanation, example or mnemonic that deepens understanding (or "").'}
 ${lang}
 
-Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","extra":"…","t":"m:ss","tags":["…"]}]}`;
+Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","hint":"…","extra":"…","t":"m:ss","tags":["…"]}]}`;
 }
 
 export function userPrompt({ meta, chunkText, chunkIndex, chunkCount, target, covered, focus, instructions, range }) {
@@ -142,11 +153,12 @@ export const CARDS_SCHEMA = {
           type: { type: 'string', enum: ['basic', 'cloze', 'reversed'] },
           front: { type: 'string' },
           back: { type: 'string' },
+          hint: { type: 'string' },
           extra: { type: 'string' },
           t: { type: 'string' },
           tags: { type: 'array', items: { type: 'string' } },
         },
-        required: ['type', 'front', 'back', 'extra', 't', 'tags'],
+        required: ['type', 'front', 'back', 'hint', 'extra', 't', 'tags'],
         additionalProperties: false,
       },
     },
@@ -164,13 +176,19 @@ export const REWRITES = {
   cloze: 'Rewrite this as a single cloze card with one meaningful deletion.',
   reverse: 'Rewrite this as a "reversed" term/definition card that works in both directions.',
   example: 'Keep the card, but put a short concrete example that illustrates the answer in "extra".',
+  hint: 'Add a hint',
+};
+
+// Longer instructions for edits whose menu label is short.
+const REWRITE_GUIDE = {
+  hint: 'Keep this card exactly as it is (same type, front, back and extra). Write a good "hint": a short nudge (under 10 words) that helps recall without giving the answer away, such as the category, the first letter, the unit or a related cue. Never include the answer itself.',
 };
 
 export function rewritePrompt(card, how, context) {
-  return `${REWRITES[how] || how}
-
+  return `${REWRITE_GUIDE[how] || REWRITES[how] || how}
+${how === 'hint' ? '' : 'Keep a useful "hint" (improve it if it gives the answer away), or write one if the card has none.\n'}
 CARD:
-${JSON.stringify({ type: card.type, front: card.front, back: card.back, extra: card.extra || '' })}
+${JSON.stringify({ type: card.type, front: card.front, back: card.back, hint: card.hint || '', extra: card.extra || '' })}
 ${context ? `\nTRANSCRIPT CONTEXT (around this card):\n${context}` : ''}
 
 Reply with JSON only: {"cards":[…]} using the same card format (keep "t" as "${card.tLabel || ''}").`;

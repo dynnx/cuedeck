@@ -27,6 +27,13 @@ test('Gemini: request shape, schema conversion, thought parts skipped', async ()
     assert.equal(c.body.generationConfig.responseSchema.type, 'OBJECT');
     assert.equal(c.body.generationConfig.responseSchema.properties.cards.items.properties.tags.type, 'ARRAY');
     assert.ok(!JSON.stringify(c.body.generationConfig.responseSchema).includes('additionalProperties'));
+    const item = c.body.generationConfig.responseSchema.properties.cards.items;
+    assert.equal(item.properties.hint.type, 'STRING');
+    assert.ok(item.required.includes('hint'));
+    // A property called "type" stays a schema, and keys keep the schema's order.
+    assert.equal(item.properties.type.type, 'STRING');
+    assert.deepEqual(item.properties.type.enum, ['basic', 'cloze', 'reversed']);
+    assert.deepEqual(item.propertyOrdering, ['type', 'front', 'back', 'hint', 'extra', 't', 'tags']);
   } finally { m.restore(); }
 });
 
@@ -70,6 +77,8 @@ test('Anthropic: forced tool call returns parsed input; browser header present',
     assert.equal(c.url, 'https://api.anthropic.com/v1/messages');
     assert.equal(c.init.headers['anthropic-dangerous-direct-browser-access'], 'true');
     assert.equal(c.body.tool_choice.name, 'save_cards');
+    assert.equal(c.body.tools[0].input_schema.properties.cards.items.properties.hint.type, 'string');
+    assert.ok(c.body.tools[0].input_schema.properties.cards.items.required.includes('hint'));
     assert.equal(c.body.model, 'claude-haiku-5-5');
   } finally { m.restore(); }
 });
@@ -86,7 +95,7 @@ test('Chrome built-in: session per chunk, responseConstraint, too-long sections 
         measureContextUsage: async (t) => Math.ceil(t.length / 4),
         clone: async () => session,
         prompt: async (text, o) => {
-          prompts.push({ len: text.length, constraint: !!o?.responseConstraint, system: opts.initialPrompts?.[0]?.role });
+          prompts.push({ len: text.length, constraint: !!o?.responseConstraint, hint: !!o?.responseConstraint?.properties.cards.items.properties.hint, system: opts.initialPrompts?.[0]?.role });
           const t = /\[(\d+:\d{2})\]/.exec(text.split('TRANSCRIPT:')[1])?.[1] || '';
           return JSON.stringify({ cards: [{ ...CARD, front: `Q about ${t} ${prompts.length}`, t }] });
         },
@@ -103,7 +112,7 @@ test('Chrome built-in: session per chunk, responseConstraint, too-long sections 
     for (let t = 0; t < 1800; t += 5) segs.push({ start: t, end: t + 5, text: `Sentence number ${t} explains a different idea in some detail for the learner.` });
     const out = await generateCards({ segs, settings: s });
     assert.ok(out.length > 1);
-    assert.ok(prompts.every((p) => p.constraint && p.system === 'system'));
+    assert.ok(prompts.every((p) => p.constraint && p.hint && p.system === 'system'));
     assert.ok(prompts.every((p) => p.len / 4 < 3000 * 0.8 + 500), 'every prompt fits the window');
     assert.equal(await BuiltinProvider.availability(), 'available');
   } finally { delete globalThis.LanguageModel; }
@@ -114,4 +123,56 @@ test('Chrome built-in: unsupported browser explains what to do', async () => {
   s.provider = 'builtin';
   await assert.rejects(generateCards({ segs: [{ start: 0, end: 5, text: 'hello world this is a test' }], settings: s }), (e) => /Gemini/.test(e.hint));
   assert.equal(await BuiltinProvider.availability(), 'unsupported');
+});
+
+test('OpenAI strict json_schema carries hint; cards get hint and transcript context', async () => {
+  const m = mockFetch((url, c) => {
+    const t = /\[(\d+:\d{2})\]/.exec(c.body.messages.at(-1).content.split('TRANSCRIPT:')[1])?.[1] || '';
+    return jsonRes({ choices: [{ message: { content: JSON.stringify({ cards: [
+      { ...CARD, hint: 'A molecule', t },
+      { type: 'basic', front: 'Which gas do plants release?', back: 'Oxygen', hint: 'oxygen', extra: '', t, tags: [] },
+    ] }) } }] });
+  });
+  try {
+    const s = mergeSettings(DEFAULTS, {});
+    s.provider = 'openai';
+    s.providers.openai = { preset: 'openai', baseUrl: 'https://mock.local/v1', apiKey: 'k', model: 'm' };
+    const segs = [];
+    for (let t = 0; t < 120; t += 5) segs.push({ start: t, end: t + 5, text: `Line ${t} says something.` });
+    const out = await generateCards({ segs, settings: s });
+    const rf = m.calls[0].body.response_format;
+    assert.equal(rf.type, 'json_schema');
+    assert.equal(rf.json_schema.strict, true);
+    assert.ok(rf.json_schema.schema.properties.cards.items.required.includes('hint'));
+    assert.equal(out[0].hint, 'A molecule');
+    assert.equal(out[1].hint, '', 'hint that is the answer is dropped');
+    assert.match(out[0].context, /Line 0 says something\./);
+  } finally { m.restore(); }
+});
+
+test('rewriteCard "hint" returns the same card with a new hint; cardsFromText adds context', async () => {
+  const { rewriteCard, cardsFromText } = await import('../extension/lib/generate.js');
+  let reply;
+  const m = mockFetch(() => jsonRes({ choices: [{ message: { content: JSON.stringify({ cards: [reply] }) } }] }));
+  try {
+    const s = mergeSettings(DEFAULTS, {});
+    s.provider = 'openai';
+    s.providers.openai = { preset: 'openai', baseUrl: 'https://mock.local/v1', apiKey: 'k', model: 'm' };
+    const card = { id: 'c1', type: 'basic', front: 'What is ATP?', back: 'Energy currency', hint: '', extra: 'x', context: 'ctx', t: 12, tags: ['bio'], selected: true };
+    reply = { type: 'basic', front: 'Changed?', back: 'Changed', hint: 'Think about what cells spend', extra: '', t: '0:12', tags: [] };
+    const [out] = await rewriteCard({ card, how: 'hint', settings: s });
+    assert.deepEqual(out, { ...card, hint: 'Think about what cells spend' });
+    assert.match(m.calls[0].body.messages.at(-1).content, /Write a good "hint"/);
+    reply = { ...reply, hint: 'Energy currency' };
+    await assert.rejects(rewriteCard({ card, how: 'hint', settings: s }));
+    // Other rewrites keep the old hint and the card's context.
+    reply = { type: 'basic', front: 'What do cells use as energy currency?', back: 'ATP', hint: '', extra: '', t: '', tags: [] };
+    const [simpler] = await rewriteCard({ card: { ...card, hint: 'Three letters' }, how: 'simpler', settings: s });
+    assert.equal(simpler.hint, 'Three letters');
+    assert.equal(simpler.context, 'ctx');
+    reply = { type: 'basic', front: 'What does chlorophyll absorb?', back: 'red and blue light', hint: 'Two colours', extra: '', t: '', tags: [] };
+    const [fromText] = await cardsFromText({ text: 'Plants are green. Chlorophyll absorbs red and blue light. It reflects green.', settings: s });
+    assert.equal(fromText.context, 'Chlorophyll absorbs red and blue light.');
+    assert.equal(fromText.hint, 'Two colours');
+  } finally { m.restore(); }
 });

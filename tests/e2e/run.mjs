@@ -1,12 +1,13 @@
 // End-to-end test: loads the unpacked extension in Chromium (headless), serves fixture
 // pages, and fakes the AI (OpenAI-compatible) and AnkiConnect with local servers.
-// Usage: node tests/e2e/run.mjs [--youtube] [--whisper] [--headed]
+// Usage: node tests/e2e/run.mjs [--youtube] [--whisper] [--headed] [--only <section letters>]
 import { chromium } from 'playwright';
 import http from 'node:http';
 import { readFileSync, statSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import initSqlJs from 'sql.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const EXT = path.join(ROOT, 'extension');
@@ -14,6 +15,9 @@ const FIX = path.join(ROOT, 'tests/e2e/fixtures');
 const OUT = path.join(ROOT, 'test-results');
 mkdirSync(OUT, { recursive: true });
 const args = new Set(process.argv.slice(2));
+// --only ABI runs just those sections (for quick iteration); default: all.
+const onlyArg = process.argv[process.argv.indexOf('--only') + 1];
+const want = (k) => !process.argv.includes('--only') || (onlyArg || '').includes(k);
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
 
@@ -70,27 +74,51 @@ const llm = http.createServer((req, res) => {
 });
 
 // ---------- fake AnkiConnect ----------
-const anki = { calls: [], notes: [], media: [], models: new Set(['Basic', 'Cloze']), decks: new Set(['Default']) };
+// Models: name -> { fields, css, templates: { name: { Front, Back } } }. "CueDeck Basic" starts as an
+// older CueDeck note type (no Hint/Context/Clip, old styling) so the update path is exercised.
+const STOCK = { Basic: ['Front', 'Back'], Cloze: ['Text', 'Back Extra'] };
+const anki = { calls: [], notes: [], media: [], decks: new Set(['Default']), models: new Map([
+  ['Basic', { fields: STOCK.Basic, css: '', templates: { 'Card 1': { Front: '{{Front}}', Back: '{{Back}}' } } }],
+  ['Cloze', { fields: STOCK.Cloze, css: '', templates: { Cloze: { Front: '{{cloze:Text}}', Back: '{{cloze:Text}}' } } }],
+  ['CueDeck Basic', { fields: ['Front', 'Back', 'Extra', 'Media', 'Source'], css: '/* cuedeck 1.0 */ .card {}', templates: { 'Card 1': { Front: '{{Front}}', Back: '{{FrontSide}}<hr id=answer>{{Back}}' } } }],
+]) };
 const ankiServer = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     const { action, params = {}, version } = JSON.parse(body || '{}');
-    anki.calls.push({ action, origin: req.headers.origin, version });
+    anki.calls.push({ action, origin: req.headers.origin, version, params });
+    const model = (name) => anki.models.get(name);
+    const fail = (error) => res.writeHead(200).end(JSON.stringify({ result: null, error }));
     let result = null;
     switch (action) {
       case 'requestPermission': result = { permission: 'granted', requireApikey: false, version: 6 }; break;
       case 'version': result = 6; break;
       case 'deckNames': result = [...anki.decks]; break;
       case 'createDeck': anki.decks.add(params.deck); result = 1; break;
-      case 'modelNames': result = [...anki.models]; break;
-      case 'modelFieldNames': result = ['Front', 'Back', 'Extra', 'Media', 'Source']; break;
-      case 'createModel': anki.models.add(params.modelName); result = {}; break;
+      case 'modelNames': result = [...anki.models.keys()]; break;
+      case 'modelFieldNames': if (!model(params.modelName)) return fail('model was not found: ' + params.modelName); result = [...model(params.modelName).fields]; break;
+      case 'modelStyling': if (!model(params.modelName)) return fail('model was not found'); result = { css: model(params.modelName).css }; break;
+      case 'modelTemplates': if (!model(params.modelName)) return fail('model was not found'); result = model(params.modelName).templates; break;
+      case 'modelFieldAdd': {
+        const m = model(params.modelName);
+        if (!m) return fail('model was not found');
+        if (m.fields.includes(params.fieldName)) return fail('field already exists');
+        m.fields = [...m.fields]; m.fields.splice(params.index ?? m.fields.length, 0, params.fieldName); break;
+      }
+      case 'updateModelTemplates': {
+        const m = model(params.model?.name);
+        if (!m) return fail('model was not found');
+        for (const [n, t] of Object.entries(params.model.templates || {})) { if (!m.templates[n]) return fail('template was not found: ' + n); m.templates[n] = { ...m.templates[n], ...t }; }
+        break;
+      }
+      case 'updateModelStyling': if (!model(params.model?.name)) return fail('model was not found'); model(params.model.name).css = params.model.css; break;
+      case 'createModel': anki.models.set(params.modelName, { fields: params.inOrderFields, css: params.css, templates: Object.fromEntries(params.cardTemplates.map((t) => [t.Name, { Front: t.Front, Back: t.Back }])) }); result = {}; break;
       case 'storeMediaFile': anki.media.push(params.filename); result = params.filename; break;
       case 'canAddNotesWithErrorDetail': result = params.notes.map((n) => anki.notes.some((x) => x.fields.Front === n.fields.Front && x.fields.Text === n.fields.Text) ? { canAdd: false, error: 'cannot create note because it is a duplicate' } : { canAdd: true }); break;
-      case 'addNotes': result = params.notes.map((n) => { anki.notes.push(n); return anki.notes.length; }); break;
+      case 'addNotes': result = params.notes.map((n) => { const m = model(n.modelName); if (m && Object.keys(n.fields).some((f) => !m.fields.includes(f))) return null; anki.notes.push(n); return anki.notes.length; }); break;
       case 'guiBrowse': result = []; break;
-      default: res.writeHead(200).end(JSON.stringify({ result: null, error: 'unsupported action' })); return;
+      default: return fail('unsupported action');
     }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result, error: null }));
   });
@@ -116,7 +144,8 @@ check('extension loads (service worker running)', !!extId, extId);
 const consoleErrors = [];
 async function openPanel(tabUrl, { settings } = {}) {
   const page = await ctx.newPage();
-  await page.goto(tabUrl);
+  // Live sites (YouTube) can take long to fire 'load' on a slow connection; the DOM is enough.
+  await page.goto(tabUrl, /^https:/.test(tabUrl) ? { waitUntil: 'domcontentloaded', timeout: 90000 } : {});
   const tabId = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
   const panel = await ctx.newPage();
   panel.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -143,7 +172,7 @@ const MOCK_SETTINGS = {
 
 try {
   // ===== A. page with <track> captions =====
-  {
+  if (want('A')) {
     const { page, panel } = await openPanel(`${FX}/track.html`, { settings: MOCK_SETTINGS });
     await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
     check('A1 generic video: transcript from <track>', true, await panel.locator('.tstatus').innerText());
@@ -174,11 +203,66 @@ try {
     check('A6 capture video frame at card time', /^data:image\/jpeg/.test(img || ''), img);
     await panel.screenshot({ path: path.join(OUT, 'panel-cards.png') });
 
+    // preview as Anki card: the modal runs the real note type in the sandbox iframe
+    {
+      const first = await panel.evaluate(() => { const c = window.cuedeck.set.cards[0]; return { type: c.type, front: c.front, back: c.back }; });
+      const plain = (x) => x.replace(/<[^>]+>/g, ' ').replace(/\{\{c\d+::(.*?)(::[^}]*)?\}\}/g, '$1').replace(/\s+/g, ' ').trim();
+      const clozeAns = (/\{\{c\d+::(.*?)(::[^}]*)?\}\}/.exec(first.front) || [])[1] || '';
+      await panel.locator('.cardrow').first().locator('button[title="Card actions"]').click();
+      await panel.getByRole('menuitem', { name: 'Preview as Anki card' }).click();
+      const pvf = panel.frameLocator('.pv .pv-frame');
+      await pvf.locator('.cd-q').waitFor({ timeout: 15000 });
+      const q = (await pvf.locator('.cd-q').innerText()).replace(/\s+/g, ' ');
+      const qWant = first.type === 'cloze' ? plain(first.front).split(clozeAns)[0].trim().slice(0, 25) : plain(first.front).slice(0, 25);
+      const hiddenOk = first.type !== 'cloze' || !q.includes(clozeAns);
+      check('A6b preview modal shows the Anki card front', q.includes(qWant) && hiddenOk, q.slice(0, 80));
+      await panel.screenshot({ path: path.join(OUT, 'panel-preview-front.png') });
+      await panel.locator('.pv').getByRole('button', { name: /^Show answer/ }).click();
+      await pvf.locator('.cd-back').waitFor({ timeout: 10000 });
+      const back = (await pvf.locator('body').innerText()).replace(/\s+/g, ' ');
+      const aWant = first.type === 'cloze' ? clozeAns : plain(first.back).slice(0, 25);
+      check('A6c preview modal back shows the answer', !!aWant && back.includes(aWant), `${first.type}: ${aWant}`);
+      await panel.screenshot({ path: path.join(OUT, 'panel-preview-back.png') });
+      // design setting → preview: typing box hidden behind a button by default, always shown with recall 'always'
+      await panel.locator('.pv').getByRole('button', { name: /^Show question/ }).click();
+      await pvf.locator('.cd-front').first().waitFor({ timeout: 10000 });
+      await panel.waitForTimeout(300);
+      const before = await pvf.locator('.cd-q ~ .cd-recall textarea, .cd-front .cd-recall textarea').first().isVisible().catch(() => false);
+      await panel.evaluate(() => window.cuedeck.updateSettings((s) => { s.design.recall = 'always'; }));
+      await panel.locator('.pv').getByRole('button', { name: /^Show answer/ }).click();
+      await panel.locator('.pv').getByRole('button', { name: /^Show question/ }).click();
+      await panel.waitForTimeout(500);
+      const after = await pvf.locator('.cd-front .cd-recall textarea').first().isVisible().catch(() => false);
+      check('A6d changing a design setting changes the preview (typing box)', !before && after, `before ${before}, after ${after}`);
+      await panel.evaluate(() => window.cuedeck.updateSettings((s) => { s.design.recall = 'tap'; }));
+      await panel.keyboard.press('Escape');
+      await panel.locator('.pv').waitFor({ state: 'detached', timeout: 5000 });
+    }
+
     // send to Anki
     await panel.getByRole('button', { name: 'Send to Anki' }).click();
+    // The old CueDeck Basic needs new fields: the panel asks first (one-way AnkiWeb sync warning).
+    await panel.locator('.modal').getByText(/one-way sync/).waitFor({ timeout: 20000 });
+    check('A6e adding fields asks first', !anki.calls.some((c) => c.action === 'modelFieldAdd'));
+    await panel.locator('.modal').getByRole('button', { name: 'Update and send' }).click();
     await panel.getByText(/Added \d+ cards? to/).waitFor({ timeout: 20000 });
-    const created = [...anki.models].filter((m) => m.startsWith('CueDeck'));
+    const created = [...anki.models.keys()].filter((m) => m.startsWith('CueDeck') && anki.calls.some((c) => c.action === 'createModel' && c.params.modelName === m));
     check('A7 AnkiConnect: notes added', anki.notes.length === n, `${anki.notes.length} notes, models created: ${created.join(', ')}, media: ${anki.media.length}`);
+    {
+      const basic = anki.models.get('CueDeck Basic');
+      const did = (a) => anki.calls.some((c) => c.action === a && (c.params.model?.name || c.params.modelName) === 'CueDeck Basic');
+      const added = anki.calls.filter((c) => c.action === 'modelFieldAdd').map((c) => c.params.fieldName);
+      check('A7b existing CueDeck note type brought up to date (fields, templates, styling)',
+        did('updateModelTemplates') && did('updateModelStyling') && ['Hint', 'Context', 'Clip'].every((f) => added.includes(f))
+          && JSON.stringify(basic.fields) === JSON.stringify(['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'])
+          && /cuedeck-template/.test(basic.css) && /cd-hint/.test(basic.templates['Card 1'].Front),
+        `fields ${basic.fields.join(',')}; added ${added.join(',')}`);
+      const cloze = anki.models.get('CueDeck Cloze');
+      const note = anki.notes.find((x) => x.modelName === 'CueDeck Cloze') || anki.notes[0];
+      check('A7c new note type and notes carry Hint, Context and Clip',
+        !!cloze && JSON.stringify(cloze.fields) === JSON.stringify(['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip']) && ['Hint', 'Context', 'Clip'].every((f) => f in note.fields),
+        `cloze fields ${cloze?.fields?.join(',')}; note fields ${Object.keys(note?.fields || {}).join(',')}`);
+    }
     check('A8 AnkiConnect: request comes from the extension origin', anki.calls.every((c) => (c.origin || '').startsWith('chrome-extension://') && c.version === 6), anki.calls[0]?.origin);
     const withLink = anki.notes.find((x) => x.fields.Source)?.fields.Source || '';
     check('A9 note has a link back to the video moment', /#t=\d+/.test(withLink), withLink.slice(0, 90));
@@ -196,6 +280,21 @@ try {
     const media = JSON.parse(await zip.file('media').async('string'));
     check('A11 .apkg export (with frame image)', !!zip.file('collection.anki2') && Object.keys(media).length >= 1, `${dl.suggestedFilename()}, media ${JSON.stringify(media)}`);
 
+    {
+      const SQL = await initSqlJs();
+      const db = new SQL.Database(await zip.file('collection.anki2').async('uint8array'));
+      const models = Object.values(JSON.parse(db.exec('select models from col')[0].values[0][0]));
+      const byName = Object.fromEntries(models.map((m) => [m.name, m]));
+      const names = (m) => (m?.flds || []).map((f) => f.name).join(',');
+      const tpl = (m) => (m?.tmpls || []).map((t) => t.qfmt + t.afmt).join('');
+      const ok = names(byName['CueDeck Basic']) === 'Front,Back,Hint,Extra,Context,Media,Source,Clip'
+        && names(byName['CueDeck Cloze']) === 'Text,Hint,Extra,Context,Media,Source,Clip'
+        && models.every((m) => /cd-hint|\{\{#Hint\}\}/.test(tpl(m)) && /cd-context|\{\{#Context\}\}/.test(tpl(m)) && /\{\{Clip\}\}/.test(tpl(m)) && /cuedeck-template/.test(m.css));
+      const flds = db.exec('select flds from notes')[0].values.map((r) => r[0].split('\x1f').length);
+      check('A11b .apkg has the Hint, Context and Clip fields and the new templates', ok && flds.every((n) => n === 7 || n === 8),
+        models.map((m) => `${m.name}: ${names(m)}`).join(' | '));
+      db.close();
+    }
     // review mode
     await panel.locator('.cardrow input[type=checkbox]').first().check();
     await panel.locator('#view').getByRole('button', { name: 'Review' }).click();
@@ -229,7 +328,7 @@ try {
   }
 
   // ===== B. captions fetched by the page's own player script =====
-  {
+  if (want('B')) {
     const { page, panel } = await openPanel(`${FX}/fetched.html`);
     await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
     const words = await panel.locator('.tstatus').innerText();
@@ -245,7 +344,7 @@ try {
   }
 
   // ===== C. no video: paste a transcript; selection → cards =====
-  {
+  if (want('C')) {
     const { page, panel } = await openPanel(`${FX}/article.html`);
     await panel.getByText('No video here').waitFor({ timeout: 10000 });
     await panel.getByRole('button', { name: /Paste or upload/ }).click();
@@ -265,7 +364,7 @@ try {
   }
 
   // ===== D. No AI provider =====
-  {
+  if (want('D')) {
     const { page, panel } = await openPanel(`${FX}/track.html`, { settings: { provider: 'offline' } });
     await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
     await panel.getByRole('button', { name: /Clear|Make cards/ }).last().click();
@@ -275,7 +374,7 @@ try {
   }
 
   // ===== G. navigating away mid-generation keeps cards on the original video =====
-  {
+  if (want('G')) {
     const { page, panel } = await openPanel(`${FX}/track.html`, { settings: { provider: 'openai', providers: { openai: { model: 'mock-slow' } } } });
     await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
     const trackSet = await panel.evaluate(() => ({ id: window.cuedeck.set.id, n: window.cuedeck.set.cards.length }));
@@ -298,7 +397,7 @@ try {
   }
 
   // ===== H. captions that stop early: notice + transcribing the rest adds to them =====
-  {
+  if (want('H')) {
     const { page, panel } = await openPanel(`${FX}/track.html`);
     await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
     const none = await panel.getByText('The captions stop at').count();
@@ -318,22 +417,63 @@ try {
   }
 
   // ===== E. Videos without captions =====
-  {
+  if (want('E')) {
     const { page, panel } = await openPanel(`${FX}/nocaps.html`, { settings: { provider: 'openai', stt: { engine: 'local', localModel: 'onnx-community/whisper-tiny.en' } } });
     await panel.getByText(/No captions found/).waitFor({ timeout: 20000 });
     check('E1 no-captions state offers transcription', await panel.getByRole('button', { name: 'Transcribe the file' }).isVisible());
     await panel.screenshot({ path: path.join(OUT, 'panel-nocaps.png') });
     if (args.has('--whisper')) {
       await panel.getByRole('button', { name: 'Transcribe the file' }).click();
-      await panel.getByText('Transcript ready').waitFor({ timeout: 300000 });
+      const probe = setInterval(async () => {
+        const st = await panel.evaluate(() => ({ tStatus: window.cuedeck.tStatus, stt: !!window.cuedeck.stt, status: document.querySelector('.tstatus')?.innerText?.slice(0, 120) })).catch(() => null);
+        if (args.has('--verbose')) console.log('      E2 …', JSON.stringify(st));
+      }, 20000);
+      await panel.getByText('Transcript ready').waitFor({ timeout: +(process.env.WHISPER_TIMEOUT || 300000) }).finally(() => clearInterval(probe));
       const text = await panel.evaluate(() => window.cuedeck.transcript.segs.map((s) => s.text).join(' '));
       check('E2 Whisper in the browser transcribed the file', /photosynthesis|chlorophyll|glucose/i.test(text), text.slice(0, 140));
     }
     await page.close(); await panel.close();
   }
 
+  // ===== I. settings page: every route loads cleanly; the design preview follows the settings =====
+  if (want('I')) {
+    const errs = [];
+    const op = await ctx.newPage();
+    op.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+    op.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+    // The mock AnkiConnect, never the real one at 127.0.0.1:8765 (the Anki page checks on load).
+    await op.goto(`chrome-extension://${extId}/options/options.html#about`);
+    await op.evaluate(async (s) => {
+      const { settings: cur = {} } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...cur, anki: { ...(cur.anki || {}), ...s.anki }, provider: cur.provider || s.provider, providers: cur.providers || s.providers } });
+    }, MOCK_SETTINGS);
+    const routes = ['welcome', 'ai', 'cards', 'design', 'anki', 'stt', 'live', 'library', 'about'];
+    const loaded = [];
+    for (const r of routes) {
+      await op.goto(`chrome-extension://${extId}/options/options.html#${r}`);
+      await op.locator(`#main .page#${r}`).waitFor({ timeout: 10000 }).then(() => loaded.push(r), () => {});
+      await op.waitForTimeout(r === 'design' ? 1200 : 300);
+    }
+    const relevant = errs.filter((e) => !/favicon|ERR_FILE_NOT_FOUND|Failed to load resource/.test(e));
+    check('I1 settings page: every route loads with no console errors', loaded.length === routes.length && relevant.length === 0,
+      `${loaded.length}/${routes.length} routes${relevant.length ? '; ' + relevant.slice(0, 3).join(' | ') : ''}`);
+    await op.goto(`chrome-extension://${extId}/options/options.html#design`);
+    const f = op.frameLocator('.pv-frame iframe');
+    await f.locator('.cd-q').waitFor({ timeout: 15000 });
+    const q = await f.locator('.cd-q').innerText();
+    const before = await f.locator('.cd-recall textarea').first().isVisible().catch(() => false);
+    await op.getByRole('radiogroup', { name: 'Typing box' }).getByRole('radio', { name: 'Always' }).click();
+    await op.waitForTimeout(800);
+    const after = await f.locator('.cd-recall textarea').first().isVisible().catch(() => false);
+    const stored = await op.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.design?.recall);
+    check('I2 design page: preview runs the note type and follows the typing-box setting', /light-dependent|photosynthesis|chloroplast/i.test(q) && !before && after && stored === 'always', `before ${before}, after ${after}, saved ${stored}`);
+    await op.getByRole('radiogroup', { name: 'Typing box' }).getByRole('radio', { name: 'Tap to type' }).click();
+    await op.waitForTimeout(300);
+    await op.close();
+  }
+
   // ===== F. YouTube (live network) =====
-  if (args.has('--youtube')) {
+  if (args.has('--youtube') && want('F')) {
     const vids = (process.env.YT_IDS || 'aircAruvnKk,8jLOx1hD3_o').split(',');
     for (const id of vids) {
       const { page, panel } = await openPanel(`https://www.youtube.com/watch?v=${id}`, { settings: MOCK_SETTINGS });

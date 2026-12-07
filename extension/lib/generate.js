@@ -1,11 +1,11 @@
 // Card generation pipeline: slice → chunk → prompt each chunk (in parallel where the
 // provider allows) → parse → clean → dedupe. No length limit: a 6-hour lecture just
 // becomes more chunks.
-import { paragraphs, sliceSegments, toPromptText, hasTiming } from './transcript.js';
+import { paragraphs, sliceSegments, toPromptText, hasTiming, contextAround } from './transcript.js';
 import { systemPrompt, userPrompt, CARDS_SCHEMA, rewritePrompt, selectionPrompt } from './prompts.js';
 import { makeProvider, providerLimits, parseCardsJson, ProviderError } from './providers.js';
 import { heuristicCards } from './heuristic.js';
-import { uid, estimateTokens, fmtTime, parseTime, wordSet, jaccard, cleanTag, abortError, sanitizeHtml } from './util.js';
+import { uid, estimateTokens, fmtTime, parseTime, wordSet, jaccard, cleanTag, abortError, sanitizeHtml, stripHtml, normalizeForCompare, clozeAnswers, trimWords } from './util.js';
 
 export const DENSITY = {
   light: { label: 'Light', perMin: 0.5 },
@@ -50,13 +50,110 @@ function minutesOf(chunk) {
 }
 
 // ---------- card cleanup ----------
-function mdToHtml(s) {
-  return sanitizeHtml(String(s ?? '')
+function inlineMd(s) {
+  return s
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/(^|\s)\*([^*\s][^*\n]*?)\*(?=$|[\s.,;:!?)])/g, '$1<i>$2</i>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\n/g, '<br>'))
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+const TABLE_ROW = /^\s*\|?(.*\|.*?)\|?\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const OL_ITEM = /^\s*\d{1,2}[.)]\s+(.+)$/;
+const UL_ITEM = /^\s*[-*•]\s+(.+)$/;
+const BLOCK = 'table|thead|tbody|tr|th|td|ol|ul|li';
+
+function tableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => inlineMd(c.trim()));
+}
+
+// Markdown → the small HTML subset cards use. Models sometimes write markdown despite the
+// prompt: bold, italic, code, pipe tables and "1." / "-" line lists are converted.
+export function mdToHtml(s) {
+  const lines = String(s ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const out = []; // pieces; strings are text lines, objects are blocks
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    // Pipe table: header row, separator row, then body rows.
+    if (line.includes('|') && TABLE_ROW.test(line) && TABLE_SEP.test(lines[i + 1] || '') && (lines[i + 1] || '').includes('-')) {
+      const head = tableCells(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(tableCells(lines[i++]));
+      out.push({ html: `<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead>` +
+        (rows.length ? `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody>` : '') + '</table>' });
+      continue;
+    }
+    // Line lists need at least two consecutive items so "1. Introduction" alone stays text.
+    const list = [[OL_ITEM, 'ol'], [UL_ITEM, 'ul']].find(([re]) => re.test(line) && re.test(lines[i + 1] || ''));
+    if (list) {
+      const [re, tag] = list;
+      const items = [];
+      while (i < lines.length && re.test(lines[i])) items.push(inlineMd(re.exec(lines[i++])[1].trim()));
+      out.push({ html: `<${tag}>${items.map((x) => `<li>${x}</li>`).join('')}</${tag}>` });
+      continue;
+    }
+    out.push(inlineMd(line));
+    i++;
+  }
+  let html = '';
+  out.forEach((p, k) => {
+    if (typeof p === 'object') html += p.html;
+    else html += (k > 0 && typeof out[k - 1] === 'string' ? '<br>' : '') + p;
+  });
+  return sanitizeHtml(html)
+    // Line breaks right next to block tags only add stray gaps (and are invalid inside tables).
+    .replace(new RegExp(`(?:<br>\\s*)+(</?(?:${BLOCK})>)`, 'g'), '$1')
+    .replace(new RegExp(`(</?(?:${BLOCK})>)(?:\\s*<br>)+`, 'g'), '$1')
+    .replace(/^(?:\s*<br>)+|(?:<br>\s*)+$/g, '')
     .trim();
+}
+
+// True when the hint gives away the answer: it contains the whole answer text, or one of the
+// answer's key terms (bold words, or every word of an answer of three words or fewer), also in
+// another form ("chloroplast" gives away "chloroplasts").
+function hintRevealsAnswer(hint, answers) {
+  const norm = normalizeForCompare(hint);
+  if (!norm) return false;
+  const h = ` ${norm} `;
+  const hintWords = norm.split(' ');
+  return answers.some((a) => {
+    const n = normalizeForCompare(a);
+    if (n && h.includes(` ${n} `)) return true;
+    return keyTerms(a).some((k) => hintWords.some((w) => sameStem(w, k)));
+  });
+}
+
+function sameStem(a, b) {
+  if (a === b) return true;
+  const n = Math.min(a.length, b.length);
+  const k = Math.max(5, n - 2);
+  return n >= 5 && a.slice(0, k) === b.slice(0, k);
+}
+
+function keyTerms(html) {
+  const out = [];
+  for (const m of String(html ?? '').matchAll(/<(b|strong)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    for (const w of wordSet(m[2])) if (w.length >= 2) out.push(w);
+  }
+  if (normalizeForCompare(html).split(' ').filter(Boolean).length <= 3) {
+    for (const w of wordSet(html)) if (w.length >= 3) out.push(w);
+  }
+  return out;
+}
+
+function cardAnswers(type, front, back) {
+  return type === 'cloze' ? clozeAnswers(front) : [back];
+}
+
+// The sentence of `text` that contains `answer` (plain text), or ''.
+export function sentenceWith(text, answer) {
+  const plain = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const a = normalizeForCompare(answer);
+  if (!plain || !a) return '';
+  const parts = plain.split(/(?<=[.!?。！？])\s+/);
+  const hit = parts.find((p) => ` ${normalizeForCompare(p)} `.includes(` ${a} `));
+  return hit ? trimWords(hit, 60) : '';
 }
 
 export function normalizeCard(raw, chunk, opts = {}) {
@@ -65,6 +162,7 @@ export function normalizeCard(raw, chunk, opts = {}) {
   let front = mdToHtml(raw.front ?? raw.question ?? raw.text ?? '');
   let back = mdToHtml(raw.back ?? raw.answer ?? '');
   const extra = mdToHtml(raw.extra ?? raw.explanation ?? '');
+  let hint = mdToHtml(typeof raw.hint === 'string' ? raw.hint : '');
   if (!front) return null;
   if (type === 'cloze' || /\{\{c\d+::/.test(front)) {
     if (/\{\{c\d+::.+?\}\}/.test(front)) {
@@ -90,7 +188,11 @@ export function normalizeCard(raw, chunk, opts = {}) {
     if (t == null || t < chunk.start - 30 || (chunk.end != null && t > chunk.end + 30)) t = chunk.start;
   }
   const tags = (Array.isArray(raw.tags) ? raw.tags : []).map(cleanTag).filter(Boolean).slice(0, 4);
-  return { id: uid(), type, front, back, extra, t, tags, selected: true };
+  if (hint && hintRevealsAnswer(hint, cardAnswers(type, front, back))) hint = '';
+  let context = '';
+  if (chunk?.segs && t != null) context = contextAround(chunk.segs, t);
+  else if (typeof raw.context === 'string') context = trimWords(stripHtml(raw.context), 60);
+  return { id: uid(), type, front, back, hint, extra, context, t, tags, selected: true };
 }
 
 export function isDuplicate(card, pool, threshold = 0.72) {
@@ -266,7 +368,21 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
       schema: CARDS_SCHEMA,
       signal,
     });
-    return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t: card.t, image: card.image, audio: card.audio }));
+    const out = parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean);
+    if (how === 'hint') {
+      // Same card, new hint only. normalizeCard already dropped a hint that gives the answer away.
+      const hint = out.map((c) => c.hint).find(Boolean) || '';
+      if (!hint || hintRevealsAnswer(hint, cardAnswers(card.type, card.front, card.back))) {
+        throw new ProviderError('No good hint for this card.', { hint: 'The answer may be too short to hint at without giving it away.' });
+      }
+      return [{ ...card, hint }];
+    }
+    return out.map((c) => {
+      // Keep the old hint when the rewrite dropped it and it still doesn't give the new answer away.
+      let hint = c.hint;
+      if (!hint && card.hint && out.length === 1 && !hintRevealsAnswer(card.hint, cardAnswers(c.type, c.front, c.back))) hint = card.hint;
+      return { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+    });
   } finally {
     provider?.dispose?.();
   }
@@ -276,7 +392,7 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
 export async function cardsFromText({ text, source, settings, t = null, signal, onStatus }) {
   if (settings.provider === 'offline') {
     return heuristicCards([{ start: t, end: t, text }], { exact: 3, cardType: settings.gen.cardType })
-      .map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t }));
+      .map((r) => normalizeCard({ ...r, context: '' }, null)).filter(Boolean).map((c) => ({ ...c, t, context: textContext(text, c) }));
   }
   const provider = makeProvider(settings, { onStatus });
   try {
@@ -286,8 +402,23 @@ export async function cardsFromText({ text, source, settings, t = null, signal, 
       schema: CARDS_SCHEMA,
       signal,
     });
-    return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t }));
+    return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t, context: textContext(text, c) }));
   } finally {
     provider?.dispose?.();
   }
+}
+
+// Context for a card made from a passage: the sentence holding the answer, unless that
+// sentence is just the card itself (cloze cards usually are).
+function textContext(text, card) {
+  const answers = cardAnswers(card.type, card.front, card.back).map(stripHtml).filter(Boolean);
+  for (const a of answers) {
+    const sentence = sentenceWith(text, a);
+    if (!sentence) continue;
+    const front = normalizeForCompare(card.front);
+    const sn = normalizeForCompare(sentence);
+    if (sn === front || jaccard(wordSet(sentence), wordSet(card.front)) > 0.8) return '';
+    return sentence;
+  }
+  return '';
 }

@@ -47,7 +47,9 @@ export function escapeHtml(s) {
 }
 
 export function stripHtml(s) {
-  return decodeEntities(String(s ?? '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '')).trim();
+  // Line breaks and the ends of cells, items and blocks become spaces so words don't run together.
+  return decodeEntities(String(s ?? '').replace(/<br\s*\/?>|<\/(?:td|th|li|tr|p|div)>/gi, ' ').replace(/<[^>]*>/g, ''))
+    .replace(/ {2,}/g, ' ').trim();
 }
 
 // Rough token estimate that works across providers (≈4 chars/token for English,
@@ -167,7 +169,9 @@ export function bytesToBase64(bytes) {
 
 // Whitelist sanitiser for card HTML (model output and pasted text end up inside Anki,
 // which runs card JavaScript, so only simple formatting survives).
-const ALLOWED = new Set(['b', 'strong', 'i', 'em', 'u', 'code', 'br', 'sub', 'sup', 'span', 'div', 'p', 'ul', 'ol', 'li', 'a', 'img', 'mark', 's', 'small', 'pre']);
+// Tables (for small comparisons) are allowed, but like every other tag they lose all attributes.
+const ALLOWED = new Set(['b', 'strong', 'i', 'em', 'u', 'code', 'br', 'sub', 'sup', 'span', 'div', 'p', 'ul', 'ol', 'li', 'a', 'img', 'mark', 's', 'small', 'pre',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td']);
 export function sanitizeHtml(html) {
   return String(html ?? '')
     .replace(/<(script|style|iframe|object|embed|svg|math|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, '')
@@ -186,4 +190,17 @@ export function sanitizeHtml(html) {
       }
       return `<${t}>`;
     });
+}
+
+// The answer text(s) of a card: the cloze deletions for cloze cards, else the back.
+export function clozeAnswers(text) {
+  return [...String(text ?? '').matchAll(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g)].map((m) => m[1]);
+}
+
+// Trim plain text to about maxWords at word boundaries, marking cuts with "…".
+export function trimWords(text, maxWords, { cutStart = false } = {}) {
+  const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length <= maxWords) return words.join(' ');
+  if (cutStart) return '…' + words.slice(words.length - maxWords).join(' ');
+  return words.slice(0, maxWords).join(' ') + '…';
 }

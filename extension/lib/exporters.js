@@ -1,32 +1,39 @@
-// Text exports. The CSV uses Anki's file headers (Anki 2.1.55+) so File → Import picks the
+// Text exports. The TSV uses Anki's file headers (Anki 2.1.55+) so File → Import picks the
 // right note type, deck and tags columns automatically.
 import { cardToNote, sourceUrl } from './anki-notes.js';
-import { stripHtml, fmtTime, cleanDeckName } from './util.js';
+import { stripHtml, fmtTime, cleanDeckName, escapeHtml } from './util.js';
 
 function tsvCell(s) {
   s = String(s ?? '');
   return /[\t\n\r"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
-// Anki import file. Uses Anki's stock note types so no add-on or note type setup is needed.
-export function toAnkiTsv(cards, { deckName, source, baseTags = [], includeSource = true }) {
+// Field order of the CueDeck note types (contract D). The TSV columns follow it.
+export const TSV_FIELDS = {
+  basic: ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
+  reversed: ['Front', 'Back', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
+  cloze: ['Text', 'Hint', 'Extra', 'Context', 'Media', 'Source', 'Clip'],
+};
+const TSV_NOTETYPES = { basic: 'CueDeck Basic', reversed: 'CueDeck Both Ways', cloze: 'CueDeck Cloze' };
+
+// Anki import file for the CueDeck note types. Columns: note type, deck, tags, then the
+// note type's fields in order (cloze rows have one field fewer). The note types must
+// already exist in the collection (they arrive with the first .apkg import or AnkiConnect send).
+export function toAnkiTsv(cards, { deckName, source, baseTags = [], includeSource = true, design } = {}) {
   const lines = [
     '#separator:tab',
     '#html:true',
     '#notetype column:1',
     '#deck column:2',
-    '#tags column:5',
+    '#tags column:3',
   ];
   for (const card of cards) {
-    const n = cardToNote(card, { source, includeSource, includeMedia: false, baseTags });
-    const extra = [n.fields.Extra, n.fields.Source].filter(Boolean).join('<br><br>');
-    let row;
-    if (n.kind === 'cloze') {
-      row = ['Cloze', cleanDeckName(deckName), n.fields.Text, extra, n.tags.join(' ')];
-    } else {
-      const back = [n.fields.Back, extra].filter(Boolean).join('<br><br>');
-      row = [n.kind === 'reversed' ? 'Basic (and reversed card)' : 'Basic', cleanDeckName(deckName), n.fields.Front, back, n.tags.join(' ')];
-    }
+    const n = cardToNote(card, { source, includeSource, includeMedia: false, baseTags, design });
+    const kind = n.kind in TSV_FIELDS ? n.kind : 'basic';
+    // Fallbacks keep the columns right if a field is missing from the note.
+    const fallback = { Hint: card.hint || '', Context: escapeHtml(card.context || ''), Clip: '' };
+    const fields = TSV_FIELDS[kind].map((f) => n.fields[f] ?? fallback[f] ?? '');
+    const row = [n.model?.name || TSV_NOTETYPES[kind], cleanDeckName(deckName), n.tags.join(' '), ...fields];
     lines.push(row.map(tsvCell).join('\t'));
   }
   return lines.join('\n') + '\n';
@@ -51,7 +58,9 @@ export function toMarkdown(cards, { title, source }) {
     } else {
       out.push(`${i + 1}. **Q:** ${stripHtml(c.front)}${t}`, `   **A:** ${stripHtml(c.back)}`);
     }
+    if (c.hint) out.push(`   Hint: ${stripHtml(c.hint)}`);
     if (c.extra) out.push(`   _${stripHtml(c.extra)}_`);
+    if (c.context) out.push(`   > ${String(c.context).replace(/\s+/g, ' ').trim()}`);
     out.push('');
   });
   return out.join('\n');

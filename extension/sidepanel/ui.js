@@ -68,11 +68,33 @@ export const ICONS = {
   external: `<path d="M14 4.5h5.5V10M19.5 4.5 11 13M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" ${S}/>`,
 };
 
+// ---- keyboard shortcuts ----
+// As Chrome reports them ("⌥⇧F" on a Mac, "Alt+Shift+F" elsewhere) → <kbd>s.
+export const isMac = /Mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+export function keys(shortcut) {
+  if (!shortcut) return h('span', { class: 'unset' }, 'Not set');
+  const parts = shortcut.includes('+') ? shortcut.split('+') : /^[⌘⌥⇧⌃]/.test(shortcut) ? [...shortcut] : [shortcut];
+  return h('span', { class: 'keys-inline' }, parts.map((p) => h('kbd', {}, p)));
+}
+// Default bindings from manifest.json, shown until chrome.commands answers.
+export const DEFAULT_SHORTCUTS = {
+  _execute_action: isMac ? '⌥⇧F' : 'Alt+Shift+F',
+  'cards-from-last-minute': isMac ? '⌥⇧K' : 'Alt+Shift+K',
+};
+/** A placeholder for a command's shortcut; fillShortcuts(root) swaps in the user's real binding. */
+export function commandKeys(name) {
+  return h('span', { 'data-cmd': name }, keys(DEFAULT_SHORTCUTS[name]));
+}
+export function fillShortcuts(root) {
+  const get = globalThis.chrome?.commands?.getAll ? chrome.commands.getAll() : Promise.resolve([]);
+  return Promise.resolve(get).then((list) => (list || []).forEach((c) => root.querySelectorAll(`[data-cmd="${c.name}"]`).forEach((el) => el.replaceChildren(keys(c.shortcut))))).catch(() => {});
+}
+
 // ---- toasts ----
 let toastHost;
 export function toast(message, { kind = 'info', action, timeout = 4000 } = {}) {
   toastHost ||= document.body.appendChild(h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }));
-  const el = h('div', { class: `toast ${kind}` }, h('span', {}, message));
+  const el = h('div', { class: `toast ${kind}` + (action && String(message).length > 70 ? ' long' : '') }, h('span', {}, message));
   if (action) el.append(h('button', { class: 'link', onclick: () => { action.run(); el.remove(); } }, action.label));
   toastHost.append(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 250); }, timeout);
@@ -88,7 +110,7 @@ export function menu(anchor, items) {
   closeMenus();
   const m = h('div', { class: 'menu', role: 'menu' },
     items.filter(Boolean).map((it) => it === '-' ? h('div', { class: 'menu-sep' }) :
-      h('button', { class: 'menu-item' + (it.danger ? ' danger' : ''), role: 'menuitem', disabled: it.disabled, onclick: () => { closeMenus(); it.run(); } },
+      h('button', { class: 'menu-item' + (it.danger ? ' danger' : ''), role: 'menuitem', disabled: it.disabled, onclick: () => { closeMenus({ refocus: true }); it.run(); } },
         it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('span', { class: 'menu-hint' }, it.hint) : null)));
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
@@ -103,14 +125,35 @@ export function menu(anchor, items) {
     if (!m.contains(e.target)) closeMenus();
   }
   m._cleanup = () => document.removeEventListener('pointerdown', outside, { capture: true });
-  m.querySelector('button')?.focus();
+  m._anchor = anchor;
+  // Arrow keys, Home and End move between items, as in a native menu. Tab closes it.
+  m.addEventListener('keydown', (e) => {
+    const items = [...m.querySelectorAll('.menu-item:not(:disabled)')];
+    const i = items.indexOf(document.activeElement);
+    let j = null;
+    if (e.key === 'ArrowDown') j = (i + 1) % items.length;
+    else if (e.key === 'ArrowUp') j = (i - 1 + items.length) % items.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = items.length - 1;
+    else if (e.key === 'Tab') { e.preventDefault(); closeMenus({ refocus: true }); return; }
+    if (j == null || !items.length) return;
+    e.preventDefault();
+    items[j].focus();
+  });
+  m.querySelector('.menu-item:not(:disabled)')?.focus();
   return m;
 }
 
-export function closeMenus() {
-  document.querySelectorAll('.menu').forEach((m) => { m._cleanup?.(); m.remove(); });
+export function closeMenus({ refocus = false } = {}) {
+  document.querySelectorAll('.menu').forEach((m) => {
+    m._cleanup?.();
+    m.remove();
+    if (refocus && m._anchor?.isConnected) m._anchor.focus();
+  });
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.querySelector('.menu')) { e.stopPropagation(); closeMenus({ refocus: true }); }
+}, true);
 
 // ---- segmented control ----
 export function segmented(options, value, onChange, { small = false, label } = {}) {
@@ -162,9 +205,20 @@ export function download(name, data, type) {
 
 export function confirmDialog(message, { ok = 'OK', danger = false } = {}) {
   return new Promise((resolve) => {
-    const close = (v) => { d.remove(); resolve(v); };
+    const back = document.activeElement;
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
+      else if (e.key === 'Tab') trapTab(e, d);
+    };
+    const close = (v) => {
+      document.removeEventListener('keydown', key, true);
+      d.remove();
+      if (back?.isConnected) back.focus?.();
+      resolve(v);
+    };
+    document.addEventListener('keydown', key, true);
     const d = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === d) close(false); } },
-      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': message },
         h('p', {}, message),
         h('div', { class: 'row end' },
           h('button', { class: 'btn', onclick: () => close(false) }, 'Cancel'),
@@ -172,4 +226,13 @@ export function confirmDialog(message, { ok = 'OK', danger = false } = {}) {
     document.body.append(d);
     d.querySelector('.primary, .danger')?.focus();
   });
+}
+
+/** Keep Tab inside a dialog. */
+export function trapTab(e, root) {
+  const f = [...root.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
 }

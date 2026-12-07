@@ -234,6 +234,35 @@ export function paragraphs(segs, targetSec = 25) {
   return out;
 }
 
+// Plain-text excerpt of the transcript around second t: the segments overlapping
+// [t - before, t + after], trimmed to about maxWords at word boundaries. A leading or
+// trailing "…" marks text that was cut. '' when there is no timing.
+export function contextAround(segs, t, { before = 10, after = 25, maxWords = 60 } = {}) {
+  if (!Array.isArray(segs) || t == null || !isFinite(t)) return '';
+  const from = t - before, to = t + after;
+  const hit = segs.filter((s) => s.start != null && s.start < to && Math.max(s.end ?? s.start, s.start) > from);
+  if (!hit.length) return '';
+  const firstIdx = segs.indexOf(hit[0]);
+  const lastIdx = segs.indexOf(hit[hit.length - 1]);
+  const words = hit.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (!words.length) return '';
+  let a = 0, b = words.length;
+  if (b - a > maxWords) {
+    // Keep the window centred near t: words before t get a share proportional to `before`.
+    const lead = Math.round(maxWords * before / (before + after));
+    const tIdx = Math.round(words.length * Math.max(0, Math.min(1, (t - hit[0].start) / Math.max(1, (hit[hit.length - 1].end ?? hit[hit.length - 1].start) - hit[0].start))));
+    a = Math.max(0, Math.min(words.length - maxWords, tIdx - lead));
+    b = a + maxWords;
+  }
+  let text = words.slice(a, b).join(' ');
+  // Mark a cut when words were dropped, or when the excerpt starts/ends mid-sentence inside a longer transcript.
+  const startCut = a > 0 || (firstIdx > 0 && !/^[\p{Lu}\d"'(¿¡]/u.test(text));
+  const endCut = b < words.length || (lastIdx < segs.length - 1 && !/[.!?。！？]["')\]]?$/.test(text));
+  if (startCut) text = '…' + text;
+  if (endCut) text = text.replace(/[,;:\s]+$/, '') + '…';
+  return text;
+}
+
 // Text handed to the model: "[m:ss] paragraph" lines.
 export function toPromptText(segs) {
   return paragraphs(segs)

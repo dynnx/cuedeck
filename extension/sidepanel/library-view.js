@@ -5,18 +5,32 @@ import { uid } from '../lib/util.js';
 
 export function renderLibrary(app) {
   const wrap = h('div', { class: 'stack' });
-  const search = h('input', { type: 'search', placeholder: 'Search your decks', class: 'full' });
-  const list = h('div', { class: 'stack tight' }, h('div', { class: 'row' }, h('span', { class: 'spinner' })));
+  const search = h('input', { type: 'search', placeholder: 'Search your decks', 'aria-label': 'Search your decks' });
+  const count = h('span', { class: 'lib-count' });
+  const list = h('section', { class: 'card liblist' }, h('div', { class: 'lib-empty' }, h('span', { class: 'spinner', style: { display: 'inline-block' } })));
+  const searchBox = h('div', { class: 'search' }, icon('search', 15), search);
   wrap.append(h('section', { class: 'card' },
-    h('div', { class: 'row between' }, h('h2', {}, 'Library'),
-      h('button', { class: 'icon-btn', title: 'Import a CueDeck backup (.json)', onclick: () => importJson(app) }, icon('upload'))),
-    h('p', { class: 'small muted' }, 'Every video you make cards from is kept here, with its transcript, on this computer.'),
-    search), list);
+    h('div', { class: 'lib-head' },
+      h('div', { class: 'row', style: { gap: '8px', alignItems: 'baseline' } }, h('h2', {}, 'Library'), count),
+      h('button', { class: 'btn sm', title: 'Import a CueDeck backup (.json)', onclick: () => importJson(app) }, icon('upload', 14), 'Import')),
+    h('p', { class: 'small muted' }, 'Every video you make cards from is kept here with its transcript, on this computer.'),
+    searchBox), list);
   listSets().then((sets) => {
+    const cards = sets.reduce((n, s) => n + (s.count || 0), 0);
+    count.textContent = sets.length ? `${sets.length} deck${sets.length === 1 ? '' : 's'} · ${cards.toLocaleString()} card${cards === 1 ? '' : 's'}` : '';
+    if (!sets.length) {
+      searchBox.hidden = true;
+      list.replaceWith(h('section', { class: 'card empty' },
+        h('div', { class: 'empty-icon' }, icon('library', 28)),
+        h('h2', {}, 'No decks yet'),
+        h('p', { class: 'muted' }, 'Cards you make from a video are kept here.'),
+        h('div', { class: 'row center' }, h('button', { class: 'btn primary', onclick: () => app.go('create') }, 'Make cards'))));
+      return;
+    }
     const draw = () => {
       const q = search.value.toLowerCase();
       const shown = sets.filter((s) => !q || `${s.title} ${s.channel} ${s.deckName}`.toLowerCase().includes(q));
-      list.replaceChildren(...(shown.length ? shown.map((s) => row(app, s)) : [h('p', { class: 'muted center' }, sets.length ? 'No match.' : 'Nothing yet. Cards you make show up here.')]));
+      list.replaceChildren(...(shown.length ? shown.map((s) => row(app, s)) : [h('div', { class: 'lib-empty' }, 'No decks match.')]));
     };
     search.oninput = draw;
     draw();
@@ -27,15 +41,21 @@ export function renderLibrary(app) {
 function row(app, s) {
   const current = app.set?.id === s.id;
   const when = new Date(s.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(s.updatedAt).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  const n = s.count || 0;
   return h('div', { class: 'librow' + (current ? ' current' : '') },
-    h('button', { class: 'lib-main', onclick: () => app.openSet(s.id) },
-      h('div', { class: 'lib-title' }, s.title || 'Untitled'),
-      h('div', { class: 'small muted' }, [s.channel || hostOf(s.url), `${s.count} card${s.count === 1 ? '' : 's'}`, s.exported ? `${s.exported} in Anki` : null, when].filter(Boolean).join(' · '))),
-    h('button', { class: 'icon-btn', title: 'More', onclick: (e) => menu(e.currentTarget, [
+    h('button', { class: 'lib-main', onclick: () => app.openSet(s.id), 'aria-current': current ? 'true' : null },
+      h('span', { class: 'lib-text' },
+        h('span', { class: 'lib-title', title: s.title || 'Untitled' }, s.title || 'Untitled'),
+        h('span', { class: 'lib-sub' }, [s.channel || hostOf(s.url), when, s.exported ? `${s.exported.toLocaleString()} in Anki` : null].filter(Boolean).join(' · '))),
+      h('span', { class: 'lib-n' },
+        h('b', {}, n.toLocaleString()),
+        h('span', {}, n === 1 ? 'card' : 'cards'))),
+    h('button', { class: 'icon-btn', title: 'More', 'aria-label': 'More for this deck', onclick: (e) => menu(e.currentTarget, [
       s.url ? { label: 'Open video', icon: 'external', run: () => chrome.tabs.create({ url: s.url }) } : null,
       { label: 'Download backup (.json)', icon: 'download', run: async () => { const full = await getSet(s.id); download(safeFileName(s.title) + '.json', toJson(full), 'application/json'); } },
+      '-',
       { label: 'Delete', icon: 'trash', danger: true, run: async () => {
-        if (!(await confirmDialog(`Delete "${s.title || 'Untitled'}" and its ${s.count} cards from CueDeck? (Cards already in Anki stay there.)`, { ok: 'Delete', danger: true }))) return;
+        if (!(await confirmDialog(`Delete "${s.title || 'Untitled'}" and its ${n} cards from CueDeck? Cards already in Anki stay there.`, { ok: 'Delete', danger: true }))) return;
         await deleteSet(s.id);
         if (app.set?.id === s.id) app.set = { ...app.set, id: uid(), cards: [] };
         app.render();

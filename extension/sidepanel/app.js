@@ -712,15 +712,33 @@ app.go = (view) => {
 app.renderTabs = () => {
   const nav = document.getElementById('tabs');
   if (!nav) return;
-  nav.replaceChildren(...TABS.map(([id, label, ic]) => h('button', {
+  const n = app.set?.cards?.length || 0;
+  nav.replaceChildren(...TABS.map(([id, label]) => h('button', {
     class: 'tab' + (app.view === id ? ' on' : ''), onclick: () => app.go(id), 'aria-current': app.view === id ? 'page' : null,
-  }, icon(ic, 17), h('span', {}, label), id === 'cards' && app.set?.cards?.length ? h('span', { class: 'count' }, app.set.cards.length) : null)));
+  }, h('span', {}, label), id === 'cards' && n ? h('span', { class: 'count' }, n) : null)));
 };
+
+function applyTheme(theme = app.settings?.ui?.theme || 'auto') {
+  if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme;
+}
+// The settings page can change the theme while the panel is open.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
+});
+
+function header() {
+  return h('header', { class: 'top' },
+    h('img', { src: '../icons/48.png', alt: '' }),
+    h('h1', {}, 'CueDeck'),
+    h('span', { class: 'grow' }),
+    h('button', { class: 'icon-btn', title: 'Open the settings page', 'aria-label': 'Open the settings page', onclick: () => chrome.runtime.openOptionsPage() }, icon('settings', 18)));
+}
 
 app.render = () => {
   if (!app.settings) return;
+  applyTheme();
   if (!root.firstChild) {
-    root.append(h('nav', { id: 'tabs', class: 'tabs' }), h('main', { id: 'view', class: 'view' }));
+    root.append(header(), h('nav', { id: 'tabs', class: 'tabs', 'aria-label': 'Views' }), h('main', { id: 'view', class: 'view' }));
   }
   app.renderTabs();
   const view = document.getElementById('view');
@@ -746,7 +764,7 @@ app.renderSoft = () => { for (const f of app.soft) { try { f(); } catch { app.so
 // ---------- boot ----------
 (async () => {
   app.settings = await loadSettings();
-  document.documentElement.dataset.theme = app.settings.ui.theme;
+  applyTheme();
   app.render();
   await app.detect();
   await handlePending();

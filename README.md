@@ -12,11 +12,11 @@ It is free and open source (MIT). It isn't on the Chrome Web Store; you load it 
 4. Click **Load unpacked** and choose the `extension` folder inside it.
 5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
 
-To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.0.0.zip`. They unzip it and load that folder the same way.
+To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.1.0.zip`. They unzip it and load that folder the same way.
 
 ## Pick an AI service (once)
 
-Open the side panel, click the gear icon, and choose one of these under **AI**:
+Click the gear icon in the side panel to open CueDeck's settings page, then choose one of these under **How cards are written** (the panel's Settings tab has the same choices):
 
 | Option | Cost | Notes |
 |---|---|---|
@@ -78,6 +78,19 @@ If the captions stop well before the video ends, CueDeck says so and offers to t
 **Option A: direct (recommended).** In Anki, go to Tools → Add-ons → Get Add-ons and enter code `2055492159` (AnkiConnect). Restart Anki and keep it open while you send cards. The first send asks Anki for permission; click Yes. CueDeck creates three note types: *CueDeck Basic*, *CueDeck Both Ways* and *CueDeck Cloze*. Each card keeps its source link and media fields. In settings you can switch to Anki's built-in Basic and Cloze types instead.
 
 **Option B: file.** Click **Download .apkg** and open the file with Anki (File → Import). No add-on needed.
+
+### The cards in Anki
+
+CueDeck's note types are made for studying, on desktop, AnkiMobile and AnkiDroid, in light and dark mode:
+
+- **Show hint** (key H): a nudge that doesn't give the answer away.
+- **Type your answer** before you flip. The back shows what you wrote and whether it was close. It never grades you.
+- **From the video** (key C): the transcript lines around that moment, with the answer's key words highlighted.
+- **Watch this moment** (key W): plays that part of the video inside the card, with an "Open video" link as a fallback.
+- Steps shown as a numbered timeline, comparisons as tables, tap-to-zoom images, maths and code.
+- Hints and the "From the video" section still open when card scripts can't run, for example on AnkiWeb.
+
+On the settings page, **Card design** has a live preview. There you can change the accent colour, text size and alignment, and switch each part on or off. **Apply to my Anki note types** updates the note types already in Anki. If you have edited CueDeck's templates in Anki yourself, CueDeck asks before replacing them and keeps a copy. Each card in the side panel also has **Preview as Anki card**.
 
 ## Privacy
 

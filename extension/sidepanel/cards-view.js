@@ -1,11 +1,20 @@
-import { h, icon, menu, toast, errorText, download, confirmDialog, select } from './ui.js';
+import { h, icon, menu, toast, errorText, download, confirmDialog, select, trapTab } from './ui.js';
 import { fmtTime, uid, sanitizeHtml, stripHtml } from '../lib/util.js';
 import { addCards as ankiAdd, openDeckInBrowser } from '../lib/anki-connect.js';
 import { buildApkg } from '../lib/apkg.js';
 import { toAnkiTsv, toTwoColumn, toMarkdown, toJson, safeFileName } from '../lib/exporters.js';
+import { clozeNumbers } from '../lib/anki-notes.js';
+import * as prompts from '../lib/prompts.js';
 import { openReview } from './review.js';
 
 const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
+// Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
+// Listed in this order; type changes last.
+const REWRITE_LABEL = {
+  fix: 'Improve wording', simpler: 'Make easier', harder: 'Make deeper', hint: 'Add a hint', example: 'Add an example',
+  split: 'Split into smaller cards', cloze: 'Turn into cloze', reverse: 'Make it work both ways',
+};
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function renderCards(app) {
   const set = app.set;
@@ -23,8 +32,12 @@ export function renderCards(app) {
   wrap.append(exportBar(app));
   wrap.append(toolbar(app));
   const list = h('div', { class: 'cardlist', id: 'cardlist' });
-  for (const c of filtered(app)) list.append(cardNode(app, c));
+  const shown = filtered(app);
+  for (const c of shown) list.append(cardNode(app, c));
   wrap.append(list);
+  wrap.append(h('div', { class: 'cf-empty', id: 'cardnone', hidden: shown.length > 0 },
+    h('p', { class: 'muted' }, 'No cards match ', h('span', { id: 'cardnone-q' }, `"${app.cardFilter || ''}"`), '.'),
+    h('button', { class: 'link small', onclick: () => { app.cardFilter = ''; app.render(); } }, 'Clear filter')));
   wrap.append(h('div', { class: 'row center' },
     h('button', { class: 'btn', onclick: () => addBlank(app) }, icon('create', 14), 'Add card'),
     app.tStatus === 'ready' ? h('button', { class: 'btn', onclick: () => app.go('create') }, 'Make more') : null));
@@ -33,7 +46,7 @@ export function renderCards(app) {
 
 function filtered(app) {
   const q = (app.cardFilter || '').toLowerCase();
-  return app.set.cards.filter((c) => !q || stripHtml(c.front + ' ' + c.back + ' ' + (c.extra || '') + ' ' + (c.tags || []).join(' ')).toLowerCase().includes(q));
+  return app.set.cards.filter((c) => !q || stripHtml([c.front, c.back, c.hint, c.extra, c.context, (c.tags || []).join(' ')].filter(Boolean).join(' ')).toLowerCase().includes(q));
 }
 
 // Called while generating: add new cards without re-rendering the whole list.
@@ -56,7 +69,9 @@ export function appendCardNodes(app, cards) {
 function updateCounts(app) {
   const sel = app.set.cards.filter((c) => c.selected !== false);
   const el = document.getElementById('selcount');
-  if (el) el.textContent = `${sel.length} of ${app.set.cards.length} selected`;
+  const shown = app.cardFilter ? filtered(app).length : app.set.cards.length;
+  const hiddenNote = shown < app.set.cards.length ? ` · ${shown} shown` : '';
+  if (el) el.textContent = (sel.length === app.set.cards.length ? `All ${app.set.cards.length} selected` : `${sel.length} of ${app.set.cards.length} selected`) + hiddenNote;
   const all = document.getElementById('selall');
   if (all) { all.checked = sel.length === app.set.cards.length; all.indeterminate = sel.length > 0 && sel.length < app.set.cards.length; }
 }
@@ -64,22 +79,24 @@ function updateCounts(app) {
 // ---------------- export ----------------
 function exportBar(app) {
   const a = app.settings.anki;
-  const deck = h('input', { class: 'full', value: app.deckName(), 'aria-label': 'Deck name', onchange: (e) => { app.set.deckName = e.target.value.trim(); app.saveSetSoon(); } });
-  const tags = h('input', { class: 'full', value: app.baseTags().join(' '), 'aria-label': 'Tags', onchange: (e) => { app.set.tags = e.target.value.split(/\s+/).filter(Boolean); app.saveSetSoon(); } });
+  const deck = h('input', { type: 'text', value: app.deckName(), 'aria-label': 'Deck name', spellcheck: false, onchange: (e) => { app.set.deckName = e.target.value.trim(); app.saveSetSoon(); } });
+  const tags = h('input', { type: 'text', value: app.baseTags().join(' '), 'aria-label': 'Tags', spellcheck: false, placeholder: 'none', onchange: (e) => { app.set.tags = e.target.value.split(/\s+/).filter(Boolean); app.saveSetSoon(); } });
   if (app.set.tags) tags.value = app.set.tags.join(' ');
   const onlyNew = h('input', { type: 'checkbox', checked: app.onlyNew !== false, onchange: (e) => { app.onlyNew = e.target.checked; } });
   const sent = app.set.cards.filter((c) => c.exported).length;
-  const sendBtn = h('button', { class: 'btn primary', onclick: () => (a.method === 'connect' ? sendToAnki(app, sendBtn) : downloadApkg(app)) },
-    icon(a.method === 'connect' ? 'send' : 'download'), a.method === 'connect' ? 'Send to Anki' : 'Download .apkg');
+  const connect = a.method === 'connect';
+  const sendBtn = h('button', { class: 'btn primary', onclick: () => (connect ? sendToAnki(app, sendBtn) : downloadApkg(app)) },
+    icon(connect ? 'send' : 'download', 15), h('span', {}, connect ? 'Send to Anki' : 'Download .apkg'));
   return h('section', { class: 'card exportbar' },
-    h('div', { class: 'grid2' },
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Deck'), deck),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Tags'), tags)),
-    h('div', { class: 'row between' },
-      h('div', { class: 'row' }, sendBtn,
-        h('button', { class: 'btn', title: 'More export options', onclick: (e) => exportMenu(app, e.currentTarget) }, 'Export', icon('down', 14))),
-      h('button', { class: 'btn', onclick: () => openReview(app, selected(app)) }, icon('eye', 15), 'Review')),
-    sent ? h('label', { class: 'check small' }, onlyNew, h('span', {}, `Skip the ${sent} card${sent === 1 ? '' : 's'} already sent`)) : null);
+    h('div', { class: 'xb-fields' },
+      h('label', { class: 'xb-field' }, h('span', { class: 'label' }, 'Deck'), deck),
+      h('label', { class: 'xb-field tags-field' }, h('span', { class: 'label' }, 'Tags'), tags)),
+    h('div', { class: 'xb-actions' },
+      sendBtn,
+      h('button', { class: 'btn', title: 'More export options', onclick: (e) => exportMenu(app, e.currentTarget) }, 'Export', icon('down', 13)),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'btn xb-review', 'aria-label': 'Review', title: 'Review the selected cards', onclick: () => openReview(app, selected(app)) }, icon('cards', 15), h('span', { class: 'xb-label' }, 'Review'))),
+    sent ? h('label', { class: 'check small xb-skip' }, onlyNew, h('span', {}, 'Skip the ', h('span', { class: 'num' }, sent), ` card${sent === 1 ? '' : 's'} already in Anki`)) : null);
 }
 
 function selected(app) {
@@ -101,14 +118,17 @@ async function sendToAnki(app, btn) {
   if (!cards.length) { toast('Nothing to send. Select cards first (or untick "Skip already sent").'); return; }
   const a = app.settings.anki;
   btn.disabled = true;
-  const old = btn.lastChild.textContent;
-  btn.lastChild.textContent = 'Sending…';
+  const label = btn.querySelector(':scope > span:not(.icon)') || btn.appendChild(h('span'));
+  const old = label.textContent;
+  label.textContent = 'Sending…';
   try {
     const deckName = app.deckName();
     const res = await ankiAdd({
       url: a.url, key: a.key, deckName, cards, source: app.set.source, baseTags: tagsFor(app),
-      includeSource: a.includeSource, includeMedia: true, noteStyle: a.noteStyle, allowDuplicates: a.allowDuplicates,
-      onProgress: (n, t) => { btn.lastChild.textContent = `Sending ${n}/${t}…`; },
+      includeSource: a.includeSource, includeMedia: true, noteStyle: a.noteStyle, allowDuplicates: a.allowDuplicates, design: app.settings.design,
+      // Adding fields makes Anki's next AnkiWeb sync one-way, so ask first.
+      confirmFields: (list) => confirmDialog(`Your CueDeck note types need new fields (${[...new Set(list.flatMap((x) => x.fields))].join(', ')}). After this, Anki asks for a one-way sync to AnkiWeb, so sync your other devices first.`, { ok: 'Update and send' }),
+      onProgress: (n, t) => { label.textContent = `Sending ${n} of ${t}…`; },
     });
     const okIds = new Set(cards.filter((c) => !res.failed.some((f) => f.card === c)).map((c) => c.id));
     for (const c of app.set.cards) if (okIds.has(c.id)) c.exported = true;
@@ -116,12 +136,14 @@ async function sendToAnki(app, btn) {
     const parts = [`Added ${res.added} card${res.added === 1 ? '' : 's'} to "${deckName}".`];
     if (res.duplicates) parts.push(`${res.duplicates} already in Anki.`);
     if (res.failed.length) parts.push(`${res.failed.length} failed: ${res.failed[0].error}`);
+    if (res.customised?.length) parts.push(`${res.customised.join(', ')} kept your own template edits.`);
     toast(parts.join(' '), { kind: res.failed.length ? 'error' : 'ok', timeout: 6000, action: { label: 'Show in Anki', run: () => openDeckInBrowser(a.url, a.key, deckName) } });
   } catch (e) {
-    toast(errorText(e), { kind: 'error', timeout: 12000, action: { label: 'Download .apkg instead', run: () => downloadApkg(app) } });
+    if (e.cancelled) toast('Nothing sent.');
+    else toast(errorText(e), { kind: 'error', timeout: 12000, action: { label: 'Download .apkg instead', run: () => downloadApkg(app) } });
   } finally {
     btn.disabled = false;
-    btn.lastChild.textContent = old;
+    label.textContent = old;
     app.render();
   }
 }
@@ -137,7 +159,7 @@ async function downloadApkg(app, cards = exportCards(app)) {
   try {
     const bytes = await buildApkg({
       SQL: await sqlJs(), JSZip: window.JSZip, deckName: app.deckName(), cards, source: app.set.source,
-      baseTags: tagsFor(app), includeSource: app.settings.anki.includeSource,
+      baseTags: tagsFor(app), includeSource: app.settings.anki.includeSource, design: app.settings.design,
     });
     download(safeFileName(app.deckName().split('::').pop()) + '.apkg', new Blob([bytes], { type: 'application/octet-stream' }));
     toast(`Saved ${cards.length} cards. Open the file to import it into Anki (desktop, AnkiDroid or AnkiMobile).`, { kind: 'ok', timeout: 7000 });
@@ -149,12 +171,12 @@ async function downloadApkg(app, cards = exportCards(app)) {
 function exportMenu(app, anchor) {
   const name = safeFileName(app.deckName().split('::').pop());
   const cards = () => exportCards(app).length ? exportCards(app) : selected(app);
-  const opt = { deckName: app.deckName(), source: app.set.source, baseTags: tagsFor(app), includeSource: app.settings.anki.includeSource };
+  const opt = { deckName: app.deckName(), source: app.set.source, baseTags: tagsFor(app), includeSource: app.settings.anki.includeSource, design: app.settings.design };
   menu(anchor, [
     app.settings.anki.method === 'connect'
       ? { label: 'Anki package (.apkg)', hint: 'with images & audio', icon: 'download', run: () => downloadApkg(app, cards()) }
       : { label: 'Send to Anki (AnkiConnect)', icon: 'send', run: () => sendToAnki(app, anchor) },
-    { label: 'Anki text file (.txt)', hint: 'File → Import', icon: 'text', run: () => download(name + '.txt', toAnkiTsv(cards(), opt), 'text/plain') },
+    { label: 'Anki text file (.txt)', hint: 'needs the CueDeck note types', icon: 'text', run: () => download(name + '.txt', toAnkiTsv(cards(), opt), 'text/plain') },
     { label: 'Two columns (Quizlet, Knowt…)', icon: 'text', run: () => download(name + ' (two columns).txt', toTwoColumn(cards()), 'text/plain') },
     { label: 'Markdown', icon: 'text', run: () => download(name + '.md', toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/markdown') },
     { label: 'JSON (backup)', icon: 'text', run: () => download(name + '.json', toJson({ ...app.set, cards: cards() }), 'application/json') },
@@ -170,15 +192,18 @@ function toolbar(app) {
     app.saveSetSoon();
     app.render();
   } });
-  const search = h('input', { type: 'search', placeholder: 'Filter cards', value: app.cardFilter || '', class: 'grow', oninput: (e) => {
+  const search = h('input', { type: 'search', placeholder: 'Filter cards', 'aria-label': 'Filter cards', value: app.cardFilter || '', class: 'grow', oninput: (e) => {
     app.cardFilter = e.target.value;
     const list = document.getElementById('cardlist');
     const ids = new Set(filtered(app).map((c) => c.id));
     for (const n of list.children) n.hidden = !ids.has(n.dataset.id);
+    const none = document.getElementById('cardnone');
+    if (none) { none.hidden = ids.size > 0; document.getElementById('cardnone-q').textContent = `"${app.cardFilter}"`; }
+    updateCounts(app);
   } });
   const bar = h('div', { class: 'toolbar' },
-    h('label', { class: 'check' }, all, h('span', { id: 'selcount', class: 'small muted' })),
-    search,
+    h('label', { class: 'check' }, all, h('span', { id: 'selcount', class: 'small muted num' })),
+    h('div', { class: 'searchbox grow' }, icon('search', 14), search),
     h('button', { class: 'icon-btn', title: 'More', onclick: (e) => menu(e.currentTarget, [
       { label: 'Delete selected', icon: 'trash', danger: true, run: async () => {
         const ids = selected(app).map((c) => c.id);
@@ -237,10 +262,32 @@ async function cropTo(dataUrl, rect, inTopFrame) {
 }
 
 // ---------------- one card ----------------
-function editable(cls, html, placeholder, onChange) {
+// Cloze deletions read as highlighted words while the field isn't being edited; the raw
+// {{c1::…}} markup comes back on focus.
+const CLOZE_RE = /\{\{c\d+::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
+function clozeDisplay(html) {
+  return html.replace(CLOZE_RE, (_, ans, hint) => `<span class="cz">${ans}</span>${hint ? `<span class="cz-hint"> (${hint})</span>` : ''}`);
+}
+
+function editable(cls, html, placeholder, onChange, { display } = {}) {
   const el = h('div', { class: 'ed ' + cls, contentEditable: 'true', 'data-placeholder': placeholder, spellcheck: true, role: 'textbox', 'aria-label': placeholder });
-  el.innerHTML = html || '';
-  el.addEventListener('input', () => onChange(sanitizeHtml(el.innerHTML.replace(/<div><br><\/div>/g, '<br>'))));
+  let raw = html || '';
+  const pretty = () => (display && raw && document.activeElement !== el ? display(raw) : raw);
+  el.innerHTML = pretty();
+  if (display) {
+    el.addEventListener('focus', () => {
+      if (el.innerHTML === raw) return;
+      el.innerHTML = raw;
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      r.collapse(false);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    el.addEventListener('blur', () => { el.innerHTML = pretty(); });
+  }
+  el.addEventListener('input', () => { raw = sanitizeHtml(el.innerHTML.replace(/<div><br><\/div>/g, '<br>')); onChange(raw); });
   el.addEventListener('paste', (e) => {
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain');
@@ -251,7 +298,8 @@ function editable(cls, html, placeholder, onChange) {
 
 function cardNode(app, c) {
   const save = () => app.saveSetSoon();
-  const check = h('input', { type: 'checkbox', checked: c.selected !== false, 'aria-label': 'Include this card', onchange: (e) => { c.selected = e.target.checked; save(); updateCounts(app); } });
+  const redraw = () => node.replaceWith(cardNode(app, c));
+  const check = h('input', { type: 'checkbox', checked: c.selected !== false, 'aria-label': 'Include this card', onchange: (e) => { c.selected = e.target.checked; node.classList.toggle('off', !e.target.checked); save(); updateCounts(app); } });
   const typeSel = select(Object.entries(TYPE_LABEL), c.type, (v) => {
     if (v === 'cloze' && !/\{\{c\d+::/.test(c.front)) {
       c.front = c.back ? `${stripHtml(c.front)} {{c1::${c.back}}}` : `{{c1::${c.front}}}`;
@@ -263,10 +311,11 @@ function cardNode(app, c) {
     }
     c.type = v;
     save();
-    node.replaceWith(cardNode(app, c));
+    redraw();
   }, { class: 'type-sel', 'aria-label': 'Card type' });
-  const front = editable('front', c.front, c.type === 'cloze' ? 'Text with {{c1::deletion}}' : 'Question', (v) => { c.front = v; save(); });
+  const front = editable('front', c.front, c.type === 'cloze' ? 'Text with {{c1::deletion}}' : 'Question', (v) => { c.front = v; save(); }, c.type === 'cloze' ? { display: clozeDisplay } : {});
   const back = editable('back', c.back, c.type === 'cloze' ? 'Note (optional)' : 'Answer', (v) => { c.back = v; save(); });
+  const hint = editable('hint', c.hint, 'Hint (optional)', (v) => { c.hint = v; save(); });
   const extra = editable('extra', c.extra, 'Explanation or example (optional)', (v) => { c.extra = v; save(); });
   front.addEventListener('keydown', (e) => {
     // Cmd/Ctrl+Shift+C: wrap the selection in a cloze deletion, like Anki.
@@ -281,23 +330,27 @@ function cardNode(app, c) {
   });
   const media = h('div', { class: 'media' });
   if (c.image) media.append(h('div', { class: 'thumb' }, h('img', { src: c.image, alt: 'Video frame' }),
-    h('button', { class: 'icon-btn mini', title: 'Remove image', onclick: () => { c.image = null; save(); node.replaceWith(cardNode(app, c)); } }, icon('x', 12))));
+    h('button', { class: 'icon-btn mini', title: 'Remove image', onclick: () => { c.image = null; save(); redraw(); } }, icon('x', 12))));
   if (c.audio) media.append(h('div', { class: 'row' }, h('audio', { src: c.audio, controls: true, preload: 'none' }),
-    h('button', { class: 'icon-btn mini', title: 'Remove audio', onclick: () => { c.audio = null; save(); node.replaceWith(cardNode(app, c)); } }, icon('x', 12))));
-  const tags = h('input', { class: 'tags', value: (c.tags || []).join(' '), placeholder: 'tags', 'aria-label': 'Card tags', onchange: (e) => { c.tags = e.target.value.split(/\s+/).filter(Boolean); save(); } });
+    h('button', { class: 'icon-btn mini', title: 'Remove audio', onclick: () => { c.audio = null; save(); redraw(); } }, icon('x', 12))));
+  const tags = h('input', { class: 'tags', value: (c.tags || []).join(' '), placeholder: 'Add tags', 'aria-label': 'Card tags', spellcheck: false, onchange: (e) => { c.tags = e.target.value.split(/\s+/).filter(Boolean); save(); } });
 
-  const node = h('article', { class: 'cardrow' + (c._busy ? ' busy' : '') + (c.exported ? ' sent' : ''), 'data-id': c.id },
+  const node = h('article', { class: 'cardrow' + (c._busy ? ' busy' : '') + (c.exported ? ' sent' : '') + (c.selected === false ? ' off' : ''), 'data-id': c.id, 'data-type': c.type },
     h('div', { class: 'cr-top' },
       check,
       typeSel,
-      c.t != null ? h('button', { class: 'chip time', title: 'Play from here', onclick: () => app.seek(c.t) }, icon('play', 11), fmtTime(c.t)) : null,
+      c.t != null ? h('button', { class: 'chip time', title: 'Play from here', onclick: () => app.seek(c.t) }, icon('play', 10), h('span', { class: 'num' }, fmtTime(c.t))) : null,
       c.exported ? h('span', { class: 'chip sent' }, icon('check', 11), 'In Anki') : null,
       h('span', { class: 'grow' }),
+      // aria-label keeps the accessible name clear of "Review" (the e2e suite clicks the Review button by name).
+      h('button', { class: 'icon-btn', title: 'Preview', 'aria-label': 'Show as Anki card', onclick: () => openPreview(app, c) }, icon('eye', 16)),
       h('button', { class: 'icon-btn', title: 'Card actions', onclick: (e) => cardMenu(app, c, e.currentTarget, node) }, icon('more'))),
     front,
     c.type === 'cloze' && !c.back ? null : back,
-    c.type === 'cloze' && !c.back ? h('button', { class: 'link small addnote', onclick: (e) => { e.currentTarget.replaceWith(back); back.focus(); } }, '+ note') : null,
+    c.type === 'cloze' && !c.back ? h('button', { class: 'link small addnote', onclick: (e) => { e.currentTarget.replaceWith(back); back.focus(); } }, 'Add a note') : null,
+    h('div', { class: 'hintrow' }, h('span', { class: 'hint-label' }, 'Hint'), hint),
     extra,
+    contextNode(app, c, redraw),
     media.childNodes.length ? media : null,
     tags,
     c._busy ? h('div', { class: 'busy-veil' }, h('span', { class: 'spinner' }), 'Rewriting…') : null,
@@ -305,10 +358,41 @@ function cardNode(app, c) {
   return node;
 }
 
+// The transcript excerpt around the card's moment: a quiet, read-only quote.
+function contextNode(app, c, redraw) {
+  const text = (c.context || '').trim();
+  if (!text) return null;
+  const long = text.length > 110;
+  const body = h('p', { class: 'ctx-text' + (long ? ' clamp' : '') }, text);
+  const more = long ? h('button', { class: 'link small ctx-more', 'aria-expanded': 'false', onclick: () => {
+    const open = body.classList.toggle('clamp') === false;
+    more.textContent = open ? 'Less' : 'More';
+    more.setAttribute('aria-expanded', String(open));
+  } }, 'More') : null;
+  return h('figure', { class: 'ctx' },
+    h('figcaption', { class: 'ctx-head' },
+      h('span', {}, 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : null),
+      h('span', { class: 'grow' }),
+      more,
+      h('button', { class: 'icon-btn mini', title: 'Remove context', onclick: () => { c.context = ''; app.saveSetSoon(); redraw(); } }, icon('x', 11))),
+    body);
+}
+
 function cardMenu(app, c, anchor, node) {
   const hasVideo = app.source?.frameId != null && c.t != null;
   const ai = app.settings.provider !== 'offline';
+  const order = Object.keys(REWRITE_LABEL);
+  const rank = (k) => (order.includes(k) ? order.indexOf(k) : order.length);
+  const rewrites = ai ? Object.keys(prompts.REWRITES || {})
+    .filter((k) => !(k === 'cloze' && c.type === 'cloze') && !(k === 'reverse' && c.type === 'reversed'))
+    .sort((a, b) => rank(a) - rank(b))
+    .map((k) => ({
+      label: k === 'hint' && (c.hint || '').trim() ? 'Rewrite the hint' : prompts.REWRITE_LABELS?.[k] || REWRITE_LABEL[k] || k[0].toUpperCase() + k.slice(1),
+      run: () => app.rewrite(c, k),
+    })) : [];
   menu(anchor, [
+    { label: 'Preview as Anki card', icon: 'eye', run: () => openPreview(app, c) },
+    '-',
     hasVideo ? { label: 'Capture video frame', icon: 'image', run: async () => {
       try { c.image = await captureFrame(app, c.t); app.saveSetSoon(); node.replaceWith(cardNode(app, c)); } catch (e) { toast(errorText(e), { kind: 'error' }); }
     } } : null,
@@ -316,14 +400,9 @@ function cardMenu(app, c, anchor, node) {
       try { c.image = await captureFrame(app, null); app.saveSetSoon(); node.replaceWith(cardNode(app, c)); } catch (e) { toast(errorText(e), { kind: 'error' }); }
     } } : null,
     hasVideo ? { label: 'Record audio clip', hint: 'plays ~8 s', icon: 'mic', run: () => recordClip(app, c, node) } : null,
-    '-',
-    ai ? { label: 'Make easier', run: () => app.rewrite(c, 'simpler') } : null,
-    ai ? { label: 'Make deeper', run: () => app.rewrite(c, 'harder') } : null,
-    ai ? { label: 'Split into smaller cards', run: () => app.rewrite(c, 'split') } : null,
-    ai ? { label: 'Improve wording', run: () => app.rewrite(c, 'fix') } : null,
-    ai ? { label: 'Add an example', run: () => app.rewrite(c, 'example') } : null,
-    ai && c.type !== 'cloze' ? { label: 'Turn into cloze', run: () => app.rewrite(c, 'cloze') } : null,
-    ai ? '-' : null,
+    app.source?.frameId != null ? '-' : null,
+    ...rewrites,
+    rewrites.length ? '-' : null,
     { label: 'Duplicate', icon: 'copy', run: () => {
       const i = app.set.cards.indexOf(c);
       app.set.cards.splice(i + 1, 0, { ...c, id: uid(), exported: false });
@@ -331,6 +410,138 @@ function cardMenu(app, c, anchor, node) {
     } },
     { label: 'Delete', icon: 'trash', danger: true, run: () => app.deleteCards([c.id]) },
   ]);
+}
+
+// ---------------- preview as Anki card ----------------
+function panelIsDark() {
+  const t = document.documentElement.dataset.theme;
+  return t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+// Anki card numbers for one note: cloze = one card per deletion, both ways = two cards.
+function ordsFor(c) {
+  if (c.type === 'cloze') { const n = clozeNumbers(c.front || ''); return (n.length ? n : [1]).map((x) => [x - 1, `c${x}`]); }
+  if (c.type === 'reversed') return [[0, 'Forward'], [1, 'Reverse']];
+  return [[0, '']];
+}
+
+const pv = { night: null, width: 'phone' }; // remembered while the panel is open
+
+export async function openPreview(app, card) {
+  const opener = document.activeElement;
+  let render = null;
+  try { render = await import('../lib/anki-render.js'); } catch { render = null; }
+  const list = filtered(app);
+  let i = Math.max(0, list.indexOf(card));
+  let side = 'front';
+  let ord = 0;
+  if (pv.night == null) pv.night = panelIsDark();
+
+  const frame = h('iframe', { class: 'pv-frame', title: 'Card preview', tabindex: '-1' });
+  const scaler = h('div', { class: 'pv-scaler' }, frame);
+  const stage = h('div', { class: 'pv-stage' }, scaler);
+  const shell = h('div', { class: 'pv-shell' }, stage);
+  const pos = h('span', { class: 'pv-pos num small muted' });
+  const ordBox = h('div', { class: 'pv-ords' });
+  const prev = h('button', { class: 'icon-btn', title: 'Previous card (←)', onclick: () => step(-1) }, h('span', { class: 'icon flip' }, icon('chevron', 16)));
+  const next = h('button', { class: 'icon-btn', title: 'Next card (→)', onclick: () => step(1) }, icon('chevron', 16));
+  const flipBtn = h('button', { class: 'btn primary pv-flip', onclick: () => flip() });
+  const note = h('p', { class: 'pv-note small muted', hidden: true });
+
+  const themeSeg = segmentedLocal([['light', 'Light'], ['dark', 'Dark']], pv.night ? 'dark' : 'light', (v) => { pv.night = v === 'dark'; draw(); }, 'Card colours');
+  const widthSeg = segmentedLocal([['phone', 'Phone'], ['desktop', 'Desktop']], pv.width, (v) => { pv.width = v; draw(); }, 'Screen width');
+
+  const dialog = h('div', { class: 'pv', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Card preview', tabindex: '-1' },
+    h('header', { class: 'pv-head' },
+      h('div', { class: 'pv-title' }, h('h2', {}, 'Anki preview'), pos),
+      h('span', { class: 'grow' }),
+      prev, next,
+      h('button', { class: 'icon-btn', title: 'Close (Esc)', onclick: close }, icon('x'))),
+    h('div', { class: 'pv-controls' }, themeSeg, widthSeg, ordBox),
+    shell,
+    note,
+    h('footer', { class: 'pv-foot' },
+      h('button', { class: 'link small', onclick: () => chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#design') }) }, 'Change card design'),
+      h('span', { class: 'grow' }),
+      flipBtn));
+  const backdrop = h('div', { class: 'modal-backdrop pv-backdrop', onclick: (e) => { if (e.target === backdrop) close(); } }, dialog);
+
+  // Scale the card to the stage: "Desktop" renders at desktop width and shrinks to fit.
+  const fit = () => {
+    const natural = pv.width === 'desktop' ? 720 : 375;
+    const avail = shell.clientWidth;
+    const scale = Math.min(1, avail / natural);
+    frame.style.width = natural + 'px';
+    scaler.style.transform = scale < 1 ? `scale(${scale})` : '';
+    stage.style.width = Math.round(natural * scale) + 'px';
+    stage.style.height = Math.round((frame.offsetHeight || 200) * scale) + 'px';
+  };
+  const ro = new ResizeObserver(fit);
+  ro.observe(frame);
+  ro.observe(shell);
+
+  async function draw() {
+    const c = list[i];
+    const ords = ordsFor(c);
+    if (!ords.some(([o]) => o === ord)) ord = ords[0][0];
+    pos.textContent = list.length > 1 ? `${i + 1} of ${list.length}` : '';
+    prev.disabled = i === 0;
+    next.disabled = i === list.length - 1;
+    ordBox.replaceChildren(ords.length > 1 ? segmentedLocal(ords.map(([o, l]) => [String(o), l]), String(ord), (v) => { ord = +v; side = 'front'; draw(); }, 'Card') : null);
+    flipBtn.replaceChildren(side === 'front' ? 'Show answer' : 'Show question', h('kbd', {}, 'Space'));
+    shell.dataset.width = pv.width;
+    shell.classList.toggle('night', pv.night);
+    if (!render?.previewInto) {
+      note.hidden = false;
+      note.textContent = 'The Anki preview is not available in this version.';
+      shell.hidden = true;
+      return;
+    }
+    fit();
+    try {
+      await render.previewInto(frame, { card: c, source: app.set?.source, design: app.settings.design, side, ord, night: pv.night, deck: app.deckName() });
+      note.hidden = true;
+    } catch (e) {
+      note.hidden = false;
+      note.textContent = 'Could not draw the card: ' + errorText(e);
+    }
+    fit();
+  }
+  function flip() { side = side === 'front' ? 'back' : 'front'; draw(); }
+  function step(d) {
+    const j = i + d;
+    if (j < 0 || j >= list.length) return;
+    i = j; side = 'front'; ord = 0; draw();
+  }
+  function key(e) {
+    if (e.key === 'Tab') { trapTab(e, dialog); return; }
+    if (e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === ' ' || e.key === 'Enter') { if (e.target.closest?.('button') && e.key === 'Enter') return; e.preventDefault(); flip(); }
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  }
+  function close() { ro.disconnect(); document.removeEventListener('keydown', key, true); backdrop.remove(); if (opener?.isConnected) opener.focus(); }
+  document.addEventListener('keydown', key, true);
+  document.body.append(backdrop);
+  dialog.focus();
+  draw();
+}
+
+// A segmented control (ui.js has one; this one also syncs aria-checked when redrawn).
+function segmentedLocal(options, value, onChange, label) {
+  const wrap = h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': label });
+  for (const [val, text] of options) {
+    const b = h('button', {
+      type: 'button', class: 'seg-btn' + (val === value ? ' on' : ''), role: 'radio', 'aria-checked': String(val === value),
+      onclick: () => {
+        for (const x of wrap.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); }
+        onChange(val);
+      },
+    }, text);
+    wrap.append(b);
+  }
+  return wrap;
 }
 
 async function recordClip(app, c, node) {
@@ -350,7 +561,7 @@ async function recordClip(app, c, node) {
 }
 
 function addBlank(app) {
-  const c = { id: uid(), type: 'basic', front: '', back: '', extra: '', t: app.video?.currentTime ?? null, tags: [], selected: true };
+  const c = { id: uid(), type: 'basic', front: '', back: '', hint: '', extra: '', context: '', t: app.video?.currentTime ?? null, tags: [], selected: true };
   app.set.cards.unshift(c);
   app.saveSetSoon();
   app.go('cards');

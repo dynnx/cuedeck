@@ -1,7 +1,7 @@
 // Rule-based card maker used when no AI is configured. It finds definitional sentences
 // ("X is a …", "X refers to …") and information-dense sentences (numbers, rare terms,
 // proper nouns) and turns them into definition and cloze cards.
-import { paragraphs } from './transcript.js';
+import { paragraphs, contextAround } from './transcript.js';
 import { fmtTime } from './util.js';
 
 const STOP = new Set(`a about above after again against all am an and any are as at be because been before being below
@@ -32,6 +32,42 @@ function sentences(text) {
   return out.filter((s) => s.split(' ').length >= 6);
 }
 
+// A hint that narrows the answer without giving it away.
+// "photosynthesis" -> 'Starts with "p" · 14 letters'; "carbon dioxide" -> 'Starts with "c" · 2 words';
+// "30 percent" -> 'A percentage'; "6" -> 'A number'.
+export function hintFor(answer) {
+  const a = String(answer ?? '').trim();
+  if (!a) return '';
+  if (/^\d/.test(a)) {
+    if (/%|percent/i.test(a)) return 'A percentage';
+    const unit = /\b(km|kg|mph|years?|degrees?|million|billion|thousand)\b/i.exec(a)?.[1];
+    if (unit && /^(million|billion|thousand)$/i.test(unit)) return `A number in the ${unit.toLowerCase()}s`;
+    if (unit) return `A number of ${/^(km|kg|mph)$/i.test(unit) ? unit : unit.toLowerCase().replace(/s?$/, 's')}`;
+    return 'A number';
+  }
+  const words = a.split(/\s+/);
+  const first = words[0][0].toLowerCase();
+  if (words.length > 1) return `Starts with "${first}" · ${words.length} words`;
+  const letters = (a.match(/\p{L}/gu) || []).length;
+  if (letters < 3) return '';
+  return `Starts with "${first}" · ${letters} letters`;
+}
+
+// For definition answers: the first content word and the length, e.g. 'Begins "process …" · 9 words'.
+function defHint(def) {
+  const words = def.split(/\s+/).filter(Boolean);
+  const first = words.find((w) => !/^(a|an|the|to|of|is|are|that|which)$/i.test(w)) || words[0] || '';
+  if (words.length < 3) return '';
+  return `Begins "${first.replace(/[^\p{L}\p{N}'-]/gu, '').toLowerCase()} …" · ${words.length} words`;
+}
+
+// Start time of the caption line where sentence s begins (falls back to the paragraph start).
+function sentenceStart(p, s) {
+  const lead = s.split(' ').slice(0, 3).join(' ').toLowerCase();
+  const seg = p.segs?.find((x) => x.text.toLowerCase().includes(lead));
+  return seg?.start ?? p.start;
+}
+
 function tokenize(s) {
   return s.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
 }
@@ -39,7 +75,7 @@ function tokenize(s) {
 export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = 'mixed' } = {}) {
   const paras = paragraphs(segs, 30);
   const all = [];
-  for (const p of paras) for (const s of sentences(p.text)) all.push({ s, t: p.start });
+  for (const p of paras) for (const s of sentences(p.text)) all.push({ s, t: sentenceStart(p, s) });
   if (!all.length) return [];
 
   // Document frequency for keyword weight.
@@ -68,6 +104,7 @@ export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = '
   const want = exact || Math.max(3, Math.round(minutes * perMinute));
   const picked = scored.filter((x) => x.score > 1).sort((a, b) => b.score - a.score).slice(0, want).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
 
+  const ctx = (t) => contextAround(segs, t);
   const cards = [];
   for (const x of picked) {
     const tLabel = x.t != null ? fmtTime(x.t) : '';
@@ -75,7 +112,7 @@ export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = '
       const term = x.def[1].replace(/^(so|and|but|now|well),?\s+/i, '').trim();
       const def = x.def[2].trim().replace(/[.!?]+$/, '');
       if (term.split(' ').length <= 6) {
-        cards.push({ type: cardType === 'reversed' || cardType === 'mixed' ? 'reversed' : 'basic', front: `What is ${term}?`.replace(/^What is (a|an|the) /i, 'What is $1 '), back: def, extra: '', t: tLabel, tags: [] });
+        cards.push({ type: cardType === 'reversed' || cardType === 'mixed' ? 'reversed' : 'basic', front: `What is ${term}?`.replace(/^What is (a|an|the) /i, 'What is $1 '), back: def, hint: defHint(def), extra: '', context: ctx(x.t), t: tLabel, tags: [] });
         if (cards[cards.length - 1].type === 'reversed') cards[cards.length - 1].front = term;
         continue;
       }
@@ -92,10 +129,11 @@ export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = '
     }
     if (!target) continue;
     const text = x.s.replace(target, `{{c1::${target}}}`);
+    const hint = hintFor(target);
     if (cardType === 'basic' || cardType === 'reversed') {
-      cards.push({ type: 'basic', front: x.s.replace(target, '_____'), back: target, extra: '', t: tLabel, tags: [] });
+      cards.push({ type: 'basic', front: x.s.replace(target, '_____'), back: target, hint, extra: '', context: ctx(x.t), t: tLabel, tags: [] });
     } else {
-      cards.push({ type: 'cloze', front: text, back: '', extra: '', t: tLabel, tags: [] });
+      cards.push({ type: 'cloze', front: text, back: '', hint, extra: '', context: ctx(x.t), t: tLabel, tags: [] });
     }
   }
   return cards;

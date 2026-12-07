@@ -1,7 +1,7 @@
 // Minimal .apkg writer (Anki "legacy 1" package: collection.anki2, schema 11), which
 // every current Anki desktop/mobile version still imports. Needs sql.js and JSZip,
 // passed in so this runs in the browser and in Node tests.
-import { CSS, MODELS, cardToNote, clozeNumbers } from './anki-notes.js';
+import { buildModels, cardToNote, clozeNumbers } from './anki-notes.js';
 import { stripHtml, base64ToBytes, dataUrlToBase64, cleanDeckName } from './util.js';
 
 const SCHEMA = `
@@ -39,7 +39,7 @@ function modelJson(m, did, now) {
     id: m.id, name: m.name, type: m.type, mod: now, usn: -1, sortf: 0, did,
     tmpls: m.templates.map((t, ord) => ({ name: t.name, ord, qfmt: t.qfmt, afmt: t.afmt, did: null, bqfmt: '', bafmt: '' })),
     flds: m.fields.map((name, ord) => ({ name, ord, sticky: false, rtl: false, font: 'Arial', size: 20, media: [] })),
-    css: CSS,
+    css: m.css,
     latexPre: '\\documentclass[12pt]{article}\n\\special{papersize=3in,5in}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amssymb,amsmath}\n\\pagestyle{empty}\n\\setlength{\\parindent}{0in}\n\\begin{document}\n',
     latexPost: '\\end{document}',
     latexsvg: false,
@@ -62,9 +62,10 @@ async function sha1Int(str) {
  * @param {object[]} p.cards   CueDeck cards
  * @param {object} p.source    {title,url,videoId}
  * @param {string[]} p.baseTags
+ * @param {object} [p.design]  settings.design (how the CueDeck note types look and behave)
  * @returns {Promise<Uint8Array>} the .apkg bytes
  */
-export async function buildApkg({ SQL, JSZip, deckName, cards, source, baseTags = [], includeSource = true, includeMedia = true }) {
+export async function buildApkg({ SQL, JSZip, deckName, cards, source, baseTags = [], includeSource = true, includeMedia = true, design }) {
   const db = new SQL.Database();
   db.run(SCHEMA);
   const nowMs = Date.now();
@@ -81,7 +82,7 @@ export async function buildApkg({ SQL, JSZip, deckName, cards, source, baseTags 
   }
 
   const models = {};
-  for (const m of Object.values(MODELS)) models[m.id] = modelJson(m, did, now);
+  for (const m of Object.values(buildModels(design))) models[m.id] = modelJson(m, did, now);
 
   const conf = {
     activeDecks: [1], curDeck: 1, newSpread: 0, collapseTime: 1200, timeLim: 0, estTimes: true, dueCounts: true,
@@ -102,7 +103,7 @@ export async function buildApkg({ SQL, JSZip, deckName, cards, source, baseTags 
   const insCard = db.prepare('INSERT INTO cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
 
   for (const card of cards) {
-    const note = cardToNote(card, { source, includeSource, includeMedia, baseTags });
+    const note = cardToNote(card, { source, includeSource, includeMedia, baseTags, design });
     const m = note.model;
     const flds = m.fields.map((f) => note.fields[f] ?? '');
     const sortText = stripHtml(flds[0]);

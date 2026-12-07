@@ -1,0 +1,84 @@
+/* CueDeck settings building blocks, shared by the settings page (options/) and the side
+   panel's Settings tab. Loaded by settings/sections.js. Everything is scoped to .cds so it
+   can't leak into other panel views. Tokens come from ui/base.css. */
+
+.cds { display: flex; flex-direction: column; gap: 14px; }
+.cds .card > h2 { margin-bottom: 2px; }
+.cds .card.form > .ch:first-child { margin: 0 0 -4px; }
+.cds .card.flush { padding: 0; overflow: hidden; }
+.cds .card.flush .choices { border: 0; border-radius: 0; }
+.cds .card > h2 { font-size: 15px; font-weight: 600; }
+.cds p { margin: 0; }
+.cds .f-text { display: flex; flex-direction: column; }
+.cds .f .w90 { width: 90px; } .cds .f .w140 { width: 140px; } .cds .f .w280 { width: 280px; }
+.cds .f input.w280, .cds .f select.w280 { max-width: 100%; }
+.cds .f.col { flex-direction: column; align-items: stretch; gap: 6px; }
+.cds .f.col > .ctl, .cds .f.col > input, .cds .f.col > textarea, .cds .f.col > select { width: 100%; max-width: none; }
+.cds .f.top { align-items: flex-start; }
+.cds .ctl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cds .ctl > input { flex: 1; min-width: 0; }
+.cds textarea { width: 100%; }
+.cds .sep { height: 1px; background: var(--border); margin: 2px 0; }
+.cds .hint { font-size: 12px; color: var(--text2); line-height: 1.45; }
+.cds .hint code, .cds .f-sub code { font-size: 11.5px; background: var(--bg3); padding: 0 4px; border-radius: 4px; }
+.cds .ok-text { color: var(--good); } .cds .bad-text { color: var(--bad); }
+.cds .icon-only { width: 32px; padding: 0; color: var(--text2); }
+.cds .icon-only .icon { display: inline-flex; }
+
+/* segmented control (also styled in the panel; this keeps the page and panel identical) */
+.cds .seg { display: inline-flex; background: var(--bg3); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; max-width: 100%; }
+.cds .seg-btn { flex: 1 1 auto; border: 0; background: none; padding: 0 11px; height: 26px; border-radius: 7px; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--text2); cursor: pointer; white-space: nowrap; }
+.cds .seg-btn:hover { color: var(--text); }
+.cds .seg-btn.on { background: var(--bg2); color: var(--text); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, .06); }
+.cds .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cds .f.col .seg { display: flex; }
+
+/* provider list: one row per option, hairline between, radio on the left */
+.cds .choices { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+.cds .choice { display: flex; align-items: flex-start; gap: 11px; padding: 10px 12px; cursor: pointer; border-top: 1px solid var(--border); background: var(--bg2); }
+.cds .choice:first-child { border-top: 0; }
+.cds .choice:hover { background: var(--bg3); }
+.cds .choice.on { background: var(--accent-soft); }
+.cds .choice input { margin: 3px 0 0; width: 15px; height: 15px; flex: none; }
+.cds .choice b { font-weight: 600; }
+.cds .choice .sub { font-size: 12px; color: var(--text2); margin-top: 1px; }
+.cds .choice .tag { font-size: 11px; font-weight: 600; color: var(--link); margin-left: 6px; }
+
+/* status line with a dot */
+.cds .status { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cds .status > .dot { align-self: center; }
+.cds .status:has(.st-sub:not([hidden])) > .dot { align-self: flex-start; margin-top: 6px; }
+.cds .status .st-text { flex: 1; min-width: 0; }
+.cds .status .st-title { font-weight: 600; line-height: 20px; }
+.cds .status .st-sub { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+
+/* numbered setup steps */
+.cds ol.steps-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+.cds ol.steps-list li { padding-left: 2px; }
+
+/* accent swatches */
+.cds .swatches { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.cds .swatch { width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; position: relative; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.cds .swatch.on::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--text2); }
+.cds .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.cds .swatch-custom { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 4px; margin-left: 3px; border: 1px solid var(--border); border-radius: 13px; background: var(--bg3); font-size: 12px; font-weight: 500; color: var(--text2); cursor: pointer; }
+.cds .swatch-custom.on { color: var(--text); border-color: var(--text2); }
+.cds .swatch-custom input[type=color] { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; overflow: hidden; }
+.cds .swatch-custom input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.cds .swatch-custom input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+
+/* link rows (panel → settings page) */
+.cds .links { display: flex; flex-direction: column; margin: -4px -4px; }
+.cds .linkrow { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border: 0; background: none; border-radius: 9px; font: inherit; color: var(--text); text-align: left; cursor: pointer; width: 100%; }
+.cds .linkrow:hover { background: var(--bg3); }
+.cds .linkrow .lr-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cds .linkrow .lr-sub { font-size: 12px; color: var(--text2); }
+.cds .linkrow .icon { color: var(--text3); }
+.cds .linkrow + .linkrow { border-top: 1px solid var(--border); }
+
+/* compact (side panel): stack text inputs under their labels */
+.cds.compact { gap: 12px; }
+.cds.compact .card { padding: 14px; }
+.cds.compact .f { gap: 12px; }
+.cds.compact .f select { max-width: 190px; }
+.cds.compact .f.col > select { max-width: none; }

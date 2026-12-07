@@ -210,8 +210,12 @@ function toGeminiSchema(s) {
   for (const [k, v] of Object.entries(s)) {
     if (k === 'additionalProperties') continue;
     if (k === 'type') out.type = String(v).toUpperCase();
+    else if (k === 'properties') out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, toGeminiSchema(pv)]));
     else out[k] = toGeminiSchema(v);
   }
+  // Gemini otherwise emits keys alphabetically; the schema's own order (type, front, back,
+  // hint, …) reads better and lets the model write the question before the hint.
+  if (s.properties && typeof s.properties === 'object') out.propertyOrdering = Object.keys(s.properties);
   return out;
 }
 
@@ -410,7 +414,7 @@ export function parseCardsJson(out) {
     else if (c === '{') {
       depth++;
       // A card object starts with one of the card keys (the outer {"cards": …} doesn't).
-      if (/^\{\s*"(type|front|back|extra|t|tags)"\s*:/.test(text.slice(i, i + 40))) objStart = i;
+      if (/^\{\s*"(type|front|back|hint|extra|t|tags)"\s*:/.test(text.slice(i, i + 40))) objStart = i;
     } else if (c === '}') {
       depth--;
       if (objStart >= 0) {
