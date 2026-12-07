@@ -2,16 +2,17 @@
 
 A Chrome extension that reads the transcript of the video you are watching and makes Anki flashcards from it. It works on YouTube and most other video sites. There is no limit on video length, on the number of cards, or on how many videos you use it on.
 
-It is not published anywhere. You load it yourself.
+It is free and open source (MIT). It isn't on the Chrome Web Store; you load it yourself.
 
 ## Install
 
-1. Open `chrome://extensions`.
-2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose the `extension` folder in this repository.
-4. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
+1. Download this repository: **Code → Download ZIP** on GitHub, then unzip it (or `git clone https://github.com/dynnx/cuedeck`).
+2. Open `chrome://extensions`.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and choose the `extension` folder inside it.
+5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
 
-To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.0.0.zip`. They unzip it and do the same three steps.
+To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.0.0.zip`. They unzip it and load that folder the same way.
 
 ## Pick an AI service (once)
 
@@ -105,3 +106,7 @@ The extension is plain JavaScript modules with no build step. Bundled libraries:
   - Sending to a real AnkiConnect inside Anki: the `.apkg` output was validated with Anki's own Python library.
   - Live tab-audio capture: Chrome only allows it after a real click.
 - Videos protected by DRM, such as Netflix, can't be captured for audio. Their subtitles still work when the site loads them as files.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Bundled libraries keep their own licences: JSZip (MIT or GPLv3), sql.js (MIT), transformers.js (Apache 2.0) and ONNX Runtime Web (MIT).
