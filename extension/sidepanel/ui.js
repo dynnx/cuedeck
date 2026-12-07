@@ -194,8 +194,27 @@ export function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
+// iPhone and iPad (Safari): files go through the share sheet ("Open in AnkiMobile", "Save to
+// Files"). The share sheet needs a fresh tap, so when the file took a while to build, a toast
+// offers the tap.
+const touchOnly = typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+async function shareFile(name, blob) {
+  const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+  if (!navigator.canShare?.({ files: [file] })) return false;
+  try { await navigator.share({ files: [file] }); return true; } catch (e) {
+    if (e?.name === 'AbortError') return true; // the user closed the sheet
+    toast(`${name} is ready.`, { kind: 'ok', timeout: 15000, action: { label: 'Share', run: () => navigator.share({ files: [file] }).catch(() => {}) } });
+    return true;
+  }
+}
+
 export function download(name, data, type) {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
+  if (touchOnly && navigator.canShare) { shareFile(name, blob).then((ok) => { if (!ok) saveLink(name, blob); }); return; }
+  saveLink(name, blob);
+}
+
+function saveLink(name, blob) {
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: name });
   document.body.append(a);

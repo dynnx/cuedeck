@@ -3,3 +3,4 @@ dist/
 *.zip
 test-results/
 .DS_Store
+build/

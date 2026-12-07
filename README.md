@@ -14,6 +14,10 @@ It is free and open source (MIT). It isn't on the Chrome Web Store; you load it 
 
 To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.2.0.zip`. They unzip it and load that folder the same way.
 
+## iPhone and iPad (Safari)
+
+`node scripts/safari.mjs` builds a Safari version and wraps it in an Xcode project (`build/safari/CueDeck`). Build the CueDeck scheme to your device with your own team, then on the device: **Settings → Apps → Safari → Extensions → CueDeck**, turn it on and allow it on all websites. In Safari, tap the extensions button (the puzzle piece in the address bar) and choose CueDeck: the panel opens as a sheet. Safari has no AnkiConnect, so cards leave as `.apkg` files through the share sheet: choose **AnkiMobile** to import them. Speech-to-text for videos without captions isn't available in Safari.
+
 ## Pick an AI service (once)
 
 Click the gear icon in the side panel to open CueDeck's settings page, then choose one of these under **How cards are written** (the panel's Settings tab has the same choices):

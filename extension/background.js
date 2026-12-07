@@ -21,20 +21,22 @@ async function installLocalAiRule() {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  await chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   await installLocalAiRule();
-  chrome.contextMenus.removeAll(() => {
+  // Safari (iPhone/iPad) has no side panel, context menus or keyboard commands: the popup is the panel.
+  chrome.contextMenus?.removeAll(() => {
     chrome.contextMenus.create({ id: 'cd-selection', title: 'Make flashcards from selection', contexts: ['selection'] });
     chrome.contextMenus.create({ id: 'cd-video', title: 'Make flashcards from this video', contexts: ['video', 'page', 'link'] });
   });
 });
 
 chrome.runtime.onStartup?.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });
 
 async function openPanel(tabId, windowId) {
   try {
+    if (!chrome.sidePanel) return false;
     await chrome.sidePanel.open(tabId != null ? { tabId } : { windowId });
     return true;
   } catch (e) {
@@ -47,7 +49,7 @@ async function setPending(obj) {
   await chrome.storage.session.set({ pending: { ...obj, at: Date.now() } });
 }
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
   // Open first (needs the click's user gesture), then hand the request over.
   const opening = chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
   if (info.menuItemId === 'cd-selection') {
@@ -58,7 +60,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   return opening;
 });
 
-chrome.commands.onCommand.addListener((command, tab) => {
+chrome.commands?.onCommand.addListener((command, tab) => {
   if (command === 'cards-from-last-minute') {
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
     setPending({ type: 'last-minute', tabId: tab?.id });
