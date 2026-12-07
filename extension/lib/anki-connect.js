@@ -25,13 +25,21 @@ export function client(url = 'http://127.0.0.1:8765', key = '') {
         signal: ctrl.signal,
       });
     } catch {
-      throw new AnkiConnectError("Can't reach Anki.", `Open Anki on this computer and make sure the AnkiConnect add-on (code ${ANKICONNECT_CODE}) is installed, then try again.`);
+      throw new AnkiConnectError("Can't reach Anki.", `Open Anki on this computer and make sure the AnkiConnect add-on (code ${ANKICONNECT_CODE}) is installed. If Anki is already open, quit and reopen it: AnkiConnect starts with Anki.`);
     } finally {
       clearTimeout(t);
     }
     if (res.status === 403) throw new AnkiConnectError('Anki refused the connection.', 'In Anki: Tools → Add-ons → AnkiConnect → Config, make sure "webCorsOriginList" contains "http://localhost" (the default), then restart Anki.');
-    const json = await res.json().catch(() => null);
+    const text = await res.text().catch(() => '');
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* not JSON */ }
     if (!json || typeof json !== 'object' || !('result' in json)) {
+      // Something else (often a local web server) holds the port, so AnkiConnect couldn't start.
+      if (!json || /<html|<!doctype/i.test(text) || res.status >= 400) {
+        const port = (() => { try { return new URL(url).port || '80'; } catch { return '8765'; } })();
+        throw new AnkiConnectError(`Another program is using port ${port}, not Anki.`,
+          `AnkiConnect couldn't start because port ${port} was taken. Close the other program (often a local web server), then quit and reopen Anki. Or set a different "webBindPort" in AnkiConnect's config and the same port in Settings → Anki.`);
+      }
       throw new AnkiConnectError('Unexpected reply from Anki.', 'Update the AnkiConnect add-on and restart Anki.');
     }
     if (json.error) throw new AnkiConnectError(String(json.error));
