@@ -43,6 +43,18 @@ export const DEFAULTS = {
   live: {
     everyMinutes: 3,
   },
+  // How CueDeck's Anki note types look and behave. Baked into the note type templates.
+  design: {
+    accent: '#0a84ff',
+    fontSize: 'medium', // 'small' | 'medium' | 'large'
+    align: 'center', // 'center' | 'left'
+    hintButton: true, // "Show hint" on the front when the card has a hint
+    recall: 'tap', // 'off' | 'tap' (a "Type your answer" link) | 'always' (box always shown)
+    context: true, // "From the video" transcript excerpt on the back
+    clip: 'button', // 'button' (play the moment inline) | 'link' (open the video) | 'off'
+    showTags: true,
+    showDeck: true,
+  },
   ui: {
     theme: 'auto',
     onboarded: false,
