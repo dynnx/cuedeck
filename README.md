@@ -1,0 +1,107 @@
+# CueDeck: video to Anki flashcards
+
+A Chrome extension that reads the transcript of the video you are watching and makes Anki flashcards from it. It works on YouTube and most other video sites. There is no limit on video length, on the number of cards, or on how many videos you use it on.
+
+It is not published anywhere. You load it yourself.
+
+## Install
+
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and choose the `extension` folder in this repository.
+4. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
+
+To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.0.0.zip`. They unzip it and do the same three steps.
+
+## Pick an AI service (once)
+
+Open the side panel, click the gear icon, and choose one of these under **AI**:
+
+| Option | Cost | Notes |
+|---|---|---|
+| **Google Gemini** (recommended) | Free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Best free quality. Fast on long videos. Can also transcribe a YouTube video that has no captions. |
+| **Chrome built-in AI** | Free, no key | Runs on your computer (Gemini Nano). Needs Chrome 138+, about 22 GB free disk and a decent GPU or 16 GB RAM. Slower, simpler cards. |
+| **OpenAI-compatible** | Depends | OpenAI, Groq (free tier), OpenRouter (free models), DeepSeek, Mistral, or a local **Ollama** / **LM Studio**. Ollama works without setting `OLLAMA_ORIGINS`. |
+| **Anthropic Claude** | Your API key | |
+| **No AI (basic)** | Free | Rule-based cloze and definition cards. Always works, lower quality. |
+
+Click **Test** to check the connection. Keys are stored only on this computer.
+
+## Use it
+
+1. Open a video. On YouTube, click **Cards** in the player bar. On other sites, click the toolbar icon or press **Alt+Shift+F**.
+2. The transcript loads by itself. You can read and search it in the panel, and you can select text in it to make cards from just that part.
+3. Choose a **mode**, a **card type** and **how many**, then click **Make cards**.
+4. Edit the cards in place, then **Send to Anki** or **Download .apkg**.
+
+### Modes
+
+- **Key ideas**: the main points, as normal Q&A cards.
+- **Deep learning**: why and how questions, links between ideas, examples, and a little elaboration. Follows SuperMemo's 20 rules and Andy Matuschak's advice: one fact per card, no yes/no questions, no lists to recite.
+- **Exam prep**: definitions, formulas, steps and likely test questions.
+- **Key terms**: one term per card, both ways.
+- **Language learning**: sentence cards with the subtitle line, a translation, and optional audio and frame.
+- **Quick recap**: a few cards for the most important points.
+- **Custom**: your own instructions.
+
+Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways**. You can also choose the card language, a time range, and how many cards: Light, Normal, Dense, Auto, or an exact number.
+
+### Other features
+
+- **Any length.** Long transcripts are split into sections at natural pauses, processed in parallel, and checked for duplicates across sections. A 31-hour YouTube transcript (10,853 lines) loaded in testing.
+- **Live mode.** Makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
+- **Card tools.** Each card has a time link that jumps the video to that moment. Its ⋯ menu can capture the video frame as an image, record an audio clip, rewrite the card (simpler, harder, split, fix, cloze, reverse, add an example), duplicate it or delete it. **Cmd/Ctrl+Shift+C** turns selected text into a cloze.
+- **Review.** A quick quiz mode inside the panel, before you send cards to Anki.
+- **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.
+- **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Quizlet or Knowt, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
+- **Right-click menu.** Make flashcards from selected text on any web page, or from the video under the cursor.
+- **Switching tabs is safe.** A run keeps putting its cards on the video it started from.
+
+## Where transcripts come from
+
+CueDeck tries these sources in order and uses the first one that works:
+
+1. **YouTube:** the player's own caption file, then the caption track list, then YouTube's "Show transcript" panel. Manual and auto-generated tracks, any language the video offers, plus YouTube's auto-translate.
+2. **Other sites:** caption files the page downloads (VTT, SRT, TTML, JSON), the video's `<track>` elements, Vimeo's caption list, HLS subtitle playlists, and transcript panels on the page.
+3. **No captions at all:**
+   - **Whisper on your computer:** free and private. Downloads a model once (about 150 MB for "base").
+   - **Groq or OpenAI speech API:** fast, needs a key; Groq has a free tier.
+   - **Gemini watches the YouTube video:** needs the Gemini key.
+   - Whisper and the speech APIs can either listen to the tab while you play the video (you still hear it) or decode the whole file when the site allows it.
+4. **Paste:** paste any transcript or text.
+
+If the captions stop well before the video ends, CueDeck says so and offers to transcribe the rest. YouTube's captions end at 24 hours on longer videos; some auto-captions just stop early. The new text is added after the captions.
+
+## Anki setup
+
+**Option A: direct (recommended).** In Anki, go to Tools → Add-ons → Get Add-ons and enter code `2055492159` (AnkiConnect). Restart Anki and keep it open while you send cards. The first send asks Anki for permission; click Yes. CueDeck creates three note types: *CueDeck Basic*, *CueDeck Both Ways* and *CueDeck Cloze*. Each card keeps its source link and media fields. In settings you can switch to Anki's built-in Basic and Cloze types instead.
+
+**Option B: file.** Click **Download .apkg** and open the file with Anki (File → Import). No add-on needed.
+
+## Privacy
+
+Transcripts go only to the AI service you choose. With Chrome built-in AI or No AI, nothing leaves your computer. Keys, cards and settings are stored in Chrome on this computer. There is no account, no server and no tracking.
+
+## Development
+
+```sh
+npm install
+npm test                                       # unit tests (Node)
+node tests/e2e/run.mjs                         # headless Chrome with the extension loaded
+node tests/e2e/run.mjs --youtube --whisper     # also real YouTube videos and in-browser Whisper
+npm run package                                # dist/cuedeck-<version>.zip
+npm run icons                                  # regenerate icons from icons/icon.svg
+```
+
+The end-to-end suite starts a local fake OpenAI-style API and a fake AnkiConnect server, so it needs no keys.
+
+The extension is plain JavaScript modules with no build step. Bundled libraries: JSZip and sql.js (for `.apkg`), plus transformers.js with the ONNX runtime (for Whisper).
+
+## Known limits
+
+- In automated headless Chrome, YouTube hides its caption files, so tests read YouTube's transcript panel instead. That path gives the video's default track only. In a normal Chrome window the caption-file path is used and every track is available.
+- These were checked against fakes and the real file format, but not end to end:
+  - Chrome built-in AI: the test machine is headless.
+  - Sending to a real AnkiConnect inside Anki: the `.apkg` output was validated with Anki's own Python library.
+  - Live tab-audio capture: Chrome only allows it after a real click.
+- Videos protected by DRM, such as Netflix, can't be captured for audio. Their subtitles still work when the site loads them as files.

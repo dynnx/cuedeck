@@ -1,0 +1,19 @@
+{
+  "name": "cuedeck",
+  "version": "1.0.0",
+  "description": "CueDeck: video transcripts to Anki flashcards (Chrome extension)",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "jszip": "^3.10.2",
+    "playwright": "^1.65.2",
+    "sql.js": "^1.17.0"
+  },
+  "private": true
+}

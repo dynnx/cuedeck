@@ -1,0 +1,102 @@
+// Rule-based card maker used when no AI is configured. It finds definitional sentences
+// ("X is a …", "X refers to …") and information-dense sentences (numbers, rare terms,
+// proper nouns) and turns them into definition and cloze cards.
+import { paragraphs } from './transcript.js';
+import { fmtTime } from './util.js';
+
+const STOP = new Set(`a about above after again against all am an and any are as at be because been before being below
+between both but by can could did do does doing down during each few for from further had has have having he her here
+hers herself him himself his how i if in into is it its itself just like me more most my myself no nor not now of off
+on once only or other our ours ourselves out over own really right same she should so some such than that the their
+theirs them themselves then there these they this those through to too under until up very was we were what when where
+which while who whom why will with would you your yours yourself yourselves okay ok um uh yeah gonna wanna going thing
+things kind sort lot get got go know mean see say said actually basically also well one two even much many way make
+want need look let us still thats dont doesnt im youre were theyre its weve ive youve cant wont isnt arent didnt`.split(/\s+/));
+
+const DEF_PATTERNS = [
+  /^(.{3,60}?)\s+(?:is|are)\s+(?:defined as|called|known as)\s+(.{5,200})$/i,
+  /^(.{3,60}?)\s+(?:refers to|means|stands for)\s+(.{5,200})$/i,
+  /^(?:we call|this is called|that's called|it's called|is called)\s+(.{3,60})$/i,
+  /^(.{3,50}?)\s+(?:is|are)\s+(?:a|an|the)\s+(.{8,200})$/i,
+];
+
+function sentences(text) {
+  // Caption text may lack punctuation; fall back to ~25-word windows.
+  const raw = text.replace(/\s+/g, ' ').split(/(?<=[.!?。！？])\s+(?=[A-Z0-9"'(\p{Lu}])/u);
+  const out = [];
+  for (const s of raw) {
+    const words = s.split(' ');
+    if (words.length <= 40) out.push(s.trim());
+    else for (let i = 0; i < words.length; i += 25) out.push(words.slice(i, i + 25).join(' '));
+  }
+  return out.filter((s) => s.split(' ').length >= 6);
+}
+
+function tokenize(s) {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
+}
+
+export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = 'mixed' } = {}) {
+  const paras = paragraphs(segs, 30);
+  const all = [];
+  for (const p of paras) for (const s of sentences(p.text)) all.push({ s, t: p.start });
+  if (!all.length) return [];
+
+  // Document frequency for keyword weight.
+  const freq = new Map();
+  for (const { s } of all) for (const w of new Set(tokenize(s))) if (!STOP.has(w) && w.length > 3) freq.set(w, (freq.get(w) || 0) + 1);
+
+  const scored = all.map(({ s, t }) => {
+    let score = 0;
+    let def = null;
+    for (const re of DEF_PATTERNS) {
+      const m = re.exec(s.replace(/[.!?]+$/, ''));
+      if (m) { def = m; score += 4; break; }
+    }
+    if (/\b\d+(?:[.,]\d+)?\s*(?:%|percent|km|kg|mph|years?|degrees?|million|billion|thousand)?\b/i.test(s)) score += 1.5;
+    if (/\b(because|therefore|so that|which means|the reason|causes?|leads? to|results? in)\b/i.test(s)) score += 1.5;
+    if (/\b(important|key|remember|main|essential|crucial|first|second|finally)\b/i.test(s)) score += 1;
+    const toks = tokenize(s);
+    const kw = toks.filter((w) => !STOP.has(w) && w.length > 3);
+    score += kw.reduce((a, w) => a + (freq.get(w) > 1 && freq.get(w) < all.length / 3 ? 0.4 : 0), 0);
+    if (/\b(subscribe|sponsor|like this video|comment below|patreon|link in the description)\b/i.test(s)) score -= 10;
+    if (/^(so|and|but|um|uh|okay|alright)\b/i.test(s)) score -= 0.5;
+    return { s, t, score, def, kw };
+  });
+
+  const minutes = Math.max(1, ((segs[segs.length - 1]?.end ?? 0) - (segs[0]?.start ?? 0)) / 60);
+  const want = exact || Math.max(3, Math.round(minutes * perMinute));
+  const picked = scored.filter((x) => x.score > 1).sort((a, b) => b.score - a.score).slice(0, want).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+
+  const cards = [];
+  for (const x of picked) {
+    const tLabel = x.t != null ? fmtTime(x.t) : '';
+    if (x.def && x.def[2] && cardType !== 'cloze') {
+      const term = x.def[1].replace(/^(so|and|but|now|well),?\s+/i, '').trim();
+      const def = x.def[2].trim().replace(/[.!?]+$/, '');
+      if (term.split(' ').length <= 6) {
+        cards.push({ type: cardType === 'reversed' || cardType === 'mixed' ? 'reversed' : 'basic', front: `What is ${term}?`.replace(/^What is (a|an|the) /i, 'What is $1 '), back: def, extra: '', t: tLabel, tags: [] });
+        if (cards[cards.length - 1].type === 'reversed') cards[cards.length - 1].front = term;
+        continue;
+      }
+    }
+    // Cloze the best keyword (a number if present, else the most "specific" word).
+    const num = /\b\d+(?:[.,]\d+)?(?:\s*(?:%|percent|km|kg|mph|years?|degrees?|million|billion|thousand))?/i.exec(x.s);
+    let target = num?.[0];
+    if (!target) {
+      const best = x.kw.filter((w) => (freq.get(w) || 0) >= 1).sort((a, b) => (freq.get(a) || 99) - (freq.get(b) || 99) || b.length - a.length)[0];
+      if (best) {
+        const m = new RegExp(`\\b${best.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').exec(x.s);
+        target = m?.[0];
+      }
+    }
+    if (!target) continue;
+    const text = x.s.replace(target, `{{c1::${target}}}`);
+    if (cardType === 'basic' || cardType === 'reversed') {
+      cards.push({ type: 'basic', front: x.s.replace(target, '_____'), back: target, extra: '', t: tLabel, tags: [] });
+    } else {
+      cards.push({ type: 'cloze', front: text, back: '', extra: '', t: tLabel, tags: [] });
+    }
+  }
+  return cards;
+}

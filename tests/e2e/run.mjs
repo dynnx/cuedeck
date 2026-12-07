@@ -1,0 +1,381 @@
+// End-to-end test: loads the unpacked extension in Chromium (headless), serves fixture
+// pages, and fakes the AI (OpenAI-compatible) and AnkiConnect with local servers.
+// Usage: node tests/e2e/run.mjs [--youtube] [--whisper] [--headed]
+import { chromium } from 'playwright';
+import http from 'node:http';
+import { readFileSync, statSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const EXT = path.join(ROOT, 'extension');
+const FIX = path.join(ROOT, 'tests/e2e/fixtures');
+const OUT = path.join(ROOT, 'test-results');
+mkdirSync(OUT, { recursive: true });
+const args = new Set(process.argv.slice(2));
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
+
+// ---------- fixture server (with Range support for video) ----------
+const fixtures = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.startsWith('/subs/')) p = '/lecture.vtt';
+  const file = path.join(FIX, p);
+  let st;
+  try { st = statSync(file); } catch { res.writeHead(404).end(); return; }
+  const type = { '.html': 'text/html', '.vtt': 'text/vtt', '.mp4': 'video/mp4' }[path.extname(file)] || 'application/octet-stream';
+  const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  const data = readFileSync(file);
+  const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*' };
+  if (range) {
+    const a = +range[1], b = range[2] ? +range[2] : st.size - 1;
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${a}-${b}/${st.size}`, 'content-length': b - a + 1 });
+    res.end(data.subarray(a, b + 1));
+  } else {
+    res.writeHead(200, { ...headers, 'content-length': st.size });
+    res.end(data);
+  }
+});
+
+// ---------- fake OpenAI-compatible API ----------
+const llmCalls = [];
+const llm = http.createServer((req, res) => {
+  let body = '';
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json' };
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors).end(); return; }
+    if (req.url.endsWith('/models')) { res.writeHead(200, cors).end(JSON.stringify({ data: [{ id: 'mock-small' }, { id: 'mock-large' }] })); return; }
+    const j = JSON.parse(body || '{}');
+    llmCalls.push(j);
+    if (j.model === 'mock-slow') { setTimeout(() => respond(j), 2500); return; }
+    respond(j);
+  });
+  function respond(j) {
+    const user = j.messages?.at(-1)?.content || '';
+    const transcript = user.split('TRANSCRIPT:')[1] || user.split('PASSAGE:')[1] || user;
+    const lines = transcript.split('\n').filter((l) => l.trim());
+    const cards = lines.slice(0, 6).map((l, i) => {
+      const t = (/\[(\d+:\d{2})\]/.exec(l) || [])[1] || '';
+      const text = l.replace(/\[[^\]]*\]\s*/, '').trim();
+      const word = (text.match(/\b[A-Z][a-z]{4,}\b/) || text.match(/\b[a-z]{7,}\b/) || ['it'])[0];
+      return i % 2
+        ? { type: 'cloze', front: text.replace(word, `{{c1::${word}}}`), back: '', extra: '', t, tags: ['biology'] }
+        : { type: 'basic', front: `Card ${i}: what does the video say about ${word.toLowerCase()}?`, back: text.slice(0, 80), extra: 'From the lecture.', t, tags: ['biology'] };
+    });
+    if (/Return \{"ok": true\}/.test(user)) { res.writeHead(200, cors).end(JSON.stringify({ choices: [{ message: { content: '{"ok": true}' } }] })); return; }
+    res.writeHead(200, cors).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ cards }) }, finish_reason: 'stop' }] }));
+  }
+});
+
+// ---------- fake AnkiConnect ----------
+const anki = { calls: [], notes: [], media: [], models: new Set(['Basic', 'Cloze']), decks: new Set(['Default']) };
+const ankiServer = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    const { action, params = {}, version } = JSON.parse(body || '{}');
+    anki.calls.push({ action, origin: req.headers.origin, version });
+    let result = null;
+    switch (action) {
+      case 'requestPermission': result = { permission: 'granted', requireApikey: false, version: 6 }; break;
+      case 'version': result = 6; break;
+      case 'deckNames': result = [...anki.decks]; break;
+      case 'createDeck': anki.decks.add(params.deck); result = 1; break;
+      case 'modelNames': result = [...anki.models]; break;
+      case 'modelFieldNames': result = ['Front', 'Back', 'Extra', 'Media', 'Source']; break;
+      case 'createModel': anki.models.add(params.modelName); result = {}; break;
+      case 'storeMediaFile': anki.media.push(params.filename); result = params.filename; break;
+      case 'canAddNotesWithErrorDetail': result = params.notes.map((n) => anki.notes.some((x) => x.fields.Front === n.fields.Front && x.fields.Text === n.fields.Text) ? { canAdd: false, error: 'cannot create note because it is a duplicate' } : { canAdd: true }); break;
+      case 'addNotes': result = params.notes.map((n) => { anki.notes.push(n); return anki.notes.length; }); break;
+      case 'guiBrowse': result = []; break;
+      default: res.writeHead(200).end(JSON.stringify({ result: null, error: 'unsupported action' })); return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result, error: null }));
+  });
+});
+
+const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+const [fxPort, llmPort, ankiPort] = await Promise.all([listen(fixtures), listen(llm), listen(ankiServer)]);
+const FX = `http://127.0.0.1:${fxPort}`;
+
+// ---------- browser ----------
+const userDir = path.join(OUT, 'profile-' + Date.now());
+const ctx = await chromium.launchPersistentContext(userDir, {
+  channel: 'chromium',
+  headless: !args.has('--headed'),
+  viewport: { width: 1200, height: 800 },
+  acceptDownloads: true,
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+});
+let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 });
+const extId = sw.url().split('/')[2];
+check('extension loads (service worker running)', !!extId, extId);
+
+const consoleErrors = [];
+async function openPanel(tabUrl, { settings } = {}) {
+  const page = await ctx.newPage();
+  await page.goto(tabUrl);
+  const tabId = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+  const panel = await ctx.newPage();
+  panel.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  panel.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
+  await panel.setViewportSize({ width: 400, height: 900 });
+  await panel.goto(`chrome-extension://${extId}/sidepanel/index.html?tab=${tabId}`);
+  if (settings) {
+    await panel.evaluate(async (s) => {
+      const { settings: cur = {} } = await chrome.storage.local.get('settings');
+      const merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) ? merge(a[k] || {}, b[k]) : b[k]; return a; };
+      await chrome.storage.local.set({ settings: merge(cur, s) });
+    }, settings);
+    await panel.reload();
+  }
+  return { page, panel, tabId };
+}
+
+const MOCK_SETTINGS = {
+  provider: 'openai',
+  providers: { openai: { preset: 'custom', baseUrl: `http://127.0.0.1:${llmPort}/v1`, apiKey: 'test', model: 'mock-small' } },
+  anki: { method: 'connect', url: `http://127.0.0.1:${ankiPort}` },
+  ui: { onboarded: true },
+};
+
+try {
+  // ===== A. page with <track> captions =====
+  {
+    const { page, panel } = await openPanel(`${FX}/track.html`, { settings: MOCK_SETTINGS });
+    await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
+    check('A1 generic video: transcript from <track>', true, await panel.locator('.tstatus').innerText());
+    await panel.screenshot({ path: path.join(OUT, 'panel-create.png') });
+    await panel.getByRole('button', { name: 'Make cards' }).click();
+    await panel.getByText(/Made \d+ cards?/).waitFor({ timeout: 20000 });
+    const n = await panel.evaluate(() => window.cuedeck.set.cards.length);
+    check('A2 generate cards via OpenAI-compatible API', n > 0, `${n} cards, ${llmCalls.length} API call(s)`);
+    check('A3 request uses system prompt + JSON schema', llmCalls[0]?.messages?.[0]?.role === 'system' && llmCalls[0]?.response_format?.type === 'json_schema');
+    const types = await panel.evaluate(() => [...new Set(window.cuedeck.set.cards.map((c) => c.type))]);
+    check('A4 mixed card types kept', types.includes('cloze') && types.includes('basic'), types.join(','));
+
+    await panel.getByRole('button', { name: /^Cards/ }).click();
+    await panel.locator('.cardrow').first().waitFor();
+    // edit a card
+    const front = panel.locator('.cardrow .ed.front').first();
+    await front.click();
+    await front.press('End');
+    await front.type(' (edited)');
+    await panel.waitForTimeout(600);
+    const edited = await panel.evaluate(() => window.cuedeck.set.cards.some((c) => c.front.includes('(edited)')));
+    check('A5 inline edit saved', edited);
+    // capture frame on the first card
+    await panel.locator('.cardrow').first().locator('button[title="Card actions"]').click();
+    await panel.getByRole('menuitem', { name: 'Capture video frame' }).click();
+    await panel.locator('.cardrow .thumb img').first().waitFor({ timeout: 15000 });
+    const img = await panel.evaluate(() => window.cuedeck.set.cards.find((c) => c.image)?.image?.slice(0, 30));
+    check('A6 capture video frame at card time', /^data:image\/jpeg/.test(img || ''), img);
+    await panel.screenshot({ path: path.join(OUT, 'panel-cards.png') });
+
+    // send to Anki
+    await panel.getByRole('button', { name: 'Send to Anki' }).click();
+    await panel.getByText(/Added \d+ cards? to/).waitFor({ timeout: 20000 });
+    const created = [...anki.models].filter((m) => m.startsWith('CueDeck'));
+    check('A7 AnkiConnect: notes added', anki.notes.length === n, `${anki.notes.length} notes, models created: ${created.join(', ')}, media: ${anki.media.length}`);
+    check('A8 AnkiConnect: request comes from the extension origin', anki.calls.every((c) => (c.origin || '').startsWith('chrome-extension://') && c.version === 6), anki.calls[0]?.origin);
+    const withLink = anki.notes.find((x) => x.fields.Source)?.fields.Source || '';
+    check('A9 note has a link back to the video moment', /#t=\d+/.test(withLink), withLink.slice(0, 90));
+    // second send: everything marked as sent → nothing to send
+    await panel.getByRole('button', { name: 'Send to Anki' }).click();
+    await panel.getByText(/Nothing to send/).waitFor({ timeout: 5000 });
+    check('A10 already-sent cards are skipped', anki.notes.length === n);
+
+    // .apkg download
+    await panel.getByRole('button', { name: /^Export/ }).click();
+    const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 20000 }), panel.getByRole('menuitem', { name: /Anki package/ }).click()]);
+    const apkgPath = path.join(OUT, 'e2e.apkg');
+    await dl.saveAs(apkgPath);
+    const zip = await JSZip.loadAsync(readFileSync(apkgPath));
+    const media = JSON.parse(await zip.file('media').async('string'));
+    check('A11 .apkg export (with frame image)', !!zip.file('collection.anki2') && Object.keys(media).length >= 1, `${dl.suggestedFilename()}, media ${JSON.stringify(media)}`);
+
+    // review mode
+    await panel.locator('.cardrow input[type=checkbox]').first().check();
+    await panel.locator('#view').getByRole('button', { name: 'Review' }).click();
+    await panel.getByRole('button', { name: /Show answer/ }).click();
+    await panel.getByRole('button', { name: /Got it/ }).click();
+    await panel.screenshot({ path: path.join(OUT, 'panel-review.png') });
+    await panel.keyboard.press('Escape');
+    check('A12 review mode', true);
+
+    // seek from the card time chip
+    await panel.locator('.cardrow .chip.time').nth(1).click();
+    await panel.waitForTimeout(500);
+    const t = await page.evaluate(() => document.querySelector('video').currentTime);
+    check('A13 time chip seeks the video', t > 0, `video at ${t.toFixed(1)}s`);
+
+    // library
+    await panel.getByRole('button', { name: /^Library/ }).click();
+    await panel.locator('.librow').first().waitFor();
+    check('A14 library lists the set', (await panel.locator('.librow').count()) >= 1);
+    await panel.screenshot({ path: path.join(OUT, 'panel-library.png') });
+    await panel.getByRole('button', { name: /^Settings/ }).click();
+    await panel.getByRole('button', { name: 'Load models' }).click();
+    await panel.getByText(/2 models found/).waitFor({ timeout: 10000 });
+    await panel.getByRole('button', { name: 'Test' }).click();
+    await panel.getByText('Works.').waitFor({ timeout: 10000 });
+    check('A15 settings: load models + test connection', true);
+    await panel.getByText(/Connected to Anki/).waitFor({ timeout: 10000 });
+    check('A16 settings: AnkiConnect check', true);
+    await panel.screenshot({ path: path.join(OUT, 'panel-settings.png'), fullPage: true });
+    await page.close(); await panel.close();
+  }
+
+  // ===== B. captions fetched by the page's own player script =====
+  {
+    const { page, panel } = await openPanel(`${FX}/fetched.html`);
+    await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
+    const words = await panel.locator('.tstatus').innerText();
+    check('B1 caption file captured from the page\'s network traffic', /words/.test(words), words.replace(/\n/g, ' '));
+    // live mode: play the video and make sure a batch is generated
+    const before = llmCalls.length;
+    await panel.evaluate(() => { window.cuedeck.settings.live.everyMinutes = 0.25; });
+    await panel.locator('.switch .track').click();
+    await page.evaluate(() => { const v = document.querySelector('video'); v.muted = true; v.play(); });
+    await panel.waitForFunction((b) => window.cuedeck.set.cards.length > 0 || false, before, { timeout: 40000 });
+    check('B2 live mode makes cards while the video plays', true, `${await panel.evaluate(() => window.cuedeck.set.cards.length)} cards`);
+    await page.close(); await panel.close();
+  }
+
+  // ===== C. no video: paste a transcript; selection → cards =====
+  {
+    const { page, panel } = await openPanel(`${FX}/article.html`);
+    await panel.getByText('No video here').waitFor({ timeout: 10000 });
+    await panel.getByRole('button', { name: /Paste or upload/ }).click();
+    await panel.locator('.modal textarea').fill('[0:00] Enzymes are proteins that speed up chemical reactions.\n[0:12] They lower the activation energy needed.\n[0:30] Each enzyme has an active site that fits its substrate.');
+    await panel.getByRole('button', { name: 'Use transcript' }).click();
+    await panel.getByText('Transcript ready').waitFor({ timeout: 5000 });
+    check('C1 pasted transcript', true);
+    await panel.getByRole('button', { name: 'Make cards' }).click();
+    await panel.getByText(/Made \d+ cards?/).waitFor({ timeout: 20000 });
+    check('C2 cards from pasted transcript', (await panel.evaluate(() => window.cuedeck.set.cards.length)) > 0);
+    // context-menu flow: simulate the pending request the menu stores
+    await sw.evaluate(async (text) => chrome.storage.session.set({ pending: { type: 'selection', text, title: 'Article', at: Date.now() } }),
+      'Osmosis is the diffusion of water molecules across a selectively permeable membrane.');
+    await panel.getByText(/Made \d+ cards?/).nth(0).waitFor({ timeout: 20000 });
+    check('C3 "Make flashcards from selection" flow', true);
+    await page.close(); await panel.close();
+  }
+
+  // ===== D. No AI provider =====
+  {
+    const { page, panel } = await openPanel(`${FX}/track.html`, { settings: { provider: 'offline' } });
+    await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
+    await panel.getByRole('button', { name: /Clear|Make cards/ }).last().click();
+    await panel.waitForFunction(() => !window.cuedeck.gen, null, { timeout: 15000 });
+    check('D1 No-AI generator runs', true, `${await panel.evaluate(() => window.cuedeck.set.cards.length)} cards total in set`);
+    await page.close(); await panel.close();
+  }
+
+  // ===== G. navigating away mid-generation keeps cards on the original video =====
+  {
+    const { page, panel } = await openPanel(`${FX}/track.html`, { settings: { provider: 'openai', providers: { openai: { model: 'mock-slow' } } } });
+    await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
+    const trackSet = await panel.evaluate(() => ({ id: window.cuedeck.set.id, n: window.cuedeck.set.cards.length }));
+    await panel.evaluate(() => window.cuedeck.set.cards.splice(0)); // start clean so every card is new
+    await panel.getByRole('button', { name: 'Make cards' }).click();
+    await panel.waitForTimeout(400);
+    await page.goto(`${FX}/fetched.html`);
+    await panel.waitForFunction(() => window.cuedeck.source?.url?.includes('fetched'), null, { timeout: 15000 });
+    await panel.waitForFunction(() => !window.cuedeck.gen, null, { timeout: 20000 });
+    const after = await panel.evaluate(async (id) => {
+      const req = indexedDB.open('cuedeck');
+      const db = await new Promise((r) => { req.onsuccess = () => r(req.result); });
+      const get = (k) => new Promise((r) => { const q = db.transaction('sets').objectStore('sets').get(k); q.onsuccess = () => r(q.result); });
+      const orig = await get(id);
+      return { origCards: orig?.cards?.length || 0, currentCards: window.cuedeck.set.cards.length, currentKey: window.cuedeck.set.key };
+    }, trackSet.id);
+    check('G1 switching videos mid-run: cards stay with the video they came from', after.origCards > 0 && after.currentCards === 0, JSON.stringify(after));
+    await panel.evaluate(() => window.cuedeck.updateSettings((s) => { s.providers.openai.model = 'mock-small'; }));
+    await page.close(); await panel.close();
+  }
+
+  // ===== H. captions that stop early: notice + transcribing the rest adds to them =====
+  {
+    const { page, panel } = await openPanel(`${FX}/track.html`);
+    await panel.getByText('Transcript ready').waitFor({ timeout: 20000 });
+    const none = await panel.getByText('The captions stop at').count();
+    await panel.evaluate(() => { window.cuedeck.source.duration = 600; window.cuedeck.source.durationFixed = true; window.cuedeck.render(); });
+    const shown = await panel.getByText('The captions stop at').count();
+    check('H1 notice when captions stop well before the end (and not otherwise)', none === 0 && shown === 1);
+    const r = await panel.evaluate(() => {
+      const app = window.cuedeck, before = app.transcript.segs.length, from = app.captionGap().from;
+      app.stt = { sessionId: 't', mode: 'file', set: app.set, from };
+      app._addSttSegments({ mode: 'file', segs: [{ start: 5, end: 8, text: 'overlaps the captions' }, { start: from + 3, end: from + 9, text: 'Said after the captions end.' }] });
+      app.stt = null;
+      const t = app.transcript;
+      return { before, after: t.segs.length, label: t.label, via: t.via, last: t.segs.at(-1).text, early: t.segs.some((x) => x.text === 'overlaps the captions') };
+    });
+    check('H2 transcribing the rest adds to the captions', r.after === r.before + 1 && !r.early && /\+ transcribed audio/.test(r.label) && r.last.includes('after the captions'), JSON.stringify(r));
+    await page.close(); await panel.close();
+  }
+
+  // ===== E. Videos without captions =====
+  {
+    const { page, panel } = await openPanel(`${FX}/nocaps.html`, { settings: { provider: 'openai', stt: { engine: 'local', localModel: 'onnx-community/whisper-tiny.en' } } });
+    await panel.getByText(/No captions found/).waitFor({ timeout: 20000 });
+    check('E1 no-captions state offers transcription', await panel.getByRole('button', { name: 'Transcribe the file' }).isVisible());
+    await panel.screenshot({ path: path.join(OUT, 'panel-nocaps.png') });
+    if (args.has('--whisper')) {
+      await panel.getByRole('button', { name: 'Transcribe the file' }).click();
+      await panel.getByText('Transcript ready').waitFor({ timeout: 300000 });
+      const text = await panel.evaluate(() => window.cuedeck.transcript.segs.map((s) => s.text).join(' '));
+      check('E2 Whisper in the browser transcribed the file', /photosynthesis|chlorophyll|glucose/i.test(text), text.slice(0, 140));
+    }
+    await page.close(); await panel.close();
+  }
+
+  // ===== F. YouTube (live network) =====
+  if (args.has('--youtube')) {
+    const vids = (process.env.YT_IDS || 'aircAruvnKk,8jLOx1hD3_o').split(',');
+    for (const id of vids) {
+      const { page, panel } = await openPanel(`https://www.youtube.com/watch?v=${id}`, { settings: MOCK_SETTINGS });
+      try {
+        await page.locator('#cuedeck-yt-btn').waitFor({ timeout: 30000 }).then(() => check(`F0 ${id}: "Cards" button in YouTube player`, true), () => check(`F0 ${id}: "Cards" button in YouTube player`, false));
+        await page.bringToFront();
+        await page.locator('#cuedeck-yt-btn').click();
+        await page.waitForTimeout(1500);
+        const hint = await page.locator('#cuedeck-yt-tip.show').count();
+        check(`F2 ${id}: player button opens the panel`, hint === 0, hint ? 'fell back to the toolbar hint' : 'sidePanel.open accepted');
+        await panel.getByText('Transcript ready').waitFor({ timeout: 60000 });
+        const info = await panel.evaluate(() => {
+          const t = window.cuedeck.transcript, s = t.segs;
+          const timed = s.filter((x) => Number.isFinite(x.start)).length;
+          const lastEnd = Math.max(...s.map((x) => x.end ?? x.start ?? 0));
+          return { via: t.via, label: t.label, n: s.length, timed, lastEnd: Math.round(lastEnd), duration: window.cuedeck.source.duration, opts: t.options.length, title: window.cuedeck.source.title, sample: s[0]?.text.slice(0, 60) };
+        });
+        // Every line timed, no stray timestamp text, and the last line inside the video's length.
+        const ok = info.n > 20 && info.timed === info.n && !/^\d+:\d\d/.test(info.sample) && (!info.duration || info.lastEnd <= info.duration + 5);
+        check(`F1 ${id}: YouTube transcript with timings`, ok, JSON.stringify(info));
+        const gapShown = await panel.getByText('The captions stop at').count();
+        const expectGap = info.duration && info.duration - info.lastEnd > Math.max(120, info.duration * 0.05);
+        check(`F3 ${id}: captions-stop-early notice ${expectGap ? 'shown' : 'not shown'}`, !!gapShown === !!expectGap, `captions end ${info.lastEnd}s, video ${Math.round(info.duration)}s`);
+        await panel.screenshot({ path: path.join(OUT, `panel-youtube-${id}.png`) });
+      } catch (e) {
+        const log = await panel.evaluate(() => ({ status: window.cuedeck.tStatus, err: window.cuedeck.tError, log: window.cuedeck.tLog })).catch(() => null);
+        check(`F1 ${id}: YouTube transcript`, false, `${e.message.split('\n')[0]} ${JSON.stringify(log)}`);
+        await page.screenshot({ path: path.join(OUT, `yt-page-${id}.png`) });
+      }
+      await page.close(); await panel.close();
+    }
+  }
+} catch (e) {
+  check('unexpected error', false, e.stack);
+} finally {
+  const relevant = consoleErrors.filter((e) => !/favicon|ERR_FILE_NOT_FOUND|Failed to load resource/.test(e));
+  check('no console errors in the panel', relevant.length === 0, relevant.slice(0, 5).join(' | '));
+  writeFileSync(path.join(OUT, 'e2e-results.json'), JSON.stringify(results, null, 2));
+  await ctx.close();
+  rmSync(userDir, { recursive: true, force: true }); // the throwaway Chrome profile
+  fixtures.close(); llm.close(); ankiServer.close();
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} passed`);
+  process.exit(failed.length ? 1 : 0);
+}

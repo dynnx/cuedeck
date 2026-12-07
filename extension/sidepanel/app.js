@@ -1,0 +1,755 @@
+// CueDeck side panel controller.
+import { h, icon, toast, errorText, debounce } from './ui.js';
+import { loadSettings, saveSettings } from '../lib/settings.js';
+import { probeFrame, ytInfo, ytTranscript, collectCaptions, videoOp } from '../lib/page.js';
+import { parseJson3, parseInnertubeTranscript, parseAny, parsePlain, finalize, transcriptDuration, sliceSegments, paragraphs } from '../lib/transcript.js';
+import { generateCards, cardsFromText, rewriteCard } from '../lib/generate.js';
+import { GeminiProvider } from '../lib/providers.js';
+import { putSet, findByKey, getSet } from '../lib/db.js';
+import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
+import { renderCreate } from './create-view.js';
+import { renderCards, appendCardNodes } from './cards-view.js';
+import { renderLibrary } from './library-view.js';
+import { renderSettings } from './settings-view.js';
+
+const app = {
+  settings: null,
+  view: 'create',
+  tabId: null,
+  windowId: null,
+  page: null, // {url,title,site,restricted}
+  source: null, // {kind:'youtube'|'video'|'page'|'text', key, url, videoId, title, channel, duration, frameId, videoIndex, src}
+  transcript: null, // {segs, label, via, lang, options:[{key,label}], key}
+  tStatus: 'idle', // idle | loading | ready | none | error
+  tError: '',
+  tLog: [],
+  set: null,
+  gen: null, // {abort, progress, status}
+  live: { on: false, lastEnd: null },
+  stt: null, // {sessionId, mode, status}
+  video: null, // {currentTime, duration, paused, rate}
+  timeline: [],
+};
+window.cuedeck = app; // handy for debugging from the panel's devtools
+
+// ---------- settings ----------
+app.updateSettings = async (mutate, { rerender = false } = {}) => {
+  mutate(app.settings);
+  await saveSettings(app.settings);
+  if (rerender) app.render();
+};
+
+// ---------- tab / frame helpers ----------
+async function exec(func, args = [], { frameIds, allFrames = false, world = 'ISOLATED' } = {}) {
+  const target = { tabId: app.tabId };
+  if (allFrames) target.allFrames = true;
+  else if (frameIds) target.frameIds = frameIds;
+  const res = await chrome.scripting.executeScript({ target, func, args, world });
+  return res;
+}
+app.exec = exec;
+
+async function execOne(func, args, frameId, world) {
+  const res = await exec(func, args, { frameIds: [frameId ?? 0], world });
+  return res?.[0]?.result;
+}
+
+app.videoOp = async (op, arg) => {
+  const s = app.source;
+  if (!s || s.frameId == null) throw new Error('No video on this page.');
+  const r = await execOne(videoOp, [s.videoIndex ?? 0, op, arg ?? null], s.frameId, 'ISOLATED');
+  if (r?.error) throw new Error(r.error === 'no-video' ? 'The video is no longer on the page.' : r.error);
+  return r;
+};
+
+app.seek = async (t) => {
+  if (t == null) return;
+  try { await app.videoOp('seek', t); } catch (e) { toast(e.message, { kind: 'error' }); }
+};
+
+// ---------- detection ----------
+let detecting = null;
+app.detect = async ({ force = false } = {}) => {
+  if (detecting) return detecting;
+  detecting = (async () => {
+    // ?tab=<id> pins the panel to one tab (used when the panel is opened as a page, e.g. in tests).
+    const pinned = +new URLSearchParams(location.search).get('tab');
+    const [tab] = pinned ? [await chrome.tabs.get(pinned).catch(() => null)] : await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return;
+    app.tabId = tab.id;
+    app.windowId = tab.windowId;
+    const restricted = !/^(https?|file):/.test(tab.url || '') || /chrome\.google\.com\/webstore|chromewebstore\.google\.com/.test(tab.url || '');
+    app.page = { url: tab.url, title: tab.title, restricted };
+    if (restricted) {
+      setSource({ kind: 'page', key: 'page:' + (tab.url || ''), url: tab.url, title: tab.title }, force);
+      return;
+    }
+    let frames = [];
+    try {
+      frames = (await exec(probeFrame, [], { allFrames: true })).filter((r) => r.result).map((r) => ({ frameId: r.frameId, ...r.result }));
+    } catch (e) {
+      app.page.restricted = true;
+      app.page.error = e.message;
+      setSource({ kind: 'page', key: 'page:' + tab.url, url: tab.url, title: tab.title }, force);
+      return;
+    }
+    const top = frames.find((f) => f.isTop) || frames[0];
+    app.page.site = top?.site;
+    // YouTube (top page or an embedded player).
+    const yt = frames.find((f) => f.isTop && f.ytId) || frames.filter((f) => f.ytId && f.videos.length).sort((a, b) => maxArea(b) - maxArea(a))[0];
+    if (yt) {
+      const v = bestVideo([yt]);
+      setSource({
+        kind: 'youtube', key: 'yt:' + yt.ytId, videoId: yt.ytId, url: `https://www.youtube.com/watch?v=${yt.ytId}`,
+        title: yt.isTop ? cleanYtTitle(yt.title) : (top?.title || 'YouTube video'), channel: '', duration: v?.duration ?? null,
+        frameId: yt.frameId, videoIndex: v?.i ?? 0, site: 'youtube.com',
+      }, force);
+      return;
+    }
+    const best = bestVideo(frames);
+    if (best) {
+      const url = (top?.url || tab.url).replace(/#.*$/, '');
+      setSource({
+        kind: 'video', key: 'url:' + url, url, title: top?.title || tab.title, site: top?.site,
+        duration: best.duration, frameId: best.frameId, videoIndex: best.i, src: best.src,
+      }, force);
+      return;
+    }
+    const url = (top?.url || tab.url).replace(/#.*$/, '');
+    setSource({ kind: 'page', key: 'url:' + url, url, title: top?.title || tab.title, site: top?.site }, force);
+  })().finally(() => { detecting = null; });
+  return detecting;
+};
+
+function maxArea(f) { return Math.max(0, ...f.videos.map((v) => v.area)); }
+function bestVideo(frames) {
+  let best = null;
+  for (const f of frames) {
+    for (const v of f.videos) {
+      if (!v.visible && !(v.duration > 0)) continue;
+      const score = v.area * (v.paused ? 1 : 2) * (v.duration > 20 ? 1 : 0.1);
+      if (!best || score > best.score) best = { ...v, frameId: f.frameId, score };
+    }
+  }
+  return best;
+}
+function cleanYtTitle(t) { return String(t || '').replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, ''); }
+
+async function setSource(src, force) {
+  const same = app.source?.key === src.key;
+  if (same && !force) {
+    // Same video: refresh frame info (YouTube can rebuild the player).
+    // YouTube's own length (from loadYouTube) wins: during an ad the <video> element is the ad.
+    Object.assign(app.source, { frameId: src.frameId, videoIndex: src.videoIndex, duration: app.source.durationFixed ? app.source.duration : (src.duration ?? app.source.duration) });
+    app.render();
+    return;
+  }
+  if (app.live.on && !same) app.setLive(false);
+  app.source = src;
+  app.transcript = null;
+  app.tStatus = 'idle';
+  app.tError = '';
+  app.tLog = [];
+  app.live.lastEnd = null;
+  capsSeen = null;
+  // Reopen this video's card set if we've seen it before.
+  const existing = (await findByKey(src.key).catch(() => []))?.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  app.set = existing || newSet(src);
+  if (existing?.transcript?.segs?.length && src.kind === 'page') {
+    app.transcript = existing.transcript;
+    app.tStatus = 'ready';
+  }
+  updateBadge();
+  app.render();
+  if (src.kind === 'youtube' || src.kind === 'video') app.loadTranscript();
+}
+
+function newSet(src) {
+  return { id: uid(), key: src.key, source: pickSource(src), cards: [], deckName: '', createdAt: Date.now() };
+}
+function pickSource(s) {
+  return { kind: s.kind, url: s.url, videoId: s.videoId, title: s.title, channel: s.channel, duration: s.duration, site: s.site };
+}
+
+// ---------- transcript ----------
+app.loadTranscript = async (choiceKey) => {
+  const src = app.source;
+  if (!src || (src.kind !== 'youtube' && src.kind !== 'video')) return;
+  app.tStatus = 'loading';
+  app.tError = '';
+  app.render();
+  try {
+    if (src.kind === 'youtube') await loadYouTube(src, choiceKey);
+    else await loadGeneric(src, choiceKey);
+  } catch (e) {
+    if (app.source !== src) return;
+    app.tStatus = 'error';
+    app.tError = e.message;
+  }
+  if (app.source !== src) return;
+  if (app.transcript?.segs?.length) {
+    app.tStatus = 'ready';
+    app.set.transcript = app.transcript;
+    if (!app.source.duration) app.source.duration = transcriptDuration(app.transcript.segs);
+    saveSetSoon();
+  } else if (app.tStatus === 'loading') app.tStatus = 'none';
+  app.render();
+};
+
+async function loadYouTube(src, choiceKey) {
+  const info = await execOne(ytInfo, [src.videoId], src.frameId, 'MAIN');
+  if (!info || info.error) throw new Error('YouTube player not ready yet. Press Reload in a moment.');
+  Object.assign(src, { title: info.title || src.title, channel: info.channel, duration: info.duration || src.duration, durationFixed: !!info.duration });
+  Object.assign(app.set.source, pickSource(src));
+  if (info.isLive) app.tLog.push('live stream');
+  const opts = [];
+  for (const t of info.tracks) {
+    opts.push({ key: `${t.languageCode}|${t.kind}|`, label: t.name + (t.kind === 'asr' && !/auto/i.test(t.name) ? ' (auto-generated)' : ''), lang: t.languageCode, kind: t.kind, baseUrl: t.baseUrl });
+  }
+  const translatable = info.tracks.find((t) => t.kind !== 'asr' && t.isTranslatable) || info.tracks.find((t) => t.isTranslatable);
+  if (translatable) {
+    for (const l of info.translationLanguages) {
+      if (info.tracks.some((t) => t.languageCode === l.languageCode)) continue;
+      opts.push({ key: `${translatable.languageCode}|${translatable.kind}|${l.languageCode}`, label: `${l.name} (translated)`, lang: translatable.languageCode, kind: translatable.kind, tlang: l.languageCode, baseUrl: translatable.baseUrl, translated: true });
+    }
+  }
+  if (!opts.length) {
+    app.transcript = null;
+    app.tStatus = 'none';
+    app.tError = 'This video has no captions.';
+    return;
+  }
+  let choice = opts.find((o) => o.key === choiceKey);
+  if (!choice) {
+    const asr = opts.find((o) => o.kind === 'asr' && !o.translated);
+    const spoken = asr?.lang?.split('-')[0];
+    choice = opts.find((o) => !o.translated && o.kind !== 'asr' && spoken && o.lang.split('-')[0] === spoken) || asr ||
+      opts.find((o) => !o.translated) || opts[0];
+  }
+  const res = await execOne(ytTranscript, [{ videoId: src.videoId, lang: choice.lang, kind: choice.kind, tlang: choice.tlang || '', baseUrl: choice.baseUrl }], src.frameId, 'MAIN');
+  if (!res || res.error) {
+    app.tLog = res?.log || [];
+    throw new Error("Couldn't read this video's captions.");
+  }
+  let segs;
+  if (res.format === 'json3') segs = parseJson3(res.body);
+  else if (res.format === 'innertube') segs = parseInnertubeTranscript(JSON.parse(res.body));
+  else segs = parsePlain(res.body);
+  app.transcript = { segs, label: choice.label, key: choice.key, via: res.via, lang: choice.tlang || choice.lang, options: opts.map(({ key, label }) => ({ key, label })) };
+  if (res.defaultOnly && choiceKey && choiceKey !== opts[0]?.key) toast('Only the default caption language was available for this video.');
+}
+
+async function loadGeneric(src, choiceKey) {
+  const results = await exec(collectCaptions, [], { allFrames: true, world: 'MAIN' });
+  const items = [];
+  for (const r of results) for (const it of r.result?.items || []) items.push(it);
+  capsSeen = results.reduce((n, r) => n + (r.result?.seenCount || 0), 0);
+  const parsed = items
+    .map((it, i) => ({ ...it, key: `${i}|${it.url || it.label}`, segs: safeParse(it.body, it.kind) }))
+    .filter((it) => it.segs.length >= 3)
+    .sort((a, b) => b.segs.length - a.segs.length);
+  // Drop near-identical candidates (same caption file loaded twice).
+  const uniq = [];
+  for (const p of parsed) if (!uniq.some((u) => u.segs.length === p.segs.length && u.label === p.label)) uniq.push(p);
+  if (!uniq.length) {
+    app.transcript = null;
+    app.tStatus = 'none';
+    app.tError = 'No captions found on this page yet.';
+    return;
+  }
+  const choice = uniq.find((u) => u.key === choiceKey) || uniq[0];
+  app.transcript = {
+    segs: choice.segs, label: choice.label || 'Captions', key: choice.key, via: choice.source, lang: choice.language || '',
+    options: uniq.map((u) => ({ key: u.key, label: `${u.label || 'Captions'} · ${u.segs.length} lines` })),
+  };
+}
+
+function safeParse(body, kind) {
+  try { return parseAny(body, kind); } catch { return []; }
+}
+
+app.setTranscriptFromText = (text, label = 'Pasted transcript') => {
+  const segs = parseAny(text);
+  if (!segs.length) { toast('That text is empty.', { kind: 'error' }); return false; }
+  app.transcript = { segs, label, via: 'manual', key: 'manual', options: [] };
+  app.tStatus = 'ready';
+  if (!app.set) app.set = newSet({ kind: 'text', key: 'text:' + uid(), title: label });
+  if (!app.set.source?.title) app.set.source = { ...(app.set.source || {}), title: label };
+  app.set.transcript = app.transcript;
+  saveSetSoon();
+  app.render();
+  return true;
+};
+
+// Captions that stop well short of the end. YouTube's caption data stops at 24:00:00 on longer
+// videos, and some auto-captions just stop. Returns the untranscribed part, or null.
+app.captionGap = () => {
+  const t = app.transcript, dur = app.source?.duration;
+  if (!t?.segs?.length || !(dur > 0) || app.tStatus !== 'ready') return null;
+  const end = transcriptDuration(t.segs);
+  if (!end || dur - end < Math.max(120, dur * 0.05)) return null;
+  return { from: end, to: dur };
+};
+
+// ---------- speech to text ----------
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.target !== 'panel' || msg.type !== 'stt-event' || msg.sessionId !== app.stt?.sessionId) return;
+  if (msg.event === 'status') { app.stt.status = msg.text; app.stt.progress = msg.progress; app.renderSoft(); }
+  if (msg.event === 'error') {
+    toast('Transcription: ' + msg.message, { kind: 'error', timeout: 7000 });
+    if (msg.fatal) app.stopTranscribe();
+  }
+  if (msg.event === 'segments') addSttSegments(msg);
+  if (msg.event === 'done') {
+    app.stt = null;
+    app.render();
+  }
+});
+
+function wallToVideo(wall) {
+  const tl = app.timeline;
+  let s = null;
+  for (let i = tl.length - 1; i >= 0; i--) if (tl[i].wall <= wall) { s = tl[i]; break; }
+  s ||= tl[0];
+  if (!s) return null;
+  return s.paused ? s.t : s.t + ((wall - s.wall) / 1000) * s.rate;
+}
+
+function addSttSegments(msg) {
+  const segs = msg.segs.map((x) => {
+    if (msg.mode === 'file') return x;
+    const a = wallToVideo(msg.wallStart + x.start * 1000);
+    const b = wallToVideo(msg.wallStart + x.end * 1000);
+    return { start: a, end: b ?? a, text: x.text };
+  }).filter((x) => x.text && (app.stt?.from == null || (x.start ?? 0) >= app.stt.from - 2));
+  if (!segs.length) return;
+  const set = app.stt?.set || app.set;
+  const prev = set.transcript;
+  const extend = app.stt?.from != null || prev?.extended;
+  const cur = prev?.via === 'speech' || extend ? prev?.segs || [] : [];
+  // Replace anything already transcribed for the same time span (rewatching).
+  const lo = Math.min(...segs.map((s) => s.start ?? 0)), hi = Math.max(...segs.map((s) => s.end ?? 0));
+  const kept = cur.filter((s) => (s.end ?? s.start) <= lo || s.start >= hi);
+  set.transcript = extend && prev
+    ? { ...prev, segs: finalize([...kept, ...segs]), label: extendedLabel(prev.label, 'transcribed audio'), extended: true }
+    : { segs: finalize([...kept, ...segs]), label: 'Transcribed audio', via: 'speech', key: 'speech', options: [] };
+  if (set === app.set) {
+    app.transcript = set.transcript;
+    app.tStatus = 'ready';
+  }
+  app.saveSet(set);
+  app.render();
+}
+
+app._addSttSegments = addSttSegments; // for tests
+
+function extendedLabel(label, what) {
+  return `${String(label || 'Captions').replace(/ \+ .*$/, '')} + ${what}`;
+}
+
+// from: start at this point and add to the current captions instead of replacing them.
+app.startTranscribe = async (mode, { from = null } = {}) => {
+  const cfg = app.settings.stt;
+  if (cfg.engine === 'openai' && !cfg.openaiKey && !/localhost|127\.0\.0\.1/.test(cfg.openaiBaseUrl)) {
+    toast('Add a transcription API key in Settings, or switch to "In this browser".', { kind: 'error' });
+    app.go('settings');
+    return;
+  }
+  const sessionId = uid();
+  try {
+    await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
+    if (mode === 'file') {
+      app.stt = { sessionId, mode, status: 'Starting…', set: app.set, from };
+      app.render();
+      const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stt-file', url: app.source.src, cfg, sessionId });
+      if (r?.error) throw new Error(r.error);
+    } else {
+      const r = await chrome.runtime.sendMessage({ type: 'tab-stream-id', tabId: app.tabId });
+      if (!r?.id) throw new Error(r?.error?.includes('invoked') || r?.error?.includes('activeTab')
+        ? 'Chrome needs you to click the CueDeck toolbar icon on this tab first, then try again.' : (r?.error || 'Tab audio capture was refused.'));
+      app.stt = { sessionId, mode, status: 'Starting…', set: app.set, from };
+      app.timeline = [];
+      app.render();
+      const s = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stt-start', streamId: r.id, cfg, sessionId });
+      if (s?.error) throw new Error(s.error);
+      if (from != null) await app.seek(from);
+      if (cfg.speed && cfg.speed !== 1) await app.videoOp('rate', cfg.speed).catch(() => {});
+      await app.videoOp('play').catch(() => {});
+    }
+  } catch (e) {
+    app.stt = null;
+    toast(errorText(e), { kind: 'error', timeout: 8000 });
+    app.render();
+  }
+};
+
+app.stopTranscribe = async () => {
+  if (!app.stt) return;
+  const { mode, sessionId } = app.stt;
+  if (mode === 'file') await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stt-cancel-file', sessionId }).catch(() => {});
+  else {
+    app.stt.status = 'Finishing the last few seconds…';
+    app.render();
+    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stt-stop' }).catch(() => {});
+    if (app.settings.stt.speed !== 1) app.videoOp('rate', 1).catch(() => {});
+  }
+  app.stt = null;
+  app.render();
+};
+
+// Gemini can watch public YouTube videos directly.
+app.geminiTranscribe = async ({ from = 0 } = {}) => {
+  const src = app.source;
+  const set = app.set;
+  const g = new GeminiProvider(app.settings.providers.gemini, (s) => { app.stt && (app.stt.status = s); app.renderSoft(); });
+  const ctrl = new AbortController();
+  app.stt = { sessionId: 'gemini', mode: 'gemini', status: 'Gemini is watching the video…', abort: ctrl, set };
+  app.render();
+  try {
+    const dur = src.duration || 3600;
+    const step = 900;
+    const prev = from > 0 ? set.transcript : null;
+    const all = prev ? prev.segs.filter((s) => (s.start ?? 0) < from) : [];
+    for (let a = Math.floor(from); a < dur; a += step) {
+      app.stt.status = `Gemini is watching ${fmtTime(a)}–${fmtTime(Math.min(dur, a + step))} of ${fmtTime(dur)}…`;
+      app.stt.progress = (a - from) / Math.max(1, dur - from);
+      app.renderSoft();
+      const text = await g.transcribeYouTube(src.url, { start: a, end: Math.min(dur, a + step), signal: ctrl.signal });
+      const segs = parsePlain(String(text || '')).filter((s) => s.start == null || (s.start >= a - 5 && s.start <= a + step + 5));
+      all.push(...segs);
+      set.transcript = prev
+        ? { ...prev, segs: finalize(all), label: extendedLabel(prev.label, 'Gemini'), extended: true }
+        : { segs: finalize(all), label: 'Transcribed by Gemini', via: 'gemini', key: 'gemini', options: [] };
+      if (set === app.set) { app.transcript = set.transcript; app.tStatus = 'ready'; }
+      app.render();
+    }
+    await app.saveSet(set);
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(errorText(e), { kind: 'error', timeout: 9000 });
+  } finally {
+    app.stt = null;
+    app.render();
+  }
+};
+
+// ---------- cards & set ----------
+const saveSetSoon = debounce(() => app.saveSet(), 400);
+app.saveSetSoon = saveSetSoon;
+app.saveSet = async (set = app.set) => {
+  if (!set) return;
+  if (!set.cards.length && !set.transcript) return; // don't litter the library
+  set.updatedAt = Date.now();
+  const clean = { ...set, cards: set.cards.map(({ _busy, _ws, _wb, ...c }) => c) };
+  await putSet(clean).catch((e) => console.warn('save failed', e));
+  if (set === app.set) updateBadge();
+};
+
+function updateBadge() {
+  const n = app.set?.cards?.length || 0;
+  chrome.runtime.sendMessage({ type: 'badge', tabId: app.tabId, text: n ? String(n) : '' }).catch(() => {});
+}
+
+app.deckName = () => {
+  if (app.set?.deckName) return app.set.deckName;
+  const s = app.set?.source || app.source || {};
+  return cleanDeckName(fillTemplate(app.settings.anki.deck, {
+    title: (s.title || 'Untitled').replace(/::/g, ' '), channel: (s.channel || s.site || '').replace(/::/g, ' '),
+    site: s.site || '', date: new Date().toISOString().slice(0, 10),
+  }));
+};
+
+app.baseTags = () => {
+  const s = app.set?.source || {};
+  const tags = app.settings.anki.tags.split(/[\s,]+/).filter(Boolean);
+  if (app.settings.anki.tagChannel && (s.channel || s.site)) tags.push((s.channel || s.site).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, ''));
+  return tags;
+};
+
+// `set` defaults to the open video's set; generation passes the set it started on, so
+// switching tabs mid-run never puts cards on the wrong video.
+app.addCards = (cards, { atTop = false, set = app.set } = {}) => {
+  if (!cards.length) return;
+  if (atTop) set.cards.unshift(...cards); else set.cards.push(...cards);
+  if (!atTop) set.cards.sort((a, b) => (a.t ?? Infinity) - (b.t ?? Infinity));
+  if (set !== app.set) { app.saveSet(set); return; }
+  saveSetSoon();
+  if (app.view === 'cards') appendCardNodes(app, cards);
+  app.renderTabs();
+};
+
+app.replaceCard = (id, replacements) => {
+  const i = app.set.cards.findIndex((c) => c.id === id);
+  if (i < 0) return;
+  app.set.cards.splice(i, 1, ...replacements);
+  saveSetSoon();
+  app.render();
+};
+
+app.deleteCards = (ids) => {
+  const set = new Set(ids);
+  const removed = app.set.cards.filter((c) => set.has(c.id));
+  app.set.cards = app.set.cards.filter((c) => !set.has(c.id));
+  saveSetSoon();
+  app.render();
+  toast(`Deleted ${removed.length} card${removed.length === 1 ? '' : 's'}.`, {
+    action: { label: 'Undo', run: () => { app.set.cards.push(...removed); app.set.cards.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9)); saveSetSoon(); app.render(); } },
+  });
+};
+
+app.openSet = async (id) => {
+  const set = await getSet(id);
+  if (!set) return;
+  app.set = set;
+  if (set.transcript?.segs?.length && app.source?.key !== set.key) {
+    app.source = { ...set.source, key: set.key, frameId: null };
+    app.transcript = set.transcript;
+    app.tStatus = 'ready';
+  }
+  app.go('cards');
+};
+
+// ---------- generation ----------
+app.range = () => {
+  const r = app.rangeSel || { kind: 'all' };
+  const now = app.video?.currentTime;
+  if (r.kind === 'upto' && now != null) return { from: null, to: now };
+  if (r.kind === 'from' && now != null) return { from: now, to: null };
+  if (r.kind === 'custom') return { from: r.from ?? null, to: r.to ?? null };
+  if (r.kind === 'new' && app.set?.cards?.length) {
+    const last = Math.max(...app.set.cards.map((c) => c.t ?? -1));
+    return { from: last > 0 ? last + 5 : null, to: null };
+  }
+  return { from: null, to: null };
+};
+
+app.generate = async (range = app.range(), { quiet = false, gen: genOverride } = {}) => {
+  if (app.gen) return;
+  if (!app.transcript?.segs?.length) { toast('No transcript yet.', { kind: 'error' }); return; }
+  const settings = genOverride ? { ...app.settings, gen: { ...app.settings.gen, ...genOverride } } : app.settings;
+  const abort = new AbortController();
+  const set = app.set;
+  const segs = app.transcript.segs;
+  app.gen = { abort, progress: { done: 0, total: 1, cards: 0 }, status: '', range, quiet, set, title: set.source?.title || app.source?.title || '' };
+  app.render();
+  const before = set.cards.length;
+  try {
+    const cards = await generateCards({
+      segs,
+      meta: { title: set.source?.title || app.source?.title, channel: set.source?.channel || app.source?.channel },
+      settings,
+      range,
+      existing: set.cards,
+      signal: abort.signal,
+      onCards: (cs) => app.addCards(cs, { set }),
+      onProgress: (p) => { if (app.gen) { app.gen.progress = p; app.renderSoft(); } },
+      onStatus: (s) => { if (app.gen) { app.gen.status = s; app.renderSoft(); } },
+    });
+    const added = set.cards.length - before;
+    const where = set !== app.set ? ` for "${app.gen.title}"` : '';
+    if (!quiet || added) {
+      toast(added ? `Made ${added} card${added === 1 ? '' : 's'}${where}.` : 'No new cards: everything here is already covered.', {
+        kind: added ? 'ok' : 'info',
+        action: added && (app.view !== 'cards' || set !== app.set) ? { label: 'Review', run: () => (set === app.set ? app.go('cards') : app.openSet(set.id)) } : null,
+      });
+    }
+    if (cards.errors?.length) toast(`${cards.errors.length} section${cards.errors.length > 1 ? 's' : ''} failed: ${cards.errors[0]}`, { kind: 'error', timeout: 8000 });
+    if (range?.to != null && set === app.set) app.live.lastEnd = Math.max(app.live.lastEnd ?? 0, range.to);
+  } catch (e) {
+    if (e.name !== 'AbortError') {
+      toast(errorText(e), { kind: 'error', timeout: 9000 });
+      if (app.live.on) app.setLive(false);
+    }
+  } finally {
+    app.gen = null;
+    app.render();
+  }
+};
+
+app.cancelGenerate = () => {
+  app.gen?.abort.abort();
+};
+
+app.rewrite = async (card, how) => {
+  const context = card.t != null && app.transcript?.segs
+    ? paragraphs(sliceSegments(app.transcript.segs, card.t - 40, card.t + 60)).map((p) => p.text).join(' ').slice(0, 3000) : '';
+  card._busy = true;
+  app.render();
+  try {
+    const out = await rewriteCard({ card, how, settings: app.settings, context, onStatus: (s) => toast(s) });
+    if (!out.length) throw new Error('The AI returned no card.');
+    app.replaceCard(card.id, out);
+  } catch (e) {
+    card._busy = false;
+    toast(errorText(e), { kind: 'error', timeout: 7000 });
+    app.render();
+  }
+};
+
+app.cardsFromText = async (text, { t = null, source } = {}) => {
+  const busy = toastBusy('Making cards from the selection…');
+  try {
+    const cards = await cardsFromText({ text, source, settings: app.settings, t });
+    app.addCards(cards);
+    toast(`Made ${cards.length} card${cards.length === 1 ? '' : 's'}.`, { kind: 'ok' });
+    app.go('cards');
+  } catch (e) {
+    toast(errorText(e), { kind: 'error', timeout: 8000 });
+  } finally { busy(); }
+};
+
+function toastBusy(text) {
+  app.busyText = text;
+  app.renderSoft();
+  return () => { app.busyText = ''; app.renderSoft(); };
+}
+
+// ---------- live mode: make cards as you watch ----------
+app.setLive = (on) => {
+  app.live.on = on;
+  if (on) {
+    const now = app.video?.currentTime ?? 0;
+    // Start from the last card made (or the beginning) so nothing watched is skipped.
+    const last = app.set.cards.length ? Math.max(...app.set.cards.map((c) => c.t ?? 0)) : 0;
+    app.live.lastEnd = Math.min(now, Math.max(app.live.lastEnd ?? 0, last ? last + 5 : 0));
+    toast(`Live: cards will appear every ${app.settings.live.everyMinutes} min of watching.`);
+  }
+  app.render();
+};
+
+function liveTick() {
+  if (!app.live.on || app.gen || !app.video || !app.transcript?.segs?.length) return;
+  const now = app.video.currentTime;
+  const from = app.live.lastEnd ?? 0;
+  const span = app.settings.live.everyMinutes * 60;
+  const ended = app.video.ended || (app.video.duration && now >= app.video.duration - 1);
+  if (now < from) { app.live.lastEnd = Math.max(0, now - 1); return; } // rewound
+  if (now - from >= span || (ended && now - from > 20)) {
+    app.generate({ from, to: now }, { quiet: true });
+    app.live.lastEnd = now;
+  }
+}
+
+// ---------- polling the video ----------
+async function poll() {
+  if (document.hidden || !app.source || app.source.frameId == null) return;
+  try {
+    const st = await app.videoOp('state');
+    app.video = st;
+    if (app.stt?.mode === 'live') {
+      app.timeline.push({ wall: Date.now(), t: st.currentTime, paused: st.paused, rate: st.rate });
+      if (app.timeline.length > 20000) app.timeline.splice(0, 5000);
+    }
+    liveTick();
+    app.renderSoft();
+    watchForCaptions();
+  } catch {
+    app.video = null;
+  }
+}
+
+// When a page has no captions yet, keep an eye out: as soon as the player loads a caption
+// file (e.g. the user turns CC on) or adds a text track, read it automatically.
+let capsSeen = null;
+let capsTick = 0;
+async function watchForCaptions() {
+  if (app.source?.kind !== 'video' || app.tStatus !== 'none' || app.stt || ++capsTick % 2) return;
+  try {
+    const res = await exec(() => (window.__cdCaps || []).length + [...document.querySelectorAll('video')].reduce((n, v) => n + v.textTracks.length, 0),
+      [], { allFrames: true, world: 'MAIN' });
+    const n = res.reduce((a, r) => a + (r.result || 0), 0);
+    if (capsSeen != null && n > capsSeen) app.loadTranscript();
+    capsSeen = n;
+  } catch { /* tab gone */ }
+}
+setInterval(poll, 1000);
+
+// ---------- pending requests from context menu / keyboard ----------
+async function handlePending() {
+  const { pending } = await chrome.storage.session.get('pending');
+  if (!pending || Date.now() - pending.at > 60000) return;
+  await chrome.storage.session.remove('pending');
+  await app.detect();
+  if (pending.type === 'selection' && pending.text) {
+    app.cardsFromText(pending.text, { source: pending.title, t: app.video?.currentTime ?? null });
+  } else if (pending.type === 'last-minute') {
+    if (app.tStatus === 'loading') await waitFor(() => app.tStatus !== 'loading', 15000);
+    const now = app.video?.currentTime;
+    if (now == null || !app.transcript) { toast('Play a video with captions first.', { kind: 'error' }); return; }
+    app.go('cards');
+    app.generate({ from: Math.max(0, now - 60), to: now + 2 }, { gen: { amount: 'density', density: 'dense' } });
+  } else {
+    app.go('create');
+  }
+}
+function waitFor(cond, ms) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const i = setInterval(() => { if (cond() || Date.now() - t0 > ms) { clearInterval(i); resolve(); } }, 200);
+  });
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes.pending?.newValue) handlePending();
+});
+
+// ---------- tab tracking ----------
+const redetect = debounce(() => app.detect(), 350);
+chrome.tabs.onActivated.addListener(() => redetect());
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (tabId === app.tabId && (info.url || info.status === 'complete')) redetect();
+});
+chrome.windows?.onFocusChanged?.addListener((w) => { if (w !== chrome.windows.WINDOW_ID_NONE) redetect(); });
+
+// ---------- rendering ----------
+const root = document.getElementById('app');
+const TABS = [['create', 'Create', 'create'], ['cards', 'Cards', 'cards'], ['library', 'Library', 'library'], ['settings', 'Settings', 'settings']];
+
+app.go = (view) => {
+  app.view = view;
+  app.render();
+  document.getElementById('view')?.scrollTo(0, 0);
+};
+
+app.renderTabs = () => {
+  const nav = document.getElementById('tabs');
+  if (!nav) return;
+  nav.replaceChildren(...TABS.map(([id, label, ic]) => h('button', {
+    class: 'tab' + (app.view === id ? ' on' : ''), onclick: () => app.go(id), 'aria-current': app.view === id ? 'page' : null,
+  }, icon(ic, 17), h('span', {}, label), id === 'cards' && app.set?.cards?.length ? h('span', { class: 'count' }, app.set.cards.length) : null)));
+};
+
+app.render = () => {
+  if (!app.settings) return;
+  if (!root.firstChild) {
+    root.append(h('nav', { id: 'tabs', class: 'tabs' }), h('main', { id: 'view', class: 'view' }));
+  }
+  app.renderTabs();
+  const view = document.getElementById('view');
+  // Don't clobber an edit in progress; re-render once focus leaves.
+  if (view.contains(document.activeElement) && document.activeElement.isContentEditable) {
+    app._deferred = true;
+    return;
+  }
+  const scroll = view.scrollTop;
+  app.soft.clear();
+  const fn = { create: renderCreate, cards: renderCards, library: renderLibrary, settings: renderSettings }[app.view];
+  view.replaceChildren(fn(app));
+  view.scrollTop = scroll;
+};
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (app._deferred && !document.activeElement?.isContentEditable) { app._deferred = false; app.render(); }
+}, 50));
+
+// Light refresh: progress bars, clocks. Views register updaters in app.soft.
+app.soft = new Set();
+app.renderSoft = () => { for (const f of app.soft) { try { f(); } catch { app.soft.delete(f); } } };
+
+// ---------- boot ----------
+(async () => {
+  app.settings = await loadSettings();
+  document.documentElement.dataset.theme = app.settings.ui.theme;
+  app.render();
+  await app.detect();
+  await handlePending();
+})();
+
+export default app;
