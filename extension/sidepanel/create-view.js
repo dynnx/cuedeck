@@ -472,32 +472,33 @@ function transcriptViewer(app) {
 function generateCard(app) {
   const g = app.settings.gen;
   const set = (k, v, rerender = true) => app.updateSettings((s) => { s.gen[k] = v; }, { rerender });
-  const card = h('section', { class: 'card' });
+  const card = h('section', { class: 'card gen' });
+  const opts = h('div', { class: 'gen-options' });
+  const using = effectiveMode(app);
 
-  card.append(h('div', { class: 'label' }, 'What to focus on'));
+  // Focus: one menu instead of a grid of tiles; the chosen style's hint sits under it.
   // The mode hints speak of "the video"; for a PDF they speak of the document.
   const hintFor = (t) => (isPdfSource(app) ? String(t).replace(/\bthe video\b/g, 'the document').replace(/\bvideos?\b/g, 'document') : t);
-  const modes = h('div', { class: 'modes' }, Object.entries(MODES).map(([k, m]) =>
-    h('button', { class: 'mode' + (g.mode === k ? ' on' : ''), onclick: () => set('mode', k), 'aria-pressed': String(g.mode === k) },
-      h('b', {}, m.label), h('span', {}, hintFor(m.hint)))));
-  card.append(modes);
-  const using = effectiveMode(app);
-  if (g.mode === 'auto') card.append(h('div', { class: 'small muted' }, 'Using: ', MODES[using]?.label || MODES.standard.label));
+  const modeHint = g.mode === 'auto' ? `Picked from the content: ${MODES[using]?.label || MODES.standard.label}.` : hintFor(MODES[g.mode]?.hint || '');
+  opts.append(h('div', { class: 'opt-row' }, h('span', { class: 'label' }, 'Focus'),
+    select(Object.entries(MODES).map(([k, m]) => [k, m.label]), g.mode, (v) => set('mode', v), { 'aria-label': 'What to focus on', class: 'opt-select' })));
+  opts.append(h('div', { class: 'opt-hint' }, modeHint));
   if (g.mode === 'custom') {
-    card.append(h('textarea', { class: 'full', rows: 3, placeholder: 'e.g. "Make cards only about the formulas, with a worked example in Extra"', value: g.instructions,
+    opts.append(h('textarea', { class: 'full', rows: 3, placeholder: 'e.g. "Make cards only about the formulas, with a worked example in Extra"', value: g.instructions,
       oninput: (e) => set('instructions', e.target.value, false) }));
   }
 
-  card.append(h('div', { class: 'label' }, 'Card type'));
-  card.append(segmented(Object.entries(CARD_TYPES).map(([k, v]) => [k, v === 'Question & answer' ? 'Q & A' : v === 'Cloze (fill in)' ? 'Cloze' : v === 'Both directions' ? 'Both ways' : v]), g.cardType, (v) => set('cardType', v, false), { label: 'Card type' }));
+  const typeLabel = (v) => (v === 'Question & answer' ? 'Q & A' : v === 'Cloze (fill in)' ? 'Cloze' : v === 'Both directions' ? 'Both ways' : v);
+  opts.append(h('div', { class: 'label' }, 'Card type'));
+  opts.append(segmented(Object.entries(CARD_TYPES).map(([k, v]) => [k, typeLabel(v)]), g.cardType, (v) => set('cardType', v), { label: 'Card type' }));
 
   // Diagrams: drawn from data the AI returns (lib/visuals.js).
   const canDraw = app.settings.provider !== 'offline' && app.settings.provider !== 'builtin';
-  card.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'Diagrams'),
+  opts.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'Diagrams'),
     h('span', { class: 'est' }, canDraw ? 'Charts, flows, cycles, timelines' : app.settings.provider === 'builtin' ? 'Not with Chrome built-in AI' : 'Need an AI service')));
   const dg = segmented([['off', 'Off'], ['auto', 'When useful'], ['more', 'Often']], canDraw ? (g.visuals || 'auto') : 'off', (v) => set('visuals', v, false), { label: 'Diagrams' });
   if (!canDraw) dg.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  card.append(dg);
+  opts.append(dg);
 
   // Amount
   const pdf = isPdfSource(app);
@@ -509,20 +510,27 @@ function generateCard(app) {
   const est = g.amount === 'exact' ? g.count : g.mode === 'quick' ? Math.max(3, Math.round(mins * 0.3)) : DENSITY[g.density]?.perMin ? Math.max(1, Math.round(mins * DENSITY[g.density].perMin)) : null;
   const pagesIn = pdf ? new Set(segs.map((x) => x.page)).size : 0;
   const span = pdf ? plural(pagesIn, 'page') : fmtTime(mins * 60);
-  card.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'How many'), h('span', { class: 'est' }, est ? `About ${est} card${est === 1 ? '' : 's'} for ${span}` : 'As many as the content needs')));
+  opts.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'How many'), h('span', { class: 'est' }, est ? `About ${est} card${est === 1 ? '' : 's'} for ${span}` : 'As many as the content needs')));
   const amountVal = g.amount === 'exact' ? 'exact' : g.density;
-  card.append(segmented([['light', 'Light'], ['normal', 'Normal'], ['dense', 'Dense'], ['auto', 'Auto'], ['exact', 'Exact']], amountVal, (v) => {
+  opts.append(segmented([['light', 'Light'], ['normal', 'Normal'], ['dense', 'Dense'], ['auto', 'Auto'], ['exact', 'Exact']], amountVal, (v) => {
     app.updateSettings((s) => { if (v === 'exact') s.gen.amount = 'exact'; else { s.gen.amount = 'density'; s.gen.density = v; } }, { rerender: true });
   }, { label: 'How many cards' }));
   if (g.amount === 'exact') {
-    card.append(h('div', { class: 'row' }, h('input', { type: 'number', min: 1, max: 5000, value: g.count, class: 'num', 'aria-label': 'Number of cards',
+    opts.append(h('div', { class: 'row' }, h('input', { type: 'number', min: 1, max: 5000, value: g.count, class: 'num', 'aria-label': 'Number of cards',
       onchange: (e) => set('count', Math.max(1, Math.min(5000, parseInt(e.target.value, 10) || 20))) }), h('span', { class: 'muted small' }, 'cards in total, no limit')));
   }
 
   // Range
-  if (pdf) card.append(pageRange(app));
-  else card.append(...videoRange(app));
-  return finishGenerateCard(app, card, { using, pdf });
+  if (pdf) opts.append(pageRange(app));
+  else opts.append(...videoRange(app));
+
+  // The one-line summary of the choices above, shown with them folded away.
+  const r = app.range();
+  const where = pdf ? (r.from == null && r.to == null ? 'all pages' : r.from === r.to ? `page ${r.from}` : `pages ${r.from ?? 1}–${r.to ?? 'end'}`)
+    : r.from == null && r.to == null ? 'whole video' : `${fmtTime(r.from ?? 0)}–${r.to != null ? fmtTime(r.to) : 'end'}`;
+  const summary = [g.mode === 'auto' ? MODES[using]?.label || 'Automatic' : MODES[g.mode]?.label, typeLabel(CARD_TYPES[g.cardType] || ''),
+    est ? `about ${est} card${est === 1 ? '' : 's'}` : 'as many as needed', where].filter(Boolean).join(' · ');
+  return finishGenerateCard(app, card, { using, pdf, opts, summary });
 }
 
 // "Pages": the whole document, after the last page with cards, or from one page to another.
@@ -594,7 +602,7 @@ function videoRange(app) {
   return out;
 }
 
-function finishGenerateCard(app, card, { using, pdf }) {
+function finishGenerateCard(app, card, { using, pdf, opts, summary }) {
   const g = app.settings.gen;
   const set = (k, v, rerender = true) => app.updateSettings((s) => { s.gen[k] = v; }, { rerender });
 
@@ -611,7 +619,7 @@ function finishGenerateCard(app, card, { using, pdf }) {
       pdf ? null : field('Section size', select([['0', 'Automatic'], ['2', '2 min'], ['5', '5 min'], ['10', '10 min'], ['20', '20 min'], ['40', '40 min']], String(g.sectionMinutes || 0), (v) => set('sectionMinutes', +v, false)),
         'The transcript is sent in sections. Smaller sections give more detailed cards; any video length works.'),
     ));
-  card.append(more);
+  opts.append(more);
 
   // Action
   if (app.gen) {
@@ -641,6 +649,14 @@ function finishGenerateCard(app, card, { using, pdf }) {
     card.append(make);
   }
 
+  // Choices: one line, the full set behind "Options".
+  const open = !!app.optionsOpen;
+  card.append(h('div', { class: 'gen-summary' },
+    h('span', { class: 'gen-summary-text' }, summary),
+    h('button', { class: 'link gen-toggle', 'aria-expanded': String(open), onclick: () => { app.optionsOpen = !open; app.render(); } },
+      open ? 'Done' : 'Options', h('span', { class: 'chev' + (open ? ' up' : '') }, icon('chevron', 12)))));
+  if (open) card.append(opts);
+
   // Live
   if (app.source?.frameId != null) {
     const liveNote = h('span', { class: 'small muted' });
@@ -655,7 +671,7 @@ function finishGenerateCard(app, card, { using, pdf }) {
     card.append(h('label', { class: 'live-row' + (app.live.on ? ' on' : '') },
       h('span', { class: 'live-text' }, h('b', {}, 'Make cards as I watch'), liveNote),
       h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: app.live.on, onchange: (e) => app.setLive(e.target.checked) }), h('span', { class: 'track' }))));
-    card.append(h('label', { class: 'live-row sub' + (app.settings.live.quiz ? ' on' : '') },
+    if (app.live.on) card.append(h('label', { class: 'live-row sub' + (app.settings.live.quiz ? ' on' : '') },
       h('span', { class: 'live-text' }, h('b', {}, 'Pause and quiz me'), h('span', { class: 'small muted' }, 'After each batch, the video pauses for up to 3 questions on what you just watched.')),
       h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!app.settings.live.quiz, onchange: (e) => app.updateSettings((s) => { s.live.quiz = e.target.checked; }, { rerender: false }) }), h('span', { class: 'track' }))));
   }

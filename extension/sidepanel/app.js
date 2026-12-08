@@ -839,9 +839,10 @@ chrome.windows?.onFocusChanged?.addListener((w) => { if (w !== chrome.windows.WI
 
 // ---------- rendering ----------
 const root = document.getElementById('app');
-const TABS = [['create', 'Create', 'create'], ['cards', 'Cards', 'cards'], ['library', 'Library', 'library'], ['settings', 'Settings', 'settings']];
+const TABS = [['create', 'Create', 'create'], ['cards', 'Cards', 'cards'], ['library', 'Library', 'library']];
 
 app.go = (view) => {
+  if (view === 'settings' && app.view !== 'settings') app.lastView = app.view;
   app.view = view;
   app.render();
   document.getElementById('view')?.scrollTo(0, 0);
@@ -851,6 +852,9 @@ app.renderTabs = () => {
   const nav = document.getElementById('tabs');
   if (!nav) return;
   const n = app.set?.cards?.length || 0;
+  // Settings has no tab: the gear in the header opens it and shows as pressed.
+  const gear = document.getElementById('settings-btn');
+  if (gear) { gear.classList.toggle('on', app.view === 'settings'); gear.setAttribute('aria-pressed', String(app.view === 'settings')); }
   nav.replaceChildren(...TABS.map(([id, label]) => h('button', {
     class: 'tab' + (app.view === id ? ' on' : ''), onclick: () => app.go(id), 'aria-current': app.view === id ? 'page' : null,
   }, h('span', {}, label), id === 'cards' && n ? h('span', { class: 'count' }, n) : null)));
@@ -898,7 +902,8 @@ function header() {
     h('h1', {}, 'CueDeck'),
     h('span', { class: 'grow' }),
     studyButton(),
-    h('button', { class: 'icon-btn', title: 'Open the settings page', 'aria-label': 'Open the settings page', onclick: () => chrome.runtime.openOptionsPage() }, icon('settings', 18)));
+    h('button', { id: 'settings-btn', class: 'icon-btn', title: 'Settings', 'aria-label': 'Settings',
+      onclick: () => (app.view === 'settings' ? app.go(app.lastView || 'create') : app.go('settings')) }, icon('settings', 18)));
 }
 
 app.render = () => {

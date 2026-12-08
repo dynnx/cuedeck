@@ -321,7 +321,7 @@ try {
     await panel.getByRole('button', { name: 'Load models' }).click();
     await panel.getByText(/2 models found/).waitFor({ timeout: 10000 });
     await panel.getByRole('button', { name: 'Test' }).click();
-    await panel.getByText('Works.').waitFor({ timeout: 10000 });
+    await panel.getByText('Works.', { exact: true }).waitFor({ timeout: 10000 });
     check('A15 settings: load models + test connection', true);
     await panel.getByText(/Connected to Anki/).waitFor({ timeout: 10000 });
     check('A16 settings: AnkiConnect check', true);
@@ -432,6 +432,8 @@ try {
     check('P1 PDF read in the panel (pdf.js worker under MV3 CSP)', src.title === 'Calculus 1: Limits and Derivatives' && /PDF · 3 pages/.test(src.meta) && src.pages.join() === '1,2,3'
       && workers.some((u) => u.endsWith('/vendor/pdfjs/pdf.worker.min.mjs')), JSON.stringify({ ...src, workers }));
     check('P2 set source is { kind: pdf, title, pages, fileName } with no URL', src.set.kind === 'pdf' && src.set.pages === 3 && src.set.fileName === 'calculus-notes.pdf' && !src.set.url && !src.set.videoId, JSON.stringify(src.set));
+    const summary = await panel.locator('.gen-summary-text').innerText();
+    await panel.getByRole('button', { name: 'Options' }).click(); // choices sit behind Options
     const est = await panel.locator('.gen-head .est').nth(1).innerText();
     await panel.screenshot({ path: path.join(OUT, 'panel-pdf.png') });
     await panel.getByRole('radio', { name: 'Choose pages' }).click();
@@ -439,7 +441,7 @@ try {
     await panel.getByLabel('From page').dispatchEvent('change');
     const range = await panel.evaluate(() => window.cuedeck.range());
     const note = await panel.locator('.range-note').innerText();
-    check('P3 page range control and estimate in pages', /for 3 pages/.test(est) && range.from === 2 && range.to === 3 && note === 'Pages 2–3 of 3.', JSON.stringify({ est, range, note }));
+    check('P3 page range control and estimate in pages', /for 3 pages/.test(est) && /all pages/.test(summary) && range.from === 2 && range.to === 3 && note === 'Pages 2–3 of 3.', JSON.stringify({ est, summary, range, note }));
     // A reload of the tab keeps the PDF open.
     await page.reload();
     await panel.waitForTimeout(1200);
