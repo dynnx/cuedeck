@@ -221,12 +221,14 @@ struct ImportView: View {
     private var making: some View {
         VStack(spacing: 18) {
             Spacer()
-            ProgressView(value: Double(progress.page), total: Double(max(progress.pageCount, 1)))
+            // The bar only moves forward; the second look at missed pages keeps it full.
+            ProgressView(value: progress.revisit ? 1 : Double(progress.page), total: progress.revisit ? 1 : Double(max(progress.pageCount, 1)))
                 .frame(maxWidth: 280)
+                .animation(.easeOut(duration: 0.2), value: progress.page)
             VStack(spacing: 4) {
-                Text(progress.reading ? "Reading page \(progress.page) of \(progress.pageCount)"
-                                      : "Page \(max(progress.page, 1)) of \(progress.pageCount)")
+                Text(progressTitle)
                     .font(.headline).monospacedDigit()
+                    .contentTransition(.numericText())
                 Text("\(progress.cards) \(progress.cards == 1 ? "card" : "cards") so far")
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -237,6 +239,13 @@ struct ImportView: View {
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32).padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var progressTitle: String {
+        let page = min(max(progress.page, 1), max(progress.pageCount, 1))
+        if progress.reading { return "Reading page \(page) of \(progress.pageCount)" }
+        if progress.revisit { return "Another look at page \(page) of \(progress.pageCount)" }
+        return "Page \(page) of \(progress.pageCount)"
     }
 
     private func start() {
@@ -254,7 +263,12 @@ struct ImportView: View {
                     await MainActor.run { progress = MakeProgress(page: i, pageCount: n, cards: 0, reading: true) }
                 }
                 let made = try await CardMaker.make(doc.pages, title: title, options: opts) { p in
-                    await MainActor.run { progress = p }
+                    await MainActor.run {
+                        // Never step back: a chunk reports its first page before its last.
+                        var p = p
+                        if !p.revisit && !p.reading && !progress.reading && !progress.revisit { p.page = max(p.page, progress.page) }
+                        progress = p
+                    }
                 }
                 cards = made
                 phase = .review

@@ -15,6 +15,9 @@ struct StudyView: View {
     @State private var feedback = 0
     @State private var scratch = false
     @State private var drawing = PKDrawing()
+    @State private var cardActions = false
+    @State private var editing: CardEditTarget?
+    @State private var deleting: CardEditTarget?
 
     private var decks: [Deck] {
         guard let ids = deckIds else { return model.decks }
@@ -27,7 +30,8 @@ struct StudyView: View {
                 if let card = current {
                     CardWebView(html: CardPage.html(card, side: revealed ? .back : .front,
                                                     deck: model.deck(card.deckId), design: model.design, hint: showHint,
-                                                    math: CardMath.transform))
+                                                    math: CardMath.transform),
+                                onLongPress: { cardActions = true })
                         .id(card.id)
                         .transition(.opacity)
                         .overlay {
@@ -58,12 +62,37 @@ struct StudyView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    if let card = current {
+                        Menu {
+                            Button { editing = CardEditTarget(deckId: card.deckId, card: card.card) } label: {
+                                Label("Edit Card", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) { deleting = CardEditTarget(deckId: card.deckId, card: card.card) } label: {
+                                Label("Delete Card", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("Card actions")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
                         .disabled(!model.canUndo || answered == 0)
                         .accessibilityLabel("Undo")
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog("Card", isPresented: $cardActions, titleVisibility: .hidden) {
+                if let card = current {
+                    Button("Edit Card") { editing = CardEditTarget(deckId: card.deckId, card: card.card) }
+                    Button("Delete Card", role: .destructive) { deleting = CardEditTarget(deckId: card.deckId, card: card.card) }
+                }
+            }
+            .sheet(item: $editing, onDismiss: refreshCurrent) { t in CardEditView(target: t) }
+            .deleteCardDialog($deleting) { t in
+                if current?.card.id == t.card.id { current = nil; advance() }
+            }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: feedback)
         .onAppear { if !started { advance(); started = true } }
@@ -163,6 +192,18 @@ struct StudyView: View {
             next = StudyQueue.next(p, answeredInSession: answered, now: nowMs()) ?? next
         }
         withAnimation(.easeOut(duration: 0.15)) { current = next }
+    }
+
+    /// Shows the current card as edited (same card and side).
+    private func refreshCurrent() {
+        guard let c = current, let deck = model.deck(c.deckId) else { return }
+        if let fresh = deck.studyCards.first(where: { $0.id == c.id }) {
+            current = fresh
+        } else {
+            // A cloze whose deletion number was removed: move on.
+            current = nil
+            advance()
+        }
     }
 
     private func undo() {

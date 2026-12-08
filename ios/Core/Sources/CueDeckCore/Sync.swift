@@ -130,6 +130,8 @@ public struct SyncResult: @unchecked Sendable {
     public var wrote: Bool
     /// This phone's decks after the merge (`ios-` ids, tombstones included).
     public var phone: [String: [String: Any]] = [:]
+    /// The phone's edits are in the file now (written, or already there): they can be forgotten.
+    public var editsSent = false
 }
 
 public enum SyncEngine {
@@ -137,7 +139,8 @@ public enum SyncEngine {
     /// Returns the merged reviews, the phone's merged decks and the file (nil doc: no CueDeck file
     /// in the gist and nothing from the phone to put there).
     public static func sync(client: GistClient, gistId: String?, local: [String: Review],
-                            phone: [String: [String: Any]] = [:], now: Double) async throws -> SyncResult {
+                            phone: [String: [String: Any]] = [:], edits: [String: [String: Any]] = [:],
+                            now: Double) async throws -> SyncResult {
         var id = gistId
         var data: Data?
         var found = false
@@ -164,12 +167,24 @@ public enum SyncEngine {
         var changed = data == nil
         if merged != remote { doc.reviews = merged; changed = true }
         if !PhoneDecks.same(m.decks, remoteDecks) { doc.raw["decks"] = m.decks; changed = true }
+        // Card edits for browser decks: per key the newer one wins. Every other top-level key
+        // (including ones this app doesn't know) rides along in doc.raw untouched.
+        let remoteEdits = CardEdits.read(doc.raw["edits"])
+        let newer = CardEdits.merge(remoteEdits, edits).filter { k, v in
+            remoteEdits[k].map { CardEdits.updated($0) < CardEdits.updated(v) } ?? true
+        }
+        if !newer.isEmpty {
+            var out = doc.raw["edits"] as? [String: Any] ?? [:]
+            for (k, v) in newer { out[k] = v }
+            doc.raw["edits"] = out
+            changed = true
+        }
         var wrote = false
         if changed {
             doc.raw["updated"] = max(doc.updated, now)
             if let id { try await client.write(id, try doc.data()) } else { id = try await client.create(try doc.data()) }
             wrote = true
         }
-        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote, phone: m.phone)
+        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote, phone: m.phone, editsSent: true)
     }
 }

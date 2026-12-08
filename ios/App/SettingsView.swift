@@ -6,6 +6,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var token = ""
     @State private var confirmDisconnect = false
+    @State private var signingIn = false
+    @State private var showTokenField = false
+
+    /// "Sign in with GitHub" needs the OAuth app's client id (App/Config.swift).
+    static var canSignIn: Bool { !Config.githubClientID.isEmpty }
 
     var body: some View {
         @Bindable var model = model
@@ -17,20 +22,21 @@ struct SettingsView: View {
                         statusRow
                         Button("Sync now") { Task { await model.sync() } }.disabled(model.syncing)
                         Button("Disconnect", role: .destructive) { confirmDisconnect = true }
+                    } else if Self.canSignIn {
+                        Button { signingIn = true } label: {
+                            Label("Sign in with GitHub", systemImage: "person.badge.key")
+                        }
+                        DisclosureGroup("Advanced: paste a token", isExpanded: $showTokenField) { tokenFields }
                     } else {
-                        SecureField("GitHub token", text: $token)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.body.monospaced())
-                        Button("Connect") { Task { await model.setToken(token); token = "" } }
-                            .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+                        tokenFields
                     }
                 } header: {
                     Text("Sync")
                 } footer: {
                     Text(model.hasToken
                          ? "Decks come from CueDeck in Chrome. Your progress is saved to the same private gist, so it's kept if you reinstall."
+                         : Self.canSignIn
+                         ? "Sign in with a code: GitHub asks you to approve access to your gists. Or paste the same token as Subling. It stays on this iPhone."
                          : "Use the same token as Subling. A new token needs Account permissions → Gists: Read and write. It stays on this iPhone.")
                 }
 
@@ -77,12 +83,23 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $signingIn) { GitHubSignInView() }
             .confirmationDialog("Disconnect GitHub?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { model.disconnect() }
             } message: {
                 Text("Your decks and progress stay on this iPhone. Syncing stops until you add a token again.")
             }
         }
+    }
+
+    @ViewBuilder private var tokenFields: some View {
+        SecureField("GitHub token", text: $token)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.body.monospaced())
+        Button("Connect") { Task { await model.setToken(token); token = "" } }
+            .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+        Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
     }
 
     @ViewBuilder private var statusRow: some View {

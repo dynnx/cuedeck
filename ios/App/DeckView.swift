@@ -7,6 +7,8 @@ struct DeckView: View {
     @Binding var studying: StudyTarget?
     @State private var search = ""
     @State private var preview: StudyCard?
+    @State private var editing: CardEditTarget?
+    @State private var deleting: CardEditTarget?
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -65,6 +67,14 @@ struct DeckView: View {
                 ForEach(shown) { c in
                     Button { preview = c } label: { CardRow(card: c, review: model.review(for: c)) }
                         .foregroundStyle(.primary)
+                        .contextMenu {
+                            Button { editing = CardEditTarget(deckId: deck.id, card: c.card) } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) { deleting = CardEditTarget(deckId: deck.id, card: c.card) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                 }
             }
         }
@@ -72,6 +82,8 @@ struct DeckView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search cards")
         .sheet(item: $preview) { c in CardPreview(card: c, deck: deck) }
+        .sheet(item: $editing) { t in CardEditView(target: t) }
+        .deleteCardDialog($deleting)
     }
 
     private func stat(_ label: String, _ n: Int, _ color: Color) -> some View {

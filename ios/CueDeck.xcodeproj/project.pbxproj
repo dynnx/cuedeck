@@ -16,12 +16,15 @@
 		6CC5F046BCCD97B3DA37E004 /* CueDeckApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */; };
 		7D1101EEC3969DDFE37E1095 /* DeckListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447AC3DCD8708152C7BEB094 /* DeckListView.swift */; };
 		857DCF2A4C21474FFA50CD3F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A57FE7D0BB78837E27C248 /* SettingsView.swift */; };
+		8A410687BE4DCC7B426B42A5 /* CardEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08D506EDE772F6A554D68F3E /* CardEditView.swift */; };
+		941B6BD1CB0DB22E562B2FAA /* GitHubSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */; };
 		9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */; };
 		B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 58378E667B3D5C78447C2D22 /* Assets.xcassets */; };
 		C19EF5F76C4D77F240A081AE /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */; };
 		C4ACDBAD241476D244F9E764 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBD7E20A57255467B655648 /* AppModel.swift */; };
 		C81832A72CA1B00B59524E5E /* Scratchpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0710A93A639F8D99963E2EE5 /* Scratchpad.swift */; };
 		D28FFBE30BE6AD67E5512269 /* CueDeckExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DA4CC902D3A1A35CFDC2A837 /* Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438F399B160BBCE35C91B72F /* Config.swift */; };
 		E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA69F1388D72719B1F507695 /* CueDeckCore */; };
 		F60778E802B49C7650946C4A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074086BD2BA90EAD352EE635 /* Keychain.swift */; };
 		F6D2A232E980D2B07695B830 /* CardMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D385CD9B9BAB9A417BE1321A /* CardMaker.swift */; };
@@ -54,11 +57,14 @@
 /* Begin PBXFileReference section */
 		0710A93A639F8D99963E2EE5 /* Scratchpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scratchpad.swift; sourceTree = "<group>"; };
 		074086BD2BA90EAD352EE635 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		08D506EDE772F6A554D68F3E /* CardEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardEditView.swift; sourceTree = "<group>"; };
 		35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		3DF2D0591563D60545FB4CDB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		41F53BBEE4F211465ADAFC5F /* DeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckView.swift; sourceTree = "<group>"; };
+		438F399B160BBCE35C91B72F /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		447AC3DCD8708152C7BEB094 /* DeckListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckListView.swift; sourceTree = "<group>"; };
 		4F556C4865EC56454BF0B82A /* ImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportView.swift; sourceTree = "<group>"; };
+		53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSignInView.swift; sourceTree = "<group>"; };
 		58378E667B3D5C78447C2D22 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueDeckExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7CE9850591FE970E6B44BCBD /* PDFReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReader.swift; sourceTree = "<group>"; };
@@ -118,11 +124,14 @@
 			children = (
 				9DBD7E20A57255467B655648 /* AppModel.swift */,
 				58378E667B3D5C78447C2D22 /* Assets.xcassets */,
+				08D506EDE772F6A554D68F3E /* CardEditView.swift */,
 				D385CD9B9BAB9A417BE1321A /* CardMaker.swift */,
 				F01DA859CBEB802580427997 /* CardWebView.swift */,
+				438F399B160BBCE35C91B72F /* Config.swift */,
 				C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */,
 				447AC3DCD8708152C7BEB094 /* DeckListView.swift */,
 				41F53BBEE4F211465ADAFC5F /* DeckView.swift */,
+				53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */,
 				4F556C4865EC56454BF0B82A /* ImportView.swift */,
 				3DF2D0591563D60545FB4CDB /* Info.plist */,
 				074086BD2BA90EAD352EE635 /* Keychain.swift */,
@@ -288,11 +297,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				C4ACDBAD241476D244F9E764 /* AppModel.swift in Sources */,
+				8A410687BE4DCC7B426B42A5 /* CardEditView.swift in Sources */,
 				F6D2A232E980D2B07695B830 /* CardMaker.swift in Sources */,
 				15D37E40F99DE96E2D48D1D0 /* CardWebView.swift in Sources */,
+				DA4CC902D3A1A35CFDC2A837 /* Config.swift in Sources */,
 				6CC5F046BCCD97B3DA37E004 /* CueDeckApp.swift in Sources */,
 				7D1101EEC3969DDFE37E1095 /* DeckListView.swift in Sources */,
 				1B870D7437332644569903EB /* DeckView.swift in Sources */,
+				941B6BD1CB0DB22E562B2FAA /* GitHubSignInView.swift in Sources */,
 				62565D60B17FD08C54A4835C /* ImportView.swift in Sources */,
 				F60778E802B49C7650946C4A /* Keychain.swift in Sources */,
 				5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */,
@@ -349,7 +361,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 2VR5L58D7U;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -370,7 +382,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -433,7 +445,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 2VR5L58D7U;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -448,7 +460,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

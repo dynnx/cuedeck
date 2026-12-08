@@ -48,6 +48,8 @@ struct MakeProgress: Sendable {
     var pageCount: Int
     var cards: Int
     var reading: Bool = false
+    /// The second pass over pages that got no card yet.
+    var revisit: Bool = false
 }
 
 enum MakeError: LocalizedError {
@@ -191,12 +193,13 @@ enum ModelCards {
         let missed = pages.filter { !covered.contains($0.number) && $0.text.split(whereSeparator: \.isWhitespace).count >= 40 }.prefix(6)
         for page in missed {
             try Task.checkCancellation()
+            await progress(MakeProgress(page: page.number - first + 1, pageCount: total, cards: cards.count, revisit: true))
             for chunk in Chunker.chunks([page], maxChars: size) {
                 if let made = try? await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true) {
                     cards = CardDedup.unique(cards + made)
                 }
             }
-            await progress(MakeProgress(page: page.number - first + 1, pageCount: total, cards: cards.count))
+            await progress(MakeProgress(page: page.number - first + 1, pageCount: total, cards: cards.count, revisit: true))
         }
         if cards.isEmpty {
             if languageFailures > 0 { throw MakeError.language }

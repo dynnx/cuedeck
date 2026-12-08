@@ -83,11 +83,14 @@ public enum PhoneDecks {
         return (phone, decks)
     }
 
-    /// The decks to show: the browsers' decks from the file and this phone's own (not deleted).
-    public static func visible(doc: SyncDoc, phone: [String: [String: Any]]) -> [Deck] {
+    /// The decks to show: the browsers' decks from the file and this phone's own (not deleted),
+    /// with the file's `edits` and this phone's unsent edits shown over the browsers' decks.
+    public static func visible(doc: SyncDoc, phone: [String: [String: Any]], pending: [String: [String: Any]] = [:]) -> [Deck] {
         let remote = doc.raw["decks"] as? [String: Any] ?? [:]
         let merged = merge(local: phone, remoteDecks: remote, now: 0).decks
+        let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending)
         return merged.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
+            .map { CardEdits.overlay($0, edits) }
             .filter { !$0.cards.isEmpty }
             .sorted { $0.updated > $1.updated }
     }

@@ -22,6 +22,8 @@ final class AppModel {
     private(set) var hasToken = false
     /// Decks made on this phone (and other iPhones, after a sync): `ios-` id → deck entry or tombstone.
     private(set) var phoneDecks: [String: [String: Any]] = [:]
+    /// Edits of browser decks' cards not yet in the gist ("<deckId>/<cardId>" → entry, see CardEdits).
+    private(set) var pendingEdits: [String: [String: Any]] = [:]
     /// A PDF handed to the app ("Open in CueDeck"), waiting for the import screen.
     var openedPDF: URL?
     /// Bumped once a minute so due counts move on their own.
@@ -54,10 +56,14 @@ final class AppModel {
     private var docURL: URL { dir.appendingPathComponent("sync.json") }
     private var progressURL: URL { dir.appendingPathComponent("progress.json") }
     private var phoneURL: URL { dir.appendingPathComponent("phone-decks.json") }
+    private var editsURL: URL { dir.appendingPathComponent("pending-edits.json") }
 
     private func load() {
         if let d = try? Data(contentsOf: phoneURL), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
             phoneDecks = o.compactMapValues { $0 as? [String: Any] }
+        }
+        if let d = try? Data(contentsOf: editsURL), let o = try? JSONSerialization.jsonObject(with: d) {
+            pendingEdits = CardEdits.read(o)
         }
         if let d = try? Data(contentsOf: docURL), let doc = try? SyncDoc(data: d) { apply(doc) } else { apply(doc) }
         guard let d = try? Data(contentsOf: progressURL),
@@ -83,9 +89,13 @@ final class AppModel {
         if let d = try? JSONSerialization.data(withJSONObject: phoneDecks) { try? d.write(to: phoneURL, options: .atomic) }
     }
 
+    private func savePendingEdits() {
+        if let d = try? JSONSerialization.data(withJSONObject: pendingEdits) { try? d.write(to: editsURL, options: .atomic) }
+    }
+
     private func apply(_ doc: SyncDoc) {
         self.doc = doc
-        decks = PhoneDecks.visible(doc: doc, phone: phoneDecks)
+        decks = PhoneDecks.visible(doc: doc, phone: phoneDecks, pending: pendingEdits)
         design = doc.design
         // Progress made on another device (or before a reinstall) comes back with the file.
         reviews = Merge.reviews(doc.reviews, reviews)
@@ -116,6 +126,59 @@ final class AppModel {
         guard PhoneDecks.isPhoneId(id) else { return }
         phoneDecks[id] = PhoneDecks.tombstone(id: id, updated: nowMs())
         savePhoneDecks()
+        apply(doc)
+        dirty = true
+        saveProgress()
+        Task { await sync() }
+    }
+
+    // MARK: Editing cards
+
+    /// The card as its owner wrote it: a phone deck's card, or a browser deck's card without the
+    /// phone's edits. Edits of browser cards are compared with this.
+    private func originalCard(deck: String, card: String) -> Card? {
+        if PhoneDecks.isPhoneId(deck) {
+            return phoneDecks[deck].flatMap(Deck.init(json:))?.cards.first { $0.id == card }
+        }
+        return doc.decks.first { $0.id == deck }?.cards.first { $0.id == card }
+    }
+
+    /// Saves a changed card. Phone decks are changed in place; for a browser deck the change goes
+    /// to the gist under `edits`, and Chrome applies it on its next sync.
+    func editCard(deck: String, card: String, front: String, back: String, hint: String, extra: String) {
+        let now = nowMs().rounded()  // whole ms, as the browsers write
+        if PhoneDecks.isPhoneId(deck) {
+            guard let entry = phoneDecks[deck], !PhoneDecks.deleted(entry) else { return }
+            phoneDecks[deck] = PhoneDecks.editCard(entry, card: card, front: front, back: back, hint: hint, extra: extra, updated: now)
+            savePhoneDecks()
+        } else {
+            guard let original = originalCard(deck: deck, card: card) else { return }
+            pendingEdits[CardEdits.key(deck: deck, card: card)] =
+                CardEdits.edit(deck: deck, original: original, front: front, back: back, hint: hint, extra: extra, updated: now)
+            savePendingEdits()
+        }
+        changedCards()
+    }
+
+    /// Deletes a card. Deleting the last card of a phone deck deletes the deck.
+    func deleteCard(deck: String, card: String) {
+        let now = nowMs().rounded()  // whole ms, as the browsers write
+        if PhoneDecks.isPhoneId(deck) {
+            guard let entry = phoneDecks[deck], !PhoneDecks.deleted(entry) else { return }
+            let left = PhoneDecks.deleteCard(entry, card: card, updated: now)
+            phoneDecks[deck] = PhoneDecks.cardCount(left) == 0 ? PhoneDecks.tombstone(id: deck, updated: PhoneDecks.updated(left)) : left
+            savePhoneDecks()
+        } else {
+            pendingEdits[CardEdits.key(deck: deck, card: card)] = CardEdits.deletion(deck: deck, card: card, updated: now)
+            savePendingEdits()
+        }
+        changedCards()
+    }
+
+    /// Whether this card is the last one in its deck.
+    func isLastCard(deck: String) -> Bool { (self.deck(deck)?.cards.count ?? 0) <= 1 }
+
+    private func changedCards() {
         apply(doc)
         dirty = true
         saveProgress()
@@ -193,14 +256,27 @@ final class AppModel {
         syncing = true
         defer { syncing = false }
         do {
+            let sentPhone = phoneDecks
+            let sentEdits = pendingEdits
             let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews,
-                                                phone: phoneDecks, now: nowMs())
+                                                phone: sentPhone, edits: sentEdits, now: nowMs())
             gistId = res.gistId
-            // Keep any deck made while the sync was running.
+            // Keep any deck made or changed while the sync was running. (Only those: a deck the
+            // merge dropped, such as one Chrome moved to its library, stays gone.)
             var phone = res.phone
-            for (k, v) in phoneDecks where phone[k] == nil || PhoneDecks.updated(v) > PhoneDecks.updated(phone[k]!) { phone[k] = v }
+            for (k, v) in phoneDecks where sentPhone[k] == nil || PhoneDecks.updated(v) > PhoneDecks.updated(sentPhone[k]!) {
+                if let m = phone[k], PhoneDecks.updated(m) >= PhoneDecks.updated(v) { continue }
+                phone[k] = v
+            }
             phoneDecks = phone
             savePhoneDecks()
+            // Edits that reached the gist are no longer kept here; newer ones made meanwhile stay.
+            if res.editsSent {
+                for (k, v) in sentEdits where pendingEdits[k].map({ CardEdits.updated($0) == CardEdits.updated(v) }) == true {
+                    pendingEdits[k] = nil
+                }
+                savePendingEdits()
+            }
             if let doc = res.doc {
                 apply(doc)
                 reviews = res.reviews

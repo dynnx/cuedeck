@@ -37,7 +37,7 @@ struct DeckListView: View {
                         syncFooter
                     }
                 }
-                if let err = model.syncError {
+                if let err = model.syncError, model.decks.isEmpty {
                     Section { Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.footnote) }
                 }
             }
@@ -104,7 +104,7 @@ struct DeckListView: View {
             } description: {
                 Text("Cards you make with CueDeck in Chrome come here through a private GitHub gist. Add the same GitHub token you use for Subling.")
             } actions: {
-                Button("Add GitHub token") { showSettings = true }.buttonStyle(.borderedProminent)
+                Button(SettingsView.canSignIn ? "Connect GitHub" : "Add GitHub token") { showSettings = true }.buttonStyle(.borderedProminent)
                 Button("Make cards from a PDF") { importing = true }
             }
             .listRowBackground(Color.clear)
@@ -124,10 +124,27 @@ struct DeckListView: View {
         }
     }
 
+    /// "Synced 2 min ago", "Syncing…" or the last error. Pull down to sync again.
     @ViewBuilder private var syncFooter: some View {
-        if let last = model.lastSync {
-            Text("Synced \(last, format: .relative(presentation: .named))")
+        let _ = model.tick
+        if model.syncing {
+            Text("Syncing…")
+        } else if let err = model.syncError {
+            Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+        } else if let last = model.lastSync, model.hasToken {
+            Text("Synced \(Self.ago(last))")
+        } else if !model.hasToken {
+            Text("On this iPhone only. Add a GitHub token in Settings to sync.")
         }
+    }
+
+    static func ago(_ date: Date) -> String {
+        let secs = Date().timeIntervalSince(date)
+        if secs < 60 { return "just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        // "2 min. ago" → "2 min ago"
+        return f.localizedString(fromTimeInterval: -secs).replacingOccurrences(of: ".", with: "")
     }
 }
 
