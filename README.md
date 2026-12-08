@@ -12,11 +12,27 @@ It is free and open source (MIT). It isn't on the Chrome Web Store; you load it 
 4. Click **Load unpacked** and choose the `extension` folder inside it.
 5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
 
-To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.2.0.zip`. They unzip it and load that folder the same way.
+To give someone a copy, run `npm run package`. That writes `dist/cuedeck-<version>.zip`. They unzip it and load that folder the same way.
+
+### Updating
+
+An unpacked extension doesn't update itself. Once a day CueDeck checks this repository's latest release; when a newer version exists, the side panel shows one line, "CueDeck 1.4.1 is out · Download", with a **How to update** list:
+
+1. Download the zip and unzip it.
+2. Replace the CueDeck extension folder with the unzipped one, in the same place.
+3. Open `chrome://extensions` and press **Reload** on CueDeck. Cards and settings stay.
+
+Close the line to hide it until the next version. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed; the tag must match the version in `extension/manifest.json`.
 
 ## iPhone app
 
-`ios/` holds a native iPhone app (`cd ios && xcodegen`, then build the CueDeck scheme with your own team). It studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: add the same GitHub token (Gists: read and write) under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
+`ios/` holds a native iPhone app (`cd ios && xcodegen`, then build the CueDeck scheme with your own team). It studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: connect the same GitHub account under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
+
+**Sign in with a code.** When this copy has a GitHub OAuth client id, **Phone & sync** shows **Sign in with GitHub**: CueDeck shows an 8-character code and opens github.com/login/device, where you type it and approve. CueDeck gets access to your gists only. The client id is set by the maintainer in `extension/lib/config.js` (and `ios/App/Config.swift`): create an OAuth app under github.com/settings/developers with Device Flow enabled; no client secret is needed. Without a client id, or under **Advanced**, you paste a fine-grained token (Gists: read and write) instead.
+
+**Phone decks in Chrome.** Decks made on the iPhone appear in the Library under **On your iPhone**, read-only. From there you can export them to Anki or the quiz games, or **Move to library** to make them normal Chrome sets that keep their cards' review progress.
+
+**Editing on iPhone.** Long-press a card in the app to edit or delete it. Changes to decks made in Chrome are sent through the sync file and applied by Chrome on its next sync.
 
 ## iPhone and iPad (Safari)
 
@@ -63,15 +79,17 @@ Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways
 
 ### Other features
 
-- **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, Z), a card browser and 30-day activity. Progress syncs with the iPhone through Phone & sync.
+- **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, Z), a card browser and 30-day activity. At the end of a session a **Today** summary shows cards done, time spent, the count for each rating and when the next card is due. Progress syncs with the iPhone through Phone & sync.
 - **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range. Scanned PDFs without a text layer can't be read in Chrome; the iPhone app reads them with on-device text recognition.
-- **Quiz games.** Export ⌄ → Quiz games: **Kahoot** (.xlsx), **Blooket** (.csv), **Gimkit** (.csv) and **Quizlet** (copy and paste). Each question gets three wrong answers, written by your AI service or picked from the deck's other answers, with a preview before you download.
+- **Quiz games.** Export ⌄ → Quiz games: **Kahoot** (.xlsx), **Blooket** (.csv), **Gimkit** (.csv) and **Quizlet** (copy and paste). Each question gets three wrong answers, written by your AI service or picked from the deck's other answers, with a preview before you download. The Quizlet button copies the text and opens quizlet.com/create-set; after a Kahoot, Blooket or Gimkit download, a link opens that site's import page.
 
 - **Any length.** Long transcripts are split into sections at natural pauses, processed in parallel, and checked for duplicates across sections. A 31-hour YouTube transcript (10,853 lines) loaded in testing.
 - **Live mode.** Makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
 - **Card tools.** Each card has a time link that jumps the video to that moment. Its ⋯ menu can capture the video frame as an image, record an audio clip, rewrite the card (simpler, harder, split, fix, cloze, reverse, add an example), duplicate it or delete it. **Cmd/Ctrl+Shift+C** turns selected text into a cloze.
 - **Review.** A quick quiz mode inside the panel, before you send cards to Anki.
 - **Card checks.** Cards that break the flashcard rules get a short note with a one-click fix: long answers, yes/no questions, lists to recite, cards that say "in the video", clozes that hide most of the sentence.
+- **Rebuild cards.** Library row menu → **Rebuild cards** makes a set's cards again from its saved transcript with the current prompts and checks. Old and new are shown side by side and nothing changes until you press **Keep new**; cards that cover the same idea keep their review progress. When more than half of a set's cards break the rules, the Fix banner links here.
+- **Math with built-in AI.** On a math video with Chrome's built-in AI, **Make cards** first offers a free Gemini key, which writes much better math cards, or continuing with built-in AI. It asks once per set.
 - **Quiz while you watch.** With Live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
 - **Study notes.** Export a printable page of the video's cards, by section, with key terms, diagrams and links back to each moment. **Test yourself** hides the answers until you click them.
 - **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.

@@ -12,6 +12,7 @@ import {
 } from '../lib/reviews.js';
 import { h, icon, plural } from './dom.js';
 import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './render.js';
+import { answerTime, sessionSummary } from './summary.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -297,7 +298,7 @@ async function startStudy(target) {
   session = {
     target, decks, answered: 0, started: Date.now(), tally: { 1: 0, 2: 0, 3: 0, 4: 0 }, lastRatings: [],
     card: null, shown: false, hintOpen: false, busy: false, back: target === 'all' ? '#' : '#deck=' + encodeURIComponent(target),
-    total0: 0,
+    total0: 0, activeMs: 0, lastAt: Date.now(),
   };
   const p0 = planFor(decks);
   session.total0 = p0.counts.new + p0.counts.learn + p0.counts.review;
@@ -387,7 +388,6 @@ function drawDone() {
   const s = session;
   const now = Date.now();
   s.el.answer.replaceChildren();
-  const mins = Math.max(1, Math.round((now - s.started) / 60_000));
   const later = s.plan.later[0];
   let next = null;
   if (later) {
@@ -396,18 +396,35 @@ function drawDone() {
   } else {
     next = nextDueLine(s.decks, now);
   }
-  const t = s.tally;
-  const body = h('div', { class: 'column fade done' },
+  const back = h('div', { class: 'done-actions' },
+    h('button', { class: 'btn primary', type: 'button', onclick: leaveStudy }, s.target === 'all' ? 'Back to decks' : 'Back to deck', h('kbd', { class: 'on-accent' }, 'Enter')));
+  if (!s.answered) {
+    s.el.stage.replaceChildren(h('div', { class: 'column fade done' },
+      h('div', { class: 'done-mark' }, icon('check', 22)),
+      h('h2', {}, 'Nothing to study right now'),
+      h('p', { class: 'muted' }, 'There are no cards due in this deck right now.'),
+      next ? h('p', { class: 'muted small' }, next) : null,
+      back));
+    drawCounts();
+    main.focus({ preventScroll: true });
+    return;
+  }
+  // The "Today" summary: this session's answers, time and ratings, today's total, and what's next.
+  const sum = sessionSummary({ answered: s.answered, tally: s.tally, activeMs: s.activeMs, todayAnswers: app.history[dayKey(now)] || 0 });
+  const fig = (value, label) => h('div', { class: 'sum-cell' }, h('b', { class: 'num' }, value), h('span', {}, label));
+  const counts = { 1: sum.again, 2: sum.hard, 3: sum.good, 4: sum.easy };
+  const body = h('div', { class: 'column fade done', role: 'region', 'aria-label': 'Today' },
     h('div', { class: 'done-mark' }, icon('check', 22)),
-    h('h2', {}, s.answered ? 'Done for now' : 'Nothing to study right now'),
-    h('p', { class: 'muted' }, s.answered
-      ? `You answered ${plural(s.answered, 'card')} in ${plural(mins, 'minute')}.`
-      : 'There are no cards due in this deck right now.'),
-    s.answered ? h('div', { class: 'tally' },
-      RATINGS.map((g) => h('div', { class: `tl r${g}` }, h('b', { class: 'num' }, t[g]), h('span', {}, RATING_TITLES[g])))) : null,
-    next ? h('p', { class: 'muted small' }, next) : null,
-    h('div', { class: 'done-actions' },
-      h('button', { class: 'btn primary', type: 'button', onclick: leaveStudy }, s.target === 'all' ? 'Back to decks' : 'Back to deck', h('kbd', { class: 'on-accent' }, 'Enter'))));
+    h('h2', {}, 'Done for now'),
+    h('p', { class: 'muted' }, sum.today > sum.cards ? `${plural(sum.today, 'answer')} today in all.` : 'Here is today\'s session.'),
+    h('div', { class: 'summary' },
+      fig(sum.cards, sum.cards === 1 ? 'Card done' : 'Cards done'),
+      fig(sum.time, 'Time spent'),
+      fig(sum.recall === null ? '—' : `${sum.recall}%`, 'Remembered')),
+    h('div', { class: 'tally', role: 'group', 'aria-label': 'Answers by rating' },
+      RATINGS.map((g) => h('div', { class: `tl r${g}` }, h('b', { class: 'num' }, counts[g]), h('span', {}, RATING_TITLES[g])))),
+    h('p', { class: 'next-due small' + (next ? '' : ' muted') }, next || 'No cards are scheduled yet.'),
+    back);
   s.el.stage.replaceChildren(body);
   drawCounts();
   main.focus({ preventScroll: true });
@@ -440,6 +457,8 @@ async function answer(g) {
     app.history = await getHistory();
     s.answered += 1;
     s.tally[g] += 1;
+    s.activeMs += answerTime(s.lastAt, now);
+    s.lastAt = now;
     s.lastRatings.push(g);
   } finally {
     s.busy = false;

@@ -1,0 +1,52 @@
+# On a version tag (v1.4.1), zip extension/ and publish it as a GitHub release. Installs loaded
+# unpacked check releases/latest once a day and offer the zip (extension/sidepanel/update-notice.js).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches extension/manifest.json
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest="$(jq -r .version extension/manifest.json)"
+          echo "Tag: $tag  manifest.json: $manifest"
+          if [ "$tag" != "$manifest" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match extension/manifest.json version $manifest"
+            exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run the unit tests
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      - name: Zip extension/
+        run: |
+          zip -r -X "cuedeck-extension-${{ steps.version.outputs.version }}.zip" extension -x '*.DS_Store'
+          unzip -l "cuedeck-extension-${{ steps.version.outputs.version }}.zip" | tail -1
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "cuedeck-extension-${{ steps.version.outputs.version }}.zip" \
+            --title "CueDeck ${{ steps.version.outputs.version }}" \
+            --generate-notes \
+            --verify-tag

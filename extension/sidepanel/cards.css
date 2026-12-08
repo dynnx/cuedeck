@@ -210,3 +210,15 @@ math[display="block"] { display: block math; margin: 8px auto; text-align: cente
 /* ---------- "Add the board from the video" offer ---------- */
 .frames-offer { display: flex; flex-direction: column; gap: 8px; }
 .frames-offer .row { display: flex; align-items: center; gap: 12px; }
+
+/* Update notice (update-notice.js): one quiet line at the top of the panel. */
+.update-notice { border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); padding: 6px 6px 6px 12px; font-size: 12.5px; }
+.update-notice .un-line { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.update-notice .un-text { flex: 1; min-width: 0; color: var(--text); }
+.update-notice .un-sep { color: var(--text3); }
+.update-notice .un-close { width: 24px; height: 24px; flex: none; color: var(--text3); }
+.update-notice .un-how { margin: 2px 0 2px; }
+.update-notice .un-how > summary { cursor: pointer; color: var(--text2); font-size: 12px; width: max-content; }
+.update-notice .un-how > summary:hover { color: var(--text); }
+.update-notice .un-how ol { margin: 6px 6px 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; color: var(--text2); font-size: 12px; line-height: 1.45; }
+.update-notice code { font-size: 11.5px; background: var(--bg3); padding: 0 4px; border-radius: 4px; }

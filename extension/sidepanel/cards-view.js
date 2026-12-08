@@ -207,11 +207,13 @@ function exportMenu(app, anchor) {
 // ---------------- quiz games ----------------
 // Multiple-choice questions for classroom games, written in each tool's own import template
 // (lib/exporters.js), and term/definition text for Quizlet's Import box.
+// `url` is where each site's import starts: Quizlet opens it right after copying; the file tools
+// offer it once the download is saved.
 const QUIZ_TOOLS = {
-  quizlet: { name: 'Quizlet', mc: false, howto: 'In Quizlet: Create → Flashcard set → Import, paste, then Import.', url: 'https://quizlet.com/create-set' },
-  kahoot: { name: 'Kahoot', ext: 'xlsx', mc: true, limits: KAHOOT_LIMITS, times: KAHOOT_TIME_LIMITS, howto: 'In Kahoot: Create → Add → Import → Import spreadsheet, then upload the file.' },
-  blooket: { name: 'Blooket', ext: 'csv', mc: true, times: [5, 10, 20, 30, 45, 60, 90, 120, 180, 240, 300], howto: 'In Blooket: create a set, choose Spreadsheet Import on the edit page, then upload the file.' },
-  gimkit: { name: 'Gimkit', ext: 'csv', mc: true, howto: 'In Gimkit: New Kit → Import from Spreadsheet → Upload File.' },
+  quizlet: { name: 'Quizlet', mc: false, howto: 'In Quizlet: Import, paste, then Import.', url: 'https://quizlet.com/create-set' },
+  kahoot: { name: 'Kahoot', ext: 'xlsx', mc: true, limits: KAHOOT_LIMITS, times: KAHOOT_TIME_LIMITS, howto: 'In Kahoot: Create → Add → Import → Import spreadsheet, then upload the file.', url: 'https://create.kahoot.it/creator' },
+  blooket: { name: 'Blooket', ext: 'csv', mc: true, times: [5, 10, 20, 30, 45, 60, 90, 120, 180, 240, 300], howto: 'In Blooket: create a set, choose Spreadsheet Import on the edit page, then upload the file.', url: 'https://dashboard.blooket.com/create' },
+  gimkit: { name: 'Gimkit', ext: 'csv', mc: true, howto: 'In Gimkit: New Kit → Import from Spreadsheet → Upload File.', url: 'https://www.gimkit.com/creative' },
 };
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const quizPrefs = { time: 20, source: null }; // remembered while the panel is open
@@ -256,7 +258,7 @@ function quizDialog(app, toolId) {
     preview.replaceChildren(...items.slice(0, 2).map((it) => previewItem(it, tool)));
     if (!n) preview.append(h('p', { class: 'small muted' }, 'No card can be turned into a question.'));
     go.disabled = !n;
-    go.replaceChildren(tool.ext ? icon('download', 15) : icon('copy', 15), h('span', {}, tool.ext ? `Download .${tool.ext}` : 'Copy for Quizlet'));
+    go.replaceChildren(tool.ext ? icon('download', 15) : icon('copy', 15), h('span', {}, tool.ext ? `Download .${tool.ext}` : 'Copy and open Quizlet'));
   }
 
   async function fetchAi() {
@@ -295,14 +297,15 @@ function quizDialog(app, toolId) {
       if (toolId === 'quizlet') {
         await navigator.clipboard.writeText(toQuizletText(items));
         close();
-        toast(`Copied ${plural(n, 'card')}. ${tool.howto}`, { kind: 'ok', timeout: 10000, action: { label: 'Open Quizlet', run: () => openUrl(tool.url) } });
+        openUrl(tool.url);
+        toast(`Copied ${plural(n, 'card')}. ${tool.howto}`, { kind: 'ok', timeout: 10000 });
         return;
       }
       if (toolId === 'kahoot') download(`${name} (Kahoot).xlsx`, new Blob([await toKahootXlsx(items, { JSZip: window.JSZip, timeLimit: time })], { type: XLSX_MIME }));
       else if (toolId === 'blooket') download(`${name} (Blooket).csv`, toBlooketCsv(items, { timeLimit: time }), 'text/csv');
       else download(`${name} (Gimkit).csv`, toGimkitCsv(items), 'text/csv');
       close();
-      toast(`Saved ${plural(n, 'question')}. ${tool.howto}`, { kind: 'ok', timeout: 10000 });
+      toast(`Saved ${plural(n, 'question')}. ${tool.howto}`, { kind: 'ok', timeout: 12000, action: { label: `Open ${tool.name}`, run: () => openUrl(tool.url) } });
     } catch (e) {
       toast('Export failed: ' + errorText(e), { kind: 'error', timeout: 8000 });
     }
@@ -328,7 +331,7 @@ function quizDialog(app, toolId) {
     h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Preview'), preview),
     tool.mc ? null : h('p', { class: 'small muted' }, tool.howto),
     h('div', { class: 'row end' },
-      tool.url ? h('button', { class: 'link small', style: 'margin-right: auto; display: inline-flex; align-items: center; gap: 4px;', onclick: () => openUrl(tool.url) }, 'Open Quizlet', icon('external', 12)) : null,
+      h('button', { class: 'link small', style: 'margin-right: auto; display: inline-flex; align-items: center; gap: 4px;', onclick: () => openUrl(tool.url) }, `Open ${tool.name}`, icon('external', 12)),
       h('button', { class: 'btn', onclick: () => close() }, 'Cancel'),
       go));
   const backdrop = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === backdrop) close(); } }, dialog);
@@ -452,8 +455,11 @@ function fixOffer(app) {
     app.saveSetSoon();
     app.render();
   } }, `Fix ${flagged.length} cards`);
+  // Most of the deck failing points at the generation, not single cards: offer a fresh build.
+  const rebuild = flagged.length * 2 > set.cards.length && typeof app.rebuild === 'function'
+    ? h('button', { class: 'link small', onclick: () => app.rebuild?.(set.id) }, 'Rebuild all cards instead') : null;
   const note = h('div', { class: 'note frames-offer', role: 'region', 'aria-label': 'Card checks' }, text,
-    h('div', { class: 'row' }, fix,
+    h('div', { class: 'row' }, fix, rebuild,
       h('button', { class: 'link small muted', onclick: () => { set.fixOffer = 'dismissed'; app.saveSetSoon(); note.remove(); } }, 'Not now')));
   return note;
 }

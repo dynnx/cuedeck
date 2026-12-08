@@ -247,7 +247,13 @@ body.studying .topbar { justify-content: space-between; }
 .done-mark { width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--good); color: var(--good); display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; }
 .done h2 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
 .done p { margin: 6px auto 0; max-width: 460px; }
-.tally { display: inline-grid; grid-template-columns: repeat(4, 76px); margin: 24px auto 6px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 420px; margin: 24px auto 0; }
+.sum-cell { display: flex; flex-direction: column; gap: 2px; padding: 2px 8px; }
+.sum-cell + .sum-cell { border-left: 1px solid var(--border); }
+.sum-cell b { font-size: 22px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
+.sum-cell span { font-size: 12px; color: var(--text2); font-weight: 500; }
+.next-due { margin-top: 14px !important; }
+.tally { display: inline-grid; grid-template-columns: repeat(4, 76px); margin: 20px auto 6px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .tl { display: flex; flex-direction: column; gap: 1px; padding: 10px 0; }
 .tl + .tl { border-left: 1px solid var(--border); }
 .tl b { font-size: 20px; font-weight: 650; }

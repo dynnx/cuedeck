@@ -10,6 +10,8 @@ import { status as ankiStatus, ANKICONNECT_CODE } from '../lib/anki-connect.js';
 import { MODES, CARD_TYPES } from '../lib/prompts.js';
 import { DEFAULTS } from '../lib/settings.js';
 import { syncNow, TOKEN_URL } from '../lib/sync.js';
+import { GITHUB_CLIENT_ID } from '../lib/config.js';
+import { signInWithCode, VERIFY_URL } from '../lib/github-auth.js';
 
 // Load the shared stylesheet once, next to this file.
 if (!document.querySelector('link[data-cds]')) {
@@ -417,7 +419,7 @@ function syncStatusLine(ctx) {
     btn.disabled = busy || !token;
     sub.replaceChildren();
     if (busy) { dot.className = 'dot warn'; title.textContent = 'Syncing…'; sub.hidden = true; return; }
-    if (!token) { dot.className = 'dot'; title.textContent = 'Not connected'; sub.textContent = 'Paste a GitHub token below to sync.'; sub.hidden = false; return; }
+    if (!token) { dot.className = 'dot'; title.textContent = 'Not connected'; sub.textContent = GITHUB_CLIENT_ID ? 'Sign in with GitHub below to sync.' : 'Paste a GitHub token below to sync.'; sub.hidden = false; return; }
     if (st.lastError && (st.lastErrorAt || 0) >= (st.last || 0)) {
       dot.className = 'dot bad'; title.textContent = 'Sync failed'; sub.textContent = st.lastError; sub.hidden = false; return;
     }
@@ -440,15 +442,109 @@ function syncStatusLine(ctx) {
   return el;
 }
 
+/** Store a GitHub token where sync reads it (settings.sync.token), then sync once. */
+function saveToken(ctx, v, { signedIn = false } = {}) {
+  return ctx.save((x) => { x.sync = { ...(x.sync || DEFAULTS.sync), token: v }; }, { rerender: true })
+    .then(() => {
+      ctx.toast(signedIn ? 'Signed in to GitHub. Syncing…' : v ? 'Token saved. Syncing…' : 'Token removed.');
+      if (v) syncNow().then(() => ctx.toast('Synced.', { kind: 'ok' })).catch((e) => ctx.toast(errorText(e), { kind: 'error', timeout: 8000 }));
+    });
+}
+
+// "Sign in with GitHub" (device flow, lib/github-auth.js). The flow lives at module level so a
+// re-render of the settings (another page saving, the panel switching tabs) shows the same code
+// instead of starting over. Only shown when lib/config.js has a client id.
+let flow = null; // { phase: 'starting' | 'code' | 'error', code, uri, error, ctrl, paint }
+
+function startSignIn(ctx, paint) {
+  flow?.ctrl.abort();
+  const f = { phase: 'starting', code: '', uri: VERIFY_URL, error: '', ctrl: new AbortController(), paint };
+  flow = f;
+  const repaint = () => f.paint?.();
+  signInWithCode({
+    clientId: GITHUB_CLIENT_ID, signal: f.ctrl.signal,
+    onCode: ({ userCode, verificationUri }) => {
+      f.phase = 'code'; f.code = userCode; f.uri = verificationUri || VERIFY_URL;
+      repaint();
+      // Copy the code for pasting on GitHub (best effort: needs the click's user activation), and
+      // open the page in a tab.
+      navigator.clipboard?.writeText(userCode).then(() => { f.copied = true; repaint(); }).catch(() => {});
+      openTab(f.uri);
+    },
+  }).then((token) => {
+    if (flow !== f) return;
+    flow = null;
+    return saveToken(ctx, token, { signedIn: true });
+  }).catch((e) => {
+    if (flow !== f) return;
+    if (e?.code === 'cancelled') { flow = null; repaint(); return; }
+    f.phase = 'error'; f.error = errorText(e);
+    repaint();
+  });
+  repaint();
+}
+
+function openTab(url) {
+  if (globalThis.chrome?.tabs?.create) chrome.tabs.create({ url }).catch?.(() => window.open(url, '_blank', 'noopener'));
+  else window.open(url, '_blank', 'noopener');
+}
+
+function signInBlock(ctx) {
+  const el = h('div', { class: 'gh-signin' });
+  const paint = () => {
+    if (!el.isConnected && el._seen) return; // a newer render took over
+    const f = flow;
+    el.replaceChildren();
+    if (!f) {
+      const has = !!ctx.settings.sync?.token;
+      el.append(row(ctx, has ? 'GitHub account' : 'Connect GitHub',
+        h('button', { class: 'btn' + (has ? '' : ' primary'), type: 'button', onclick: () => startSignIn(ctx, paint) }, has ? 'Sign in again' : 'Sign in with GitHub'),
+        { sub: has ? 'Signed in. Sign in again to use another account.' : 'GitHub shows a page where you type a short code. CueDeck gets access to your gists only.' }));
+      return;
+    }
+    if (f.phase === 'starting') {
+      el.append(h('div', { class: 'status' }, h('span', { class: 'dot warn' }), h('div', { class: 'st-text' }, h('div', { class: 'st-title' }, 'Asking GitHub for a code…')),
+        h('button', { class: 'btn', type: 'button', onclick: () => f.ctrl.abort() }, 'Cancel')));
+      return;
+    }
+    if (f.phase === 'error') {
+      el.append(h('div', { class: 'status' }, h('span', { class: 'dot bad' }),
+        h('div', { class: 'st-text' }, h('div', { class: 'st-title' }, 'Sign-in didn\'t finish'), h('div', { class: 'st-sub' }, f.error)),
+        h('button', { class: 'btn', type: 'button', onclick: () => startSignIn(ctx, paint) }, 'Try again'),
+        h('button', { class: 'btn icon-only', type: 'button', title: 'Close', 'aria-label': 'Close', onclick: () => { flow = null; paint(); } }, icon('x'))));
+      return;
+    }
+    const copy = h('button', { class: 'btn', type: 'button', onclick: () => navigator.clipboard.writeText(f.code)
+      .then(() => { f.copied = true; ctx.toast('Code copied.', { kind: 'ok' }); paint(); })
+      .catch(() => ctx.toast('Couldn\'t copy. Type the code instead.', { kind: 'error' })) }, icon('copy', 14), f.copied ? 'Copied' : 'Copy');
+    el.append(h('div', { class: 'gh-code', role: 'group', 'aria-label': 'GitHub sign-in code' },
+      h('div', { class: 'gh-code-label' }, 'Enter this code on GitHub'),
+      h('div', { class: 'gh-code-value', 'aria-live': 'polite' }, f.code),
+      h('div', { class: 'gh-code-actions' }, copy,
+        h('button', { class: 'btn', type: 'button', onclick: () => openTab(f.uri) }, icon('external', 14), 'Open github.com/login/device')),
+      h('div', { class: 'status' }, h('span', { class: 'dot warn' }),
+        h('div', { class: 'st-text' }, h('div', { class: 'st-sub' }, 'Waiting for you to approve on GitHub. This page updates by itself.')),
+        h('button', { class: 'btn', type: 'button', onclick: () => f.ctrl.abort() }, 'Cancel'))));
+  };
+  if (flow) flow.paint = paint; // the newest render shows the running flow
+  requestAnimationFrame(() => { el._seen = true; });
+  paint();
+  return el;
+}
+
 export function syncSection(ctx) {
   const y = ctx.settings.sync || DEFAULTS.sync;
+  const tokenRow = row(ctx, 'GitHub token', secret(ctx, y.token, (v) => saveToken(ctx, v), 'github_pat_…'),
+    { wide: true, sub: h('span', {}, 'The same token as Subling\'s sync works. To make one: ', ext(TOKEN_URL, 'new fine-grained token'), ', Account permissions → Gists: Read and write. Enter the same token in the iPhone app.') });
+  // With a client id, signing in with a code is the main way; the pasted token stays under Advanced.
+  const connect = GITHUB_CLIENT_ID
+    ? [signInBlock(ctx), h('details', { class: 'adv' }, h('summary', {}, 'Advanced: paste a token instead'), tokenRow)]
+    : [tokenRow];
   const c = card(heading(ctx, 'Phone & sync'),
     h('p', { class: 'hint' }, 'The CueDeck app for iPhone studies these decks, with spaced repetition and no Anki needed. They travel through a private gist in your own GitHub account; your study progress comes back the same way.'),
     syncStatusLine(ctx),
     h('div', { class: 'sep' }),
-    row(ctx, 'GitHub token', secret(ctx, y.token, (v) => ctx.save((x) => { x.sync = { ...(x.sync || DEFAULTS.sync), token: v }; }, { rerender: true })
-      .then(() => { ctx.toast(v ? 'Token saved. Syncing…' : 'Token removed.'); if (v) syncNow().then(() => ctx.toast('Synced.', { kind: 'ok' })).catch((e) => ctx.toast(errorText(e), { kind: 'error', timeout: 8000 })); }), 'github_pat_…'),
-    { wide: true, sub: h('span', {}, 'The same token as Subling\'s sync works. To make one: ', ext(TOKEN_URL, 'new fine-grained token'), ', Account permissions → Gists: Read and write. Enter the same token in the iPhone app.') }),
+    ...connect,
     switchRow(ctx, 'Sync automatically', y.auto !== false, (v) => ctx.save((x) => { x.sync = { ...(x.sync || DEFAULTS.sync), auto: v }; }),
       'When the panel opens and a few seconds after cards change.'));
   return [c];

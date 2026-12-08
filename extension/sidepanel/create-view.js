@@ -210,7 +210,7 @@ function onboarding(app) {
 }
 
 // The Gemini key step: a line with the free-key link and a key box with Save. Used by the first
-// run steps and by the math note above "Make cards". onSave(key) stores it.
+// run steps and by the math note shown before "Make cards" runs. onSave(key) stores it.
 function geminiSetup(app, onSave) {
   const keyInput = h('input', { type: 'password', class: 'grow', placeholder: 'Paste a Gemini API key', autocomplete: 'off', spellcheck: false, value: app.settings.providers.gemini.apiKey || '', 'aria-label': 'Gemini API key' });
   const saveKey = () => {
@@ -232,21 +232,51 @@ function effectiveMode(app) {
   return runMode(app.settings.gen, { meta: { title: src.title || app.source?.title, channel: src.channel || app.source?.channel, lang: app.transcript?.lang }, segs: app.transcript?.segs || [] });
 }
 
-// Chrome's on-device model and math: one quiet note, with a way to switch to Gemini in place.
-function mathNote(app) {
-  if (app.settings.provider !== 'builtin' || app.mathNoteHidden) return null;
-  const note = h('div', { class: 'note stack tight' });
+// Chrome's on-device model and math. Weak models are the root of most bad math cards, so when a
+// math source is about to go to built-in AI, "Make cards" first asks once: switch to a free Gemini
+// key, or continue with built-in AI. The answer is remembered per set (or per source before the
+// set exists), so it doesn't ask again for the same deck.
+const NUDGE_KEY = 'geminiNudge';
+let nudgeSeen = null; // { [key]: timestamp }, loaded from chrome.storage.local
+function nudgeKey(app) {
+  const src = app.set?.source || app.source || {};
+  return app.set?.id || src.url || src.videoId || src.title || '';
+}
+async function loadNudgeSeen() {
+  if (nudgeSeen) return nudgeSeen;
+  try { nudgeSeen = (await chrome.storage.local.get(NUDGE_KEY))[NUDGE_KEY] || {}; } catch { nudgeSeen = {}; }
+  return nudgeSeen;
+}
+async function rememberNudge(app) {
+  const seen = await loadNudgeSeen();
+  const now = Date.now();
+  for (const k of [nudgeKey(app), app.source?.url].filter(Boolean)) seen[k] = now;
+  // Keep the map small: forget answers older than a year.
+  for (const [k, t] of Object.entries(seen)) if (now - t > 365 * 864e5) delete seen[k];
+  try { await chrome.storage.local.set({ [NUDGE_KEY]: seen }); } catch { /* best effort */ }
+}
+async function needsNudge(app, using) {
+  if (using !== 'math' || app.settings.provider !== 'builtin') return false;
+  const seen = await loadNudgeSeen();
+  return ![nudgeKey(app), app.source?.url].some((k) => k && seen[k]);
+}
+
+/** The pre-generation note. onContinue() starts generation with built-in AI. */
+function mathNudge(app, onContinue) {
+  const note = h('div', { class: 'note stack tight', role: 'region', 'aria-label': 'Better math cards' });
   const g = app.settings.providers.gemini;
-  const useGemini = (mutate) => app.updateSettings((x) => { x.provider = 'gemini'; mutate?.(x); }, { rerender: true });
+  const useGemini = (mutate) => rememberNudge(app).then(() => app.updateSettings((x) => { x.provider = 'gemini'; mutate?.(x); }, { rerender: true }));
   const setup = h('div', { class: 'stack tight', hidden: true },
-    ...geminiSetup(app, (key) => useGemini((x) => { x.providers.gemini.apiKey = key; }).then(() => toast('Gemini key saved. Cards are now written by Gemini.', { kind: 'ok' }))));
+    ...geminiSetup(app, (key) => useGemini((x) => { x.providers.gemini.apiKey = key; }).then(() => toast('Gemini key saved. Cards are now written by Gemini.', { kind: 'ok' }))),
+    h('button', { class: 'link small', style: { alignSelf: 'flex-start' }, onclick: () => app.go('settings') }, 'Open Settings instead'));
+  const cont = h('button', { class: 'btn small', onclick: () => { rememberNudge(app); note.remove(); onContinue(); } }, 'Continue with built-in AI');
   note.append(
-    h('div', { class: 'small' }, 'Chrome\'s built-in model often gets math wrong and can\'t draw graphs. A free Gemini key from Google AI Studio writes much better math cards.'),
+    h('div', { class: 'small' }, h('b', {}, 'This looks like math. '), 'Chrome\'s built-in model often gets math wrong and can\'t draw graphs. A free Gemini key from Google AI Studio writes much better math cards.'),
     h('div', { class: 'row wrap' },
       g.apiKey
-        ? h('button', { class: 'btn small', onclick: () => useGemini() }, 'Use Gemini')
-        : h('button', { class: 'btn small', onclick: (e) => { setup.hidden = false; e.currentTarget.hidden = true; setup.querySelector('input')?.focus(); } }, 'Set up Gemini'),
-      h('button', { class: 'link small', onclick: () => { app.mathNoteHidden = true; note.remove(); } }, 'Not now')),
+        ? h('button', { class: 'btn small primary', onclick: () => useGemini().then(() => toast('Cards are now written by Gemini.', { kind: 'ok' })) }, 'Use Gemini')
+        : h('button', { class: 'btn small primary', onclick: (e) => { setup.hidden = false; e.currentTarget.hidden = true; setup.querySelector('input')?.focus(); } }, 'Use Gemini'),
+      cont),
     setup);
   return note;
 }
@@ -601,9 +631,14 @@ function finishGenerateCard(app, card, { using, pdf }) {
     card.append(h('div', { class: 'stack tight genbox' }, bar, h('div', { class: 'row between' }, label,
       h('button', { class: 'btn small', onclick: () => app.cancelGenerate() }, 'Cancel'))));
   } else {
-    const note = using === 'math' ? mathNote(app) : null;
-    if (note) card.append(note);
-    card.append(h('button', { class: 'btn primary big', onclick: () => app.generate() }, icon('cards'), 'Make cards'));
+    const make = h('button', { class: 'btn primary big', onclick: async () => {
+      if (!(await needsNudge(app, using))) { app.generate(); return; }
+      make.hidden = true;
+      const note = mathNudge(app, () => { make.hidden = false; app.generate(); });
+      make.before(note);
+      note.querySelector('button')?.focus();
+    } }, icon('cards'), 'Make cards');
+    card.append(make);
   }
 
   // Live
