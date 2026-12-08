@@ -6,11 +6,15 @@
 // merges its library and reviews in, and writes back only when something changed, carrying any key
 // it doesn't know through untouched.
 //
+// `edits` are card changes made on the iPhone to decks a browser owns: a browser applies the ones
+// for its own sets (newer than the set) during the merge and drops the keys it has seen.
+//
 // The pure parts (buildDeck, buildLocalDoc, mergeDocs) have no browser dependencies and are
 // unit-tested; the gist client takes an injectable fetch.
 import { renderVisual, cardVisual } from './visuals.js';
 import { fillTemplate, cleanDeckName } from './util.js';
 import { DEFAULTS } from './settings.js';
+import { phoneDecksFrom, PHONE_DECKS_KEY } from './phone-decks.js';
 
 export const FORMAT = 'cuedeck-sync';
 export const VERSION = 1;
@@ -128,11 +132,70 @@ export function stable(v) {
   return JSON.stringify(v ?? null);
 }
 
+const EDIT_FIELDS = ['front', 'back', 'hint', 'extra'];
+
+/** The deck and card an `edits` entry is about (its own fields, else the "<deckId>/<cardId>" key). */
+export function editTarget(key, e) {
+  const i = String(key).indexOf('/');
+  return { deck: e?.deck || (i > 0 ? key.slice(0, i) : ''), card: e?.card || (i > 0 ? key.slice(i + 1) : '') };
+}
+
+/**
+ * Apply the iPhone's card edits (`edits` in the file, docs/SYNC.md) to the library.
+ * An entry counts when its deck is in the library and it is newer than the set; an older one
+ * loses to the browser's version. Either way its key is dropped from the file. Entries for decks
+ * this browser doesn't have stay for another browser; entries older than 30 days go.
+ * Returns { sets, changed, drop, applied, setIds }: `sets` is the library with edited sets
+ * replaced (stamped `now`), `changed` the edited sets, `drop` the keys to remove from the file,
+ * `applied` how many cards changed.
+ */
+export function applyEdits(sets, edits, now = Date.now()) {
+  const list = sets || [];
+  const out = { sets: list, changed: [], drop: [], applied: 0, setIds: [] };
+  if (!edits || typeof edits !== 'object') return out;
+  const byId = new Map(list.filter((s) => s?.id).map((s) => [s.id, s]));
+  const work = new Map(); // set id → edited copy
+  const entries = Object.entries(edits).filter(([, e]) => e && typeof e === 'object')
+    .sort((a, b) => (a[1].updated || 0) - (b[1].updated || 0));
+  for (const [key, e] of entries) {
+    const { deck, card } = editTarget(key, e);
+    const updated = +e.updated || 0;
+    if (updated && now - updated > KEEP_TOMBSTONES) { out.drop.push(key); continue; }
+    const set = byId.get(deck);
+    if (!set) continue; // another browser's deck, or one made on the phone
+    out.drop.push(key);
+    if (updated <= (set.updatedAt || set.createdAt || 0)) continue; // the browser changed it later
+    const copy = work.get(deck) || { ...set, cards: [...(set.cards || [])] };
+    const i = copy.cards.findIndex((c) => c?.id === card);
+    if (i < 0) continue; // already deleted here
+    if (e.deleted) {
+      copy.cards.splice(i, 1);
+    } else {
+      const c = { ...copy.cards[i] };
+      let diff = false;
+      for (const k of EDIT_FIELDS) {
+        if (typeof e[k] !== 'string' || e[k] === (c[k] ?? '')) continue;
+        c[k] = e[k];
+        diff = true;
+      }
+      if (!diff) continue;
+      copy.cards[i] = c;
+    }
+    work.set(deck, copy);
+    out.applied++;
+  }
+  for (const s of work.values()) s.updatedAt = now;
+  out.changed = [...work.values()];
+  out.setIds = out.changed.map((s) => s.id);
+  if (work.size) out.sets = list.map((s) => work.get(s?.id) || s);
+  return out;
+}
+
 /**
  * Merge the browser's doc into the remote one. Returns { doc, changed }; changed is true when the
  * result differs from remote (ignoring `updated`), i.e. when it needs writing.
  */
-export function mergeDocs(local, remote, now = Date.now()) {
+export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = {}) {
   local = local || emptyDoc();
   const base = remote && typeof remote === 'object' && remote.format === FORMAT ? remote : null;
   const doc = { ...(base || {}) };
@@ -155,6 +218,17 @@ export function mergeDocs(local, remote, now = Date.now()) {
     if (!reviews[k] || (r?.updated || 0) > (reviews[k]?.updated || 0)) reviews[k] = r;
   }
   doc.reviews = reviews;
+
+  // iPhone edits: keys this browser has seen go, as do entries older than 30 days.
+  if (base?.edits && typeof base.edits === 'object') {
+    const drop = new Set(dropEdits);
+    const edits = {};
+    for (const [k, e] of Object.entries(base.edits)) {
+      if (drop.has(k) || (e?.updated && e.updated < cutoff)) continue;
+      edits[k] = e;
+    }
+    doc.edits = edits;
+  }
 
   if (local.design && (!base?.design || (local.designUpdated || 0) > (base.designUpdated || 0))) {
     doc.design = local.design;
@@ -305,6 +379,17 @@ async function defaultSets() {
   const { getAllSets } = await import('./db.js');
   return getAllSets();
 }
+// Saves a set changed by an iPhone edit. Outside an extension page (tests) there is no library.
+async function defaultSave(set) {
+  if (typeof indexedDB === 'undefined') return;
+  const { putSet } = await import('./db.js');
+  await putSet(set, { keepTime: true, silent: true });
+}
+// The phone's decks, kept for the Library's "On your iPhone" section.
+async function defaultPhoneStore(decks) {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  await chrome.storage.local.set({ [PHONE_DECKS_KEY]: decks });
+}
 
 const hashDesign = (d) => stable(d || {});
 
@@ -320,25 +405,13 @@ export function syncNow(deps = {}) {
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, storage = defaultStorage, reviews: reviewStore } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore } = {}) {
   settings = settings || await defaultSettings();
   const token = (settings.sync?.token || '').trim();
   const state = { ...(await storage.get()) };
   if (!token) throw new SyncError('Add a GitHub token first.', { noToken: true });
   try {
     sets = sets || await defaultSets();
-
-    // The card look travels with the decks; it's "changed" when it differs from what we last sent.
-    const dh = hashDesign(settings.design);
-    if (state.designHash !== dh) { state.designHash = dh; state.designUpdated = now; }
-    const tombstones = {};
-    for (const [id, ts] of Object.entries(state.tombstones || {})) if (now - ts <= KEEP_TOMBSTONES) tombstones[id] = ts;
-    state.tombstones = tombstones;
-    const local = buildLocalDoc(sets, { template: settings.anki?.deck, tombstones, design: settings.design, designUpdated: state.designUpdated || 0, now });
-    // Reviews: this browser's study progress joins the phone's; per card the newer one wins.
-    const store = reviewStore === undefined ? await defaultReviews() : reviewStore;
-    const mine = store ? await store.get() : {};
-    if (store) local.reviews = mine;
 
     let gistId = state.gistId, url = state.gistUrl, remote = null, fileThere = false;
     if (gistId) {
@@ -359,7 +432,24 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
       }
     }
 
-    const { doc, changed } = mergeDocs(local, remote, now);
+    // Card edits made on the iPhone: applied to the library before it is turned into decks.
+    const ed = applyEdits(sets, remote?.edits, now);
+    for (const s of ed.changed) await save(s);
+    sets = ed.sets;
+
+    // The card look travels with the decks; it's "changed" when it differs from what we last sent.
+    const dh = hashDesign(settings.design);
+    if (state.designHash !== dh) { state.designHash = dh; state.designUpdated = now; }
+    const tombstones = {};
+    for (const [id, ts] of Object.entries(state.tombstones || {})) if (now - ts <= KEEP_TOMBSTONES) tombstones[id] = ts;
+    state.tombstones = tombstones;
+    const local = buildLocalDoc(sets, { template: settings.anki?.deck, tombstones, design: settings.design, designUpdated: state.designUpdated || 0, now });
+    // Reviews: this browser's study progress joins the phone's; per card the newer one wins.
+    const store = reviewStore === undefined ? await defaultReviews() : reviewStore;
+    const mine = store ? await store.get() : {};
+    if (store) local.reviews = mine;
+
+    const { doc, changed } = mergeDocs(local, remote, now, { dropEdits: ed.drop });
     if (store && stable(doc.reviews || {}) !== stable(mine)) await store.set(doc.reviews || {});
     if (!gistId) {
       const c = await createGist(fetchFn, token, fitFile(doc));
@@ -368,11 +458,14 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
       await writeFile(fetchFn, token, gistId, fitFile(doc));
     }
 
+    await Promise.resolve(phoneStore(phoneDecksFrom(doc))).catch(() => {});
     const live = Object.values(doc.decks).filter((d) => !d.deleted);
     const next = {
       ...state, gistId, gistUrl: url, last: now, lastError: '', wrote: changed || !fileThere,
       decks: live.length, cards: live.reduce((n, d) => n + (d.cards?.length || 0), 0),
     };
+    // The side panel shows "N cards edited on your iPhone" when this changes.
+    if (ed.applied) next.lastEdited = { n: ed.applied, at: now, sets: ed.setIds };
     await storage.set(next);
     return next;
   } catch (e) {

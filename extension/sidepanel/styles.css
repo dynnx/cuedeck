@@ -308,3 +308,37 @@ body.drop-pdf::after { content: "Drop the PDF to make cards from it"; position: 
 .tpage { font-size: 12px; font-weight: 600; color: var(--text2); padding: 8px 6px 2px; font-variant-numeric: tabular-nums; }
 .tpage:first-child { padding-top: 2px; }
 .tpara.thead .ttext { font-weight: 600; }
+
+/* ---------- update notice slot (sidepanel/update-notice.js) ---------- */
+.notice-slot { flex: none; }
+.notice-slot:empty { display: none; }
+
+/* ---------- menus: a quiet group title ---------- */
+.menu-head { padding: 6px 9px 3px; font-size: 12px; font-weight: 600; color: var(--text2); }
+
+/* ---------- Library: decks on the iPhone ---------- */
+.phone-head { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
+.phone-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.phone-decks .librow:nth-child(2) { border-top: 0; }
+
+/* ---------- rebuild: old and new side by side ---------- */
+.rebuild { position: fixed; inset: 0; z-index: 35; background: var(--bg); display: flex; flex-direction: column; }
+.rb-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.rb-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rb-titles h2 { margin: 0; font-size: 15px; }
+.rb-deck { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-body { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+.rb-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
+.rb-summary { margin: 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.rb-summary b { font-weight: 600; }
+.rb-cols, .rb-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rb-cols { font-size: 12px; font-weight: 600; color: var(--text2); padding: 0 2px; }
+.rb-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); }
+.rb-row { padding: 8px 10px; border-top: 1px solid var(--border); }
+.rb-row:first-child { border-top: 0; }
+.rb-cell { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; line-height: 1.4; }
+.rb-cell.empty { color: var(--text3); font-size: 12px; font-style: italic; justify-content: center; }
+.rb-front { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rb-back { color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rb-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.rb-kept { display: inline-flex; align-items: center; gap: 2px; color: var(--good); }

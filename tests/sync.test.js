@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  buildDeck, buildLocalDoc, mergeDocs, defaultDeckName, syncNow, findGist, readGist, fitFile,
+  buildDeck, buildLocalDoc, mergeDocs, defaultDeckName, syncNow, findGist, readGist, fitFile, applyEdits, editTarget,
   FILE, SUBLING_FILE, FORMAT, IMAGE_MAX, KEEP_TOMBSTONES, SyncError,
 } from '../extension/lib/sync.js';
 import { DEFAULTS } from '../extension/lib/settings.js';
@@ -329,4 +329,100 @@ test('without a review store (tests, background) sync leaves reviews as they are
   const gh = fakeGitHub({ gists: [gist('g', { [FILE]: { content: JSON.stringify(remote) } })] });
   await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage: memStorage(), reviews: null });
   assert.deepEqual(JSON.parse(gh.gists[0].files[FILE].content).reviews, remote.reviews);
+});
+
+// ------------------------------------------------------------------ iPhone edits (1.4)
+
+const edit = (deck, card, updated, fields) => ({ [`${deck}/${card}`]: { deck, card, updated, ...fields } });
+
+test('edits: a newer edit changes the card, a delete removes it, an older one loses to the browser', () => {
+  const set = sampleSet({ updatedAt: NOW - 5000 });
+  const edits = {
+    ...edit('set-1', 'c1', NOW - 1000, { back: 'A, fixed on the phone', hint: 'h' }),
+    ...edit('set-1', 'c2', NOW - 900, { deleted: true }),
+    ...edit('set-1', 'c4', NOW - 9000, { front: 'stale' }),
+    ...edit('other', 'x1', NOW - 1000, { front: 'not mine' }),
+    ...edit('gone', 'x2', NOW - 31 * DAY, { front: 'old' }),
+    ...edit('set-1', 'missing', NOW - 800, { front: 'already deleted here' }),
+  };
+  const r = applyEdits([set], edits, NOW);
+  assert.equal(r.applied, 2);
+  assert.deepEqual(r.setIds, ['set-1']);
+  const s = r.sets[0];
+  assert.notEqual(s, set, 'the input set is not changed');
+  assert.equal(set.cards.length, 4);
+  assert.equal(s.updatedAt, NOW);
+  assert.deepEqual(s.cards.map((c) => c.id), ['c1', 'c3', 'c4']);
+  assert.equal(s.cards[0].back, 'A, fixed on the phone');
+  assert.equal(s.cards[0].hint, 'h');
+  assert.equal(s.cards[0].front, 'Q?', 'fields the edit lacks stay');
+  assert.equal(s.cards[2].front, 'Broken diagram?', 'the browser changed the set after this edit');
+  assert.deepEqual(r.drop.sort(), ['gone/x2', 'set-1/c1', 'set-1/c2', 'set-1/c4', 'set-1/missing'].sort());
+  assert.ok(!r.drop.includes('other/x1'), 'another browser\'s deck keeps its edit');
+  assert.deepEqual(editTarget('d/c-1', {}), { deck: 'd', card: 'c-1' });
+  assert.equal(applyEdits([set], undefined, NOW).applied, 0);
+});
+
+test('merge: seen edits are dropped, others and unknown top-level keys are kept', () => {
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: {}, reviews: {}, future: { x: 1 },
+    edits: { ...edit('a', '1', NOW - 10, { front: 'f' }), ...edit('b', '2', NOW - 10, { front: 'g' }), ...edit('c', '3', NOW - 40 * DAY, { front: 'old' }) } };
+  const { doc, changed } = mergeDocs(buildLocalDoc([], { now: NOW }), remote, NOW, { dropEdits: ['a/1'] });
+  assert.ok(changed);
+  assert.deepEqual(Object.keys(doc.edits), ['b/2']);
+  assert.deepEqual(doc.future, { x: 1 });
+  // Nothing to drop and nothing old: no write.
+  const calm = { ...remote, edits: edit('b', '2', NOW - 10, { front: 'g' }) };
+  assert.equal(mergeDocs(buildLocalDoc([], { now: NOW }), calm, NOW).changed, false);
+});
+
+test('sync applies the phone\'s edits, saves the set, drops the keys and says how many', async () => {
+  const set = sampleSet({ updatedAt: NOW - DAY });
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: { 'set-1': buildDeck(set) }, reviews: {}, future: 'kept',
+    edits: { ...edit('set-1', 'c1', NOW - 1000, { front: 'Q, fixed?' }), ...edit('ios-x', 'ios-x-1', NOW - 1000, { front: 'n/a' }) } };
+  const gh = fakeGitHub({ gists: [gist('g', { [FILE]: { content: JSON.stringify(remote) } })] });
+  const saved = [];
+  const storage = memStorage();
+  const st = await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [set], storage, reviews: null, save: async (s) => saved.push(s) });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].cards[0].front, 'Q, fixed?');
+  assert.equal(saved[0].updatedAt, NOW);
+  const doc = JSON.parse(gh.gists[0].files[FILE].content);
+  assert.equal(doc.decks['set-1'].cards[0].front, 'Q, fixed?');
+  assert.equal(doc.decks['set-1'].updated, NOW);
+  assert.deepEqual(Object.keys(doc.edits), ['ios-x/ios-x-1']);
+  assert.equal(doc.future, 'kept');
+  assert.deepEqual(st.lastEdited, { n: 1, at: NOW, sets: ['set-1'] });
+  assert.deepEqual(storage.state.lastEdited, st.lastEdited);
+});
+
+test('sync keeps the phone\'s decks for the Library, and moving one writes its tombstone with the new set', async () => {
+  const { deckToSet } = await import('../extension/lib/phone-decks.js');
+  const phone = { id: 'ios-abc', title: 'Calculus notes', deck: 'CueDeck::Calculus notes', origin: 'iphone', updated: NOW - DAY,
+    source: { title: 'Calculus notes', url: '', videoId: '', channel: '', kind: 'pdf' },
+    cards: [{ id: 'ios-abc-1', type: 'basic', front: 'd/dx x²?', back: '2x', hint: '', extra: '', context: '', t: null, tags: [], page: 3 }] };
+  const review = { state: 2, step: 0, due: NOW + DAY, s: 3, d: 5, reps: 2, lapses: 0, last: NOW - DAY, updated: NOW - DAY };
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: { 'ios-abc': phone, 'ios-old': { id: 'ios-old', updated: NOW - DAY, deleted: true } }, reviews: { 'ios-abc-1|0': review } };
+  const gh = fakeGitHub({ gists: [gist('g', { [FILE]: { content: JSON.stringify(remote) } })] });
+  let kept = null;
+  const storage = memStorage();
+  await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [], storage, reviews: null, phoneStore: async (d) => { kept = d; } });
+  assert.deepEqual(kept.map((d) => d.id), ['ios-abc']);
+
+  // Move to library: the set is mv-<id>, the cards keep their ids, the ios- id gets a tombstone.
+  const moved = { ...deckToSet(kept[0], NOW + 10), updatedAt: NOW + 10 };
+  assert.equal(moved.id, 'mv-ios-abc');
+  assert.deepEqual(moved.cards.map((c) => c.id), ['ios-abc-1']);
+  assert.equal(moved.cards[0].page, 3);
+  assert.equal(moved.source.kind, 'pdf');
+  assert.equal(moved.deckName, 'CueDeck::Calculus notes');
+  assert.equal(moved.transcript, undefined);
+  await storage.set({ ...storage.state, tombstones: { 'ios-abc': NOW + 10 } });
+  await syncNow({ fetch: gh.fetch, now: NOW + 20, settings: settings(), sets: [moved], storage, reviews: null, phoneStore: async (d) => { kept = d; } });
+  const doc = JSON.parse(gh.gists[0].files[FILE].content);
+  assert.deepEqual(doc.decks['ios-abc'], { id: 'ios-abc', updated: NOW + 10, deleted: true });
+  assert.deepEqual(doc.decks['mv-ios-abc'].cards.map((c) => c.id), ['ios-abc-1']);
+  assert.deepEqual(doc.reviews['ios-abc-1|0'], review, 'progress still matches the card');
+  assert.deepEqual(kept, [], 'the Library no longer lists it under the iPhone');
+  // A phone that writes its old deck again (same updated) loses to the newer tombstone.
+  assert.equal(mergeDocs(buildLocalDoc([moved], { tombstones: { 'ios-abc': NOW + 10 }, now: NOW + 30 }), { ...doc, decks: { ...doc.decks, 'ios-abc': phone } }, NOW + 30).doc.decks['ios-abc'].deleted, true);
 });

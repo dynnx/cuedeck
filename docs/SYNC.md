@@ -45,6 +45,11 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
     },
     "<deletedSetId>": { "id": "…", "updated": 1765100000000, "deleted": true }   // tombstone
   },
+  "edits": {                         // card changes made on the iPhone to browser decks (see below)
+    "<deckId>/<cardId>": { "deck": "<deckId>", "card": "<cardId>", "updated": 1765100000000,
+                           "front": "html", "back": "html", "hint": "html", "extra": "html",   // only the fields changed
+                           "deleted": true }                                                  // or a delete
+  },
   "reviews": {
     "<cardId>|<ord>": {
       "state": 0,                    // 0 new, 1 learning, 2 review, 3 relearning
@@ -66,7 +71,8 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
 
 ## Who writes what
 
-- **Browsers** own `decks` and `design`. The iPhone app never changes them.
+- **Browsers** own `decks` and `design`. The iPhone app never changes a browser's deck entry; it
+  suggests card changes under `edits` instead, and the browser that has the deck applies them.
 - **Study progress** (`reviews`) is written by the iPhone app and by a browser's study page
   (`extension/study/`, same FSRS scheduler and the same review shape, `extension/lib/fsrs.js` is a
   port of `Scheduler.swift`). Every side merges per key and keeps the newer `updated`; a browser
@@ -81,7 +87,32 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
   another browser) are kept as they are.
 - `reviews`: per key, the larger `updated` wins. Entries whose deck is gone may be dropped.
 - `design`: the one with the larger `designUpdated`.
+- `edits`: per key, the newer `updated` wins (the phone's side). A browser drops the keys it has
+  applied or overruled (below) and entries older than 30 days; it leaves every other key alone.
 - `updated`: the max of both.
+- **Unknown top-level keys** are kept as they are by both sides, so an older app never deletes what a
+  newer one added (`edits` reached 1.3 browsers this way).
+
+## Card edits from the iPhone (`edits`)
+
+The phone can fix or delete a card in a deck that a browser owns. It doesn't touch the deck entry:
+it writes one entry per card under `edits`, keyed `"<deckId>/<cardId>"`, with only the fields that
+changed (`front`, `back`, `hint`, `extra`) or `"deleted": true`, and `updated` (ms). Per key the
+newer `updated` wins. The phone keeps unsent edits until a write succeeds and shows its pending and
+file edits over the browser deck straight away. Phone-made `ios-` decks are edited in place instead
+(a new deck entry with a newer `updated`).
+
+A browser, on each sync (`applyEdits` in `extension/lib/sync.js`), before it builds its decks:
+
+- An entry whose deck is in its library and whose `updated` is newer than the set's `updatedAt` is
+  applied: the fields are set on the card, or the card is removed. The set is saved with
+  `updatedAt` = the time of the sync, so its deck entry goes out with the edit in the same write.
+- An entry older than the set loses: the browser's version wins.
+- Either way the key is dropped from `edits` in the file it writes. A card that is already gone is
+  dropped silently.
+- Entries for decks it doesn't have (another browser's) stay. Entries older than 30 days are dropped.
+- When any card changed, the side panel shows "N cards edited on your iPhone"
+  (`syncState.lastEdited = { n, at, sets }`).
 
 ## Decks made on the iPhone
 
@@ -111,7 +142,16 @@ the one exception to "browsers own `decks`": the phone owns these entries, and o
 - Deleting a phone deck on the phone writes `{ "id", "updated", "deleted": true }`; tombstones
   older than 30 days are dropped, as for browser decks. Browser decks can't be deleted on the phone.
 - Browsers carry `ios-` decks through untouched: `mergeDocs` keeps decks that exist only on the
-  remote, and a browser never writes a tombstone for an id that isn't in its library.
+  remote. After each sync a browser keeps the live `ios-` decks in
+  `chrome.storage.local.syncPhoneDecks`, and its Library lists them read-only under
+  **On your iPhone**, with Export (Anki, quiz games).
+- **Move to library** is the one case where a browser writes a tombstone for an `ios-` id. The deck
+  becomes a library set with id `mv-<old id>` (key `moved:<old id>`, no transcript); its cards keep
+  their ids (`ios-…-n`), so reviews keyed `cardId|ord` still match. The tombstone
+  `{ id: "ios-…", updated, deleted: true }` is stored before the new set, so the next sync writes
+  both in the same file. A newer tombstone wins over the phone's entry, and the phone then removes
+  the deck from its own `phone-decks.json` too. Otherwise a browser never writes a tombstone for an
+  id that isn't in its library.
 
 ## Limits
 

@@ -14,6 +14,7 @@ import { renderCards, appendCardNodes } from './cards-view.js';
 import { renderLibrary } from './library-view.js';
 import { openReview } from './review.js';
 import { renderSettings } from './settings-view.js';
+import { openRebuild } from './rebuild-view.js';
 
 const app = {
   settings: null,
@@ -615,6 +616,7 @@ app.range = () => {
 
 app.generate = async (range = app.range(), { quiet = false, gen: genOverride } = {}) => {
   if (app.gen) return;
+  if (app.rebuilding) { if (!quiet) toast('A deck is being rebuilt. Wait for it to finish, then make cards.', { kind: 'error' }); return; }
   if (!app.transcript?.segs?.length) { toast('No transcript yet.', { kind: 'error' }); return; }
   const settings = genOverride ? { ...app.settings, gen: { ...app.settings.gen, ...genOverride } } : app.settings;
   const abort = new AbortController();
@@ -662,6 +664,10 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
     app.render();
   }
 };
+
+// Rebuild a set's cards from its saved transcript (docs/PLAN-1.4-easier.md, item 1). The Library
+// row menu and the Cards view's Fix banner call this.
+app.rebuild = (setId) => openRebuild(app, setId || app.set?.id);
 
 async function quizNow(cards) {
   const st = await app.videoOp('state').catch(() => null);
@@ -899,7 +905,9 @@ app.render = () => {
   if (!app.settings) return;
   applyTheme();
   if (!root.firstChild) {
-    root.append(header(), h('nav', { id: 'tabs', class: 'tabs', 'aria-label': 'Views' }), h('main', { id: 'view', class: 'view' }));
+    const notice = h('div', { id: 'notice', class: 'notice-slot' });
+    root.append(header(), notice, h('nav', { id: 'tabs', class: 'tabs', 'aria-label': 'Views' }), h('main', { id: 'view', class: 'view' }));
+    mountUpdateNotice(notice);
   }
   app.renderTabs();
   const view = document.getElementById('view');
@@ -917,6 +925,28 @@ app.render = () => {
 document.addEventListener('focusout', () => setTimeout(() => {
   if (app._deferred && !document.activeElement?.isContentEditable) { app._deferred = false; app.render(); }
 }, 50));
+
+// "CueDeck 1.4.1 is out" (sidepanel/update-notice.js). The panel works without the module.
+async function mountUpdateNotice(slot) {
+  const mod = await import('./update-notice.js').catch(() => null);
+  try {
+    const el = await mod?.updateNotice?.(app);
+    if (el instanceof Node) slot.replaceChildren(el);
+  } catch (e) { console.warn('CueDeck update notice:', e); }
+}
+
+// Card edits from the iPhone, applied by a sync (lib/sync.js applyEdits) in any extension page.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !changes.syncState) return;
+  const now = changes.syncState.newValue?.lastEdited, before = changes.syncState.oldValue?.lastEdited;
+  if (!now?.n || now.at === before?.at) return;
+  if (app.set && (now.sets || []).includes(app.set.id) && !app.gen) {
+    const fresh = await getSet(app.set.id).catch(() => null);
+    if (fresh && app.set?.id === fresh.id) app.set = fresh;
+  }
+  toast(`${now.n} card${now.n === 1 ? '' : 's'} edited on your iPhone.`, { kind: 'ok' });
+  app.render();
+});
 
 // Light refresh: progress bars, clocks. Views register updaters in app.soft.
 app.soft = new Set();

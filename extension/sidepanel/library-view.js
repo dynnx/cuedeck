@@ -2,6 +2,8 @@ import { h, icon, menu, toast, confirmDialog, download, errorText } from './ui.j
 import { listSets, deleteSet, getSet, putSet } from '../lib/db.js';
 import { toJson, safeFileName } from '../lib/exporters.js';
 import { uid } from '../lib/util.js';
+import { mergeImport, replaceQuestion } from '../lib/import-merge.js';
+import { loadPhoneDecks, phoneSection } from './phone-decks-view.js';
 
 export function renderLibrary(app) {
   const wrap = h('div', { class: 'stack' });
@@ -15,9 +17,10 @@ export function renderLibrary(app) {
       h('button', { class: 'btn sm', title: 'Import a CueDeck backup (.json)', onclick: () => importJson(app) }, icon('upload', 14), 'Import')),
     h('p', { class: 'small muted' }, 'Every video you make cards from is kept here with its transcript, on this computer.'),
     searchBox), list);
-  listSets().then((sets) => {
+  Promise.all([listSets(), loadPhoneDecks().catch(() => [])]).then(([sets, phone]) => {
     const cards = sets.reduce((n, s) => n + (s.count || 0), 0);
     count.textContent = sets.length ? `${sets.length} deck${sets.length === 1 ? '' : 's'} · ${cards.toLocaleString()} card${cards === 1 ? '' : 's'}` : '';
+    let phoneBox = phoneSection(app, phone);
     if (!sets.length) {
       searchBox.hidden = true;
       list.replaceWith(h('section', { class: 'card empty' },
@@ -25,12 +28,15 @@ export function renderLibrary(app) {
         h('h2', {}, 'No decks yet'),
         h('p', { class: 'muted' }, 'Cards you make from a video are kept here.'),
         h('div', { class: 'row center' }, h('button', { class: 'btn primary', onclick: () => app.go('create') }, 'Make cards'))));
+      if (phoneBox) wrap.append(phoneBox);
       return;
     }
+    if (phoneBox) wrap.append(phoneBox);
     const draw = () => {
       const q = search.value.toLowerCase();
       const shown = sets.filter((s) => !q || `${s.title} ${s.channel} ${s.deckName}`.toLowerCase().includes(q));
       list.replaceChildren(...(shown.length ? shown.map((s) => row(app, s)) : [h('div', { class: 'lib-empty' }, 'No decks match.')]));
+      if (phoneBox) { const next = phoneSection(app, phone, q); phoneBox.replaceWith(next); phoneBox = next; }
     };
     search.oninput = draw;
     draw();
@@ -52,6 +58,7 @@ function row(app, s) {
         h('span', {}, n === 1 ? 'card' : 'cards'))),
     h('button', { class: 'icon-btn', title: 'More', 'aria-label': 'More for this deck', onclick: (e) => menu(e.currentTarget, [
       s.url ? { label: 'Open video', icon: 'external', run: () => chrome.tabs.create({ url: s.url }) } : null,
+      { label: 'Rebuild cards', icon: 'refresh', hint: s.hasTranscript ? null : 'no transcript', run: () => app.rebuild(s.id) },
       { label: 'Download backup (.json)', icon: 'download', run: async () => { const full = await getSet(s.id); download(safeFileName(s.title) + '.json', toJson(full), 'application/json'); } },
       '-',
       { label: 'Delete', icon: 'trash', danger: true, run: async () => {
@@ -67,14 +74,29 @@ function hostOf(u) {
   try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
+// A file whose id is already in the library merges into that set (lib/import-merge.js): the
+// transcript and other stored fields stay, the cards come from the file. Undo puts the set back.
 function importJson(app) {
   const input = h('input', { type: 'file', accept: '.json,application/json' });
   input.onchange = async () => {
     try {
       const data = JSON.parse(await input.files[0].text());
-      if (!Array.isArray(data.cards)) throw new Error('Not a CueDeck backup.');
-      await putSet({ ...data, id: data.id || uid(), key: data.key || 'import:' + uid(), createdAt: data.createdAt || Date.now() });
-      toast('Imported.', { kind: 'ok' });
+      if (!data || !Array.isArray(data.cards)) throw new Error('Not a CueDeck backup.');
+      const stored = data.id ? await getSet(data.id).catch(() => null) : null;
+      const question = replaceQuestion(stored, data);
+      if (question && !(await confirmDialog(question, { ok: 'Replace' }))) return;
+      const merged = mergeImport(stored, data, { uid });
+      await putSet(merged);
+      if (app.set?.id === merged.id) app.set = await getSet(merged.id);
+      const n = merged.cards.length;
+      toast(stored ? `Replaced with ${n} card${n === 1 ? '' : 's'} from the file.` : `Imported ${n} card${n === 1 ? '' : 's'}.`, {
+        kind: 'ok', timeout: stored ? 8000 : 4000,
+        action: stored ? { label: 'Undo', run: async () => {
+          await putSet(stored);
+          if (app.set?.id === stored.id) app.set = await getSet(stored.id);
+          app.render();
+        } } : null,
+      });
       app.render();
     } catch (e) {
       toast(errorText(e), { kind: 'error' });

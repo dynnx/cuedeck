@@ -47,11 +47,20 @@ async function tombstone(id, add) {
   await chrome.storage.local.set({ syncState: { ...syncState, tombstones: t } });
 }
 
-export async function putSet(set) {
-  const r = await tx('readwrite', (s) => reqP(s.put({ ...set, updatedAt: Date.now() })));
+// keepTime: store set.updatedAt as given (sync applying iPhone edits stamps its own time).
+// silent: don't tell the change listeners (sync saving what it is about to write anyway).
+export async function putSet(set, { keepTime = false, silent = false } = {}) {
+  const r = await tx('readwrite', (s) => reqP(s.put({ ...set, updatedAt: keepTime && set.updatedAt ? set.updatedAt : Date.now() })));
   await tombstone(set.id, false).catch(() => {});
-  changed('put', set.id);
+  if (!silent) changed('put', set.id);
   return r;
+}
+
+// Move a phone deck to the library (docs/PLAN-1.4-easier.md, Contracts): the tombstone for its
+// `ios-` id is stored before the new set, so the next sync writes both at once.
+export async function moveToLibrary(set, phoneId) {
+  await tombstone(phoneId, true).catch(() => {});
+  return putSet(set);
 }
 export const getSet = (id) => tx('readonly', (s) => reqP(s.get(id)));
 export const getAllSets = () => tx('readonly', (s) => reqP(s.getAll()));
@@ -69,7 +78,7 @@ export async function listSets() {
   return all
     .map((x) => ({
       id: x.id, key: x.key, title: x.source?.title, channel: x.source?.channel, url: x.source?.url,
-      kind: x.source?.kind, count: x.cards?.length || 0, exported: (x.cards || []).filter((c) => c.exported).length,
+      kind: x.source?.kind, hasTranscript: !!x.transcript?.segs?.length, origin: x.origin, count: x.cards?.length || 0, exported: (x.cards || []).filter((c) => c.exported).length,
       createdAt: x.createdAt, updatedAt: x.updatedAt, deckName: x.deckName,
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
