@@ -13,8 +13,8 @@ packages:
     path: Core
 settings:
   base:
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 2VR5L58D7U
@@ -25,13 +25,36 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - Resources
+      # temml.min.js (LaTeX → MathML for JavaScriptCore) is a resource, never a compiled source.
+      - path: App/Resources
+        buildPhase: resources
     dependencies:
       - package: CueDeckCore
       - target: CueDeckExtension
         embed: true
+    # Opening a PDF shared to the app ("Open in CueDeck" from Files, Safari or Mail): the file is
+    # copied in, never edited in place. The rest of Info.plist is generated (INFOPLIST_KEY_*).
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.dynnx.cuedeck
+        # FoundationModels is iOS 26+; the app runs on iOS 17, so link it weakly.
+        OTHER_LDFLAGS: -weak_framework FoundationModels
+        INFOPLIST_KEY_NSCameraUsageDescription: CueDeck uses the camera to scan pages of notes to make cards from.
         PRODUCT_NAME: CueDeck
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

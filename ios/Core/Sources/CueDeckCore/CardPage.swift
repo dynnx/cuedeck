@@ -39,8 +39,12 @@ public enum CardPage {
     public enum Side { case front, back }
 
     /// `hint`: show the hint on the front (the app has a Hint button; with the button off it always shows).
-    public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false) -> String {
+    /// `math`: turns the card's text fields into display HTML (the app passes `MathRenderer.transform`,
+    /// LaTeX → MathML); the diagram, context and deck name never go through it.
+    public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false,
+                            math: ((String) -> String)? = nil) -> String {
         let c = sc.card
+        let m = math ?? { $0 }
         var body = ""
         let reversed = c.type == .reversed && sc.ord == 1
         let question: String
@@ -48,11 +52,11 @@ public enum CardPage {
         switch c.type {
         case .cloze:
             let n = sc.ord + 1
-            question = Cloze.render(c.front, n: n, reveal: false)
-            answer = Cloze.render(c.front, n: n, reveal: true)
+            question = m(Cloze.render(c.front, n: n, reveal: false))
+            answer = m(Cloze.render(c.front, n: n, reveal: true))
         case .basic, .reversed:
-            question = reversed ? c.back : c.front
-            answer = reversed ? c.front : c.back
+            question = m(reversed ? c.back : c.front)
+            answer = m(reversed ? c.front : c.back)
         }
 
         if design.showDeck, let deck {
@@ -61,15 +65,15 @@ public enum CardPage {
         if side == .front {
             body += "<div class=\"q\">\(question)</div>"
             if !c.hint.isEmpty && (hint || !design.hintButton) {
-                body += "<div class=\"hint\">\(c.hint)</div>"
+                body += "<div class=\"hint\">\(m(c.hint))</div>"
             }
         } else if c.type == .cloze {
             body += "<div class=\"q\">\(answer)</div>"
-            let more = [c.back, c.extra].filter { !$0.isEmpty }.joined(separator: "<br><br>")
+            let more = [c.back, c.extra].filter { !$0.isEmpty }.map(m).joined(separator: "<br><br>")
             if !more.isEmpty { body += "<div class=\"extra\">\(more)</div>" }
         } else {
             body += "<div class=\"q dim\">\(question)</div><hr><div class=\"a\">\(answer)</div>"
-            if !c.extra.isEmpty { body += "<div class=\"extra\">\(c.extra)</div>" }
+            if !c.extra.isEmpty { body += "<div class=\"extra\">\(m(c.extra))</div>" }
         }
         if side == .back {
             if !c.diagram.isEmpty { body += "<div class=\"diagram\">\(c.diagram)</div>" }
@@ -77,7 +81,9 @@ public enum CardPage {
             if design.context && !c.context.isEmpty {
                 body += "<blockquote class=\"context\"><div class=\"label\">From the video</div>\(esc(c.context))</blockquote>"
             }
-            if let deck, let link = momentURL(deck.source, t: c.t) {
+            if let deck, let from = sourceLine(deck.source, page: c.page) {
+                body += "<div class=\"source from\">\(esc(from))</div>"
+            } else if let deck, let link = momentURL(deck.source, t: c.t) {
                 let at = c.t.map { " at " + clock($0) } ?? ""
                 body += "<a class=\"source\" href=\"\(esc(link))\">\(esc(deck.source.title.isEmpty ? "Open the video" : deck.source.title))\(esc(at))</a>"
             }
@@ -88,7 +94,17 @@ public enum CardPage {
         return page(body, design: design, side: side)
     }
 
+    /// Plain-text source for decks made from a PDF: "From Calculus notes, p. 12". Nil for videos
+    /// and web pages, which get a link (`momentURL`).
+    public static func sourceLine(_ s: Source, page: Int?) -> String? {
+        guard s.kind == "pdf" else { return nil }
+        let title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = title.isEmpty ? "the PDF" : title
+        return page.map { "From \(name), p. \($0)" } ?? "From \(name)"
+    }
+
     public static func momentURL(_ s: Source, t: Double?) -> String? {
+        if s.kind == "pdf" { return nil }
         if !s.videoId.isEmpty {
             return "https://www.youtube.com/watch?v=\(s.videoId)" + (t.map { "&t=\(Int($0))s" } ?? "")
         }
@@ -148,11 +164,19 @@ public enum CardPage {
         .context .label { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
         a { color: var(--accent); }
         .source { display: inline-block; margin-top: 18px; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .source.from { display: block; font-weight: 500; color: var(--text2); }
         .tags { margin-top: 14px; font-size: 12px; color: var(--text2); }
         .tags span { display: inline-block; margin: 2px 3px; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
         table { border-collapse: collapse; margin: 10px auto; font-size: .9em; } td, th { border: 1px solid var(--line); padding: 4px 8px; }
         ul, ol { text-align: left; display: inline-block; margin: 6px 0; padding-left: 1.2em; }
         code, pre { font: 0.88em ui-monospace, Menlo, monospace; }
+        math { font-family: "STIX Two Math", math; font-size: 1.06em; color: inherit; }
+        math[display="block"] { display: block math; margin: .7em auto; text-align: center; overflow-x: auto; overflow-y: hidden; }
+        code.tex { overflow-wrap: anywhere; color: var(--text2); }
+        .extra ol { display: block; text-align: left; margin: 10px 0 0; padding-left: 1.7em; counter-reset: none; }
+        .extra ol li { margin: 0 0 .55em; padding-left: .25em; line-height: 1.5; color: var(--text); }
+        .extra ol li::marker { font-weight: 650; color: var(--text2); font-variant-numeric: tabular-nums; }
+        .extra ol li:last-child { margin-bottom: 0; }
         </style></head><body class="\(side == .front ? "front" : "back")">\(body)</body></html>
         """
     }

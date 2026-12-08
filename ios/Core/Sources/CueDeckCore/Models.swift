@@ -19,11 +19,14 @@ public struct Card: Identifiable, Hashable, Sendable {
     public let tags: [String]
     public let diagram: String
     public let image: String?
+    /// The PDF page the card comes from (decks made on the iPhone), else nil.
+    public let page: Int?
 
     public init(id: String, type: CardType, front: String, back: String = "", hint: String = "", extra: String = "",
-                context: String = "", t: Double? = nil, tags: [String] = [], diagram: String = "", image: String? = nil) {
+                context: String = "", t: Double? = nil, tags: [String] = [], diagram: String = "", image: String? = nil,
+                page: Int? = nil) {
         self.id = id; self.type = type; self.front = front; self.back = back; self.hint = hint; self.extra = extra
-        self.context = context; self.t = t; self.tags = tags; self.diagram = diagram; self.image = image
+        self.context = context; self.t = t; self.tags = tags; self.diagram = diagram; self.image = image; self.page = page
     }
 
     /// The cards this note makes, as in Anki: basic 1, both ways 2, cloze one per deletion number.
@@ -43,6 +46,12 @@ public struct Source: Hashable, Sendable {
     public let url: String
     public let videoId: String
     public let channel: String
+    /// "pdf" for decks made from a PDF on the iPhone; "" for videos and web pages.
+    public let kind: String
+
+    public init(title: String, url: String, videoId: String, channel: String, kind: String = "") {
+        self.title = title; self.url = url; self.videoId = videoId; self.channel = channel; self.kind = kind
+    }
 }
 
 public struct Deck: Identifiable, Hashable, Sendable {
@@ -52,6 +61,16 @@ public struct Deck: Identifiable, Hashable, Sendable {
     public let source: Source
     public let updated: Double
     public let cards: [Card]
+    /// "iphone" for decks made on the phone (id prefix `ios-`); "" for decks from a browser.
+    public let origin: String
+
+    public init(id: String, title: String, deckName: String, source: Source, updated: Double, cards: [Card], origin: String = "") {
+        self.id = id; self.title = title; self.deckName = deckName; self.source = source; self.updated = updated
+        self.cards = cards; self.origin = origin
+    }
+
+    /// Made on this or another iPhone: the phone owns it and may delete it.
+    public var isPhoneDeck: Bool { PhoneDecks.isPhoneId(id) }
 
     /// The last part of the Anki deck name ("CueDeck::Biology::Cells" → "Cells"), else the title.
     public var displayName: String {
@@ -121,7 +140,8 @@ public extension Card {
         let image = J.str(o["image"])
         self.init(id: id, type: type, front: front, back: back, hint: J.str(o["hint"]), extra: J.str(o["extra"]),
                   context: J.str(o["context"]), t: J.num(o["t"]), tags: (o["tags"] as? [Any])?.map(J.str).filter { !$0.isEmpty } ?? [],
-                  diagram: J.str(o["diagram"]), image: image.hasPrefix("data:image/") ? image : nil)
+                  diagram: J.str(o["diagram"]), image: image.hasPrefix("data:image/") ? image : nil,
+                  page: J.num(o["page"]).map { Int($0) }.flatMap { $0 > 0 ? $0 : nil })
     }
 }
 
@@ -139,8 +159,9 @@ public extension Deck {
         }
         self.init(id: id, title: J.str(o["title"]).isEmpty ? J.str(src["title"]) : J.str(o["title"]),
                   deckName: J.str(o["deck"]),
-                  source: Source(title: J.str(src["title"]), url: J.str(src["url"]), videoId: J.str(src["videoId"]), channel: J.str(src["channel"])),
-                  updated: J.num(o["updated"]) ?? 0, cards: cards)
+                  source: Source(title: J.str(src["title"]), url: J.str(src["url"]), videoId: J.str(src["videoId"]),
+                                 channel: J.str(src["channel"]), kind: J.str(src["kind"])),
+                  updated: J.num(o["updated"]) ?? 0, cards: cards, origin: J.str(o["origin"]))
     }
 }
 

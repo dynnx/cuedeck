@@ -1,5 +1,6 @@
 import SwiftUI
 import CueDeckCore
+import PencilKit
 
 struct StudyView: View {
     @Environment(AppModel.self) private var model
@@ -12,6 +13,8 @@ struct StudyView: View {
     @State private var answered = 0
     @State private var started = false
     @State private var feedback = 0
+    @State private var scratch = false
+    @State private var drawing = PKDrawing()
 
     private var decks: [Deck] {
         guard let ids = deckIds else { return model.decks }
@@ -23,9 +26,16 @@ struct StudyView: View {
             VStack(spacing: 0) {
                 if let card = current {
                     CardWebView(html: CardPage.html(card, side: revealed ? .back : .front,
-                                                    deck: model.deck(card.deckId), design: model.design, hint: showHint))
+                                                    deck: model.deck(card.deckId), design: model.design, hint: showHint,
+                                                    math: CardMath.transform))
                         .id(card.id)
                         .transition(.opacity)
+                        .overlay {
+                            if scratch {
+                                Scratchpad(drawing: $drawing) { scratch = false }
+                                    .transition(.opacity)
+                            }
+                        }
                     answerBar(card)
                 } else if started {
                     finished
@@ -38,6 +48,14 @@ struct StudyView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     if current != nil { CountsView(counts: model.counts(decks)) }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if current != nil {
+                        Button { withAnimation(.easeOut(duration: 0.15)) { scratch.toggle() } } label: {
+                            Label("Scratchpad", systemImage: "pencil.tip")
+                        }
+                        .help("Scratchpad")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
@@ -126,9 +144,15 @@ struct StudyView: View {
         advance()
     }
 
+    private func clearScratch() {
+        scratch = false
+        drawing = PKDrawing()
+    }
+
     private func advance() {
         revealed = false
         showHint = false
+        clearScratch()
         let plan = model.plan(decks)
         var next = StudyQueue.next(plan, answeredInSession: answered, now: nowMs())
         // Don't show the card just answered straight away if something else is waiting.
@@ -147,6 +171,7 @@ struct StudyView: View {
         let card = decks.flatMap(\.studyCards).first { $0.id == key }
         revealed = false
         showHint = false
+        clearScratch()
         current = card ?? current
     }
 

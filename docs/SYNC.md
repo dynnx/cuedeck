@@ -67,8 +67,10 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
 ## Who writes what
 
 - **Browsers** own `decks` and `design`. The iPhone app never changes them.
-- **The iPhone app** owns `reviews`. Browsers never change them, but must carry them through
-  untouched (read, merge, write back).
+- **Study progress** (`reviews`) is written by the iPhone app and by a browser's study page
+  (`extension/study/`, same FSRS scheduler and the same review shape, `extension/lib/fsrs.js` is a
+  port of `Scheduler.swift`). Every side merges per key and keeps the newer `updated`; a browser
+  without study progress carries the remote `reviews` through untouched.
 - Both sides: read the remote file, merge with local, write only if the merged result differs.
 
 ## Merge rules
@@ -80,6 +82,36 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
 - `reviews`: per key, the larger `updated` wins. Entries whose deck is gone may be dropped.
 - `design`: the one with the larger `designUpdated`.
 - `updated`: the max of both.
+
+## Decks made on the iPhone
+
+The iPhone app can make decks from a PDF (or scanned pages) and adds them to `decks` itself. This is
+the one exception to "browsers own `decks`": the phone owns these entries, and only these.
+
+- Ids start with `ios-` (`ios-<uuid>`); card ids are `<deckId>-<n>`.
+- Same shape as a browser's deck entry, plus `origin: "iphone"`:
+  ```jsonc
+  "ios-2e2b…": {
+    "id": "ios-2e2b…", "title": "Calculus I Lecture Notes", "deck": "CueDeck::Calculus I Lecture Notes",
+    "origin": "iphone",
+    "source": { "title": "Calculus I Lecture Notes", "url": "", "videoId": "", "channel": "", "kind": "pdf" },
+    "updated": 1796699624897,
+    "cards": [ { "id": "ios-2e2b…-1", "type": "basic" | "cloze", "front": "html", "back": "html",
+                 "hint": "html", "extra": "html", "context": "", "t": null, "tags": [], "page": 12 } ]
+  }
+  ```
+  `page` is the PDF page the card comes from (1-based). Apps show it as plain text
+  ("From Calculus I Lecture Notes, p. 12") where a video deck has its link; this applies to any deck
+  whose `source.kind` is `"pdf"`, browser-made ones included.
+- The phone keeps its decks in its own storage too, so they work with no token. On sync it merges
+  them with the `ios-` entries in the file (other iPhones' decks come in), per id the newer
+  `updated` wins and on a tie the tombstone wins, then writes the file. Browser entries are left
+  exactly as they are. Without a CueDeck file, the phone starts one (in Subling's gist if there is
+  one, else in a new secret gist) only when it has a deck to put there.
+- Deleting a phone deck on the phone writes `{ "id", "updated", "deleted": true }`; tombstones
+  older than 30 days are dropped, as for browser decks. Browser decks can't be deleted on the phone.
+- Browsers carry `ios-` decks through untouched: `mergeDocs` keeps decks that exist only on the
+  remote, and a browser never writes a tombstone for an id that isn't in its library.
 
 ## Limits
 

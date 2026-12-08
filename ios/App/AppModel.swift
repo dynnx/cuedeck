@@ -20,6 +20,10 @@ final class AppModel {
     /// Connected, but the gist has no CueDeck file yet.
     private(set) var gistHasNoDecks = false
     private(set) var hasToken = false
+    /// Decks made on this phone (and other iPhones, after a sync): `ios-` id → deck entry or tombstone.
+    private(set) var phoneDecks: [String: [String: Any]] = [:]
+    /// A PDF handed to the app ("Open in CueDeck"), waiting for the import screen.
+    var openedPDF: URL?
     /// Bumped once a minute so due counts move on their own.
     var tick = 0
 
@@ -49,9 +53,13 @@ final class AppModel {
 
     private var docURL: URL { dir.appendingPathComponent("sync.json") }
     private var progressURL: URL { dir.appendingPathComponent("progress.json") }
+    private var phoneURL: URL { dir.appendingPathComponent("phone-decks.json") }
 
     private func load() {
-        if let d = try? Data(contentsOf: docURL), let doc = try? SyncDoc(data: d) { apply(doc) }
+        if let d = try? Data(contentsOf: phoneURL), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            phoneDecks = o.compactMapValues { $0 as? [String: Any] }
+        }
+        if let d = try? Data(contentsOf: docURL), let doc = try? SyncDoc(data: d) { apply(doc) } else { apply(doc) }
         guard let d = try? Data(contentsOf: progressURL),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
         gistId = o["gistId"] as? String
@@ -71,9 +79,13 @@ final class AppModel {
         if let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: progressURL, options: .atomic) }
     }
 
+    private func savePhoneDecks() {
+        if let d = try? JSONSerialization.data(withJSONObject: phoneDecks) { try? d.write(to: phoneURL, options: .atomic) }
+    }
+
     private func apply(_ doc: SyncDoc) {
         self.doc = doc
-        decks = doc.decks
+        decks = PhoneDecks.visible(doc: doc, phone: phoneDecks)
         design = doc.design
         // Progress made on another device (or before a reinstall) comes back with the file.
         reviews = Merge.reviews(doc.reviews, reviews)
@@ -82,6 +94,33 @@ final class AppModel {
     // MARK: Studying
 
     func deck(_ id: String) -> Deck? { decks.first { $0.id == id } }
+
+    // MARK: Decks made on the phone
+
+    /// Saves a deck made from a PDF; it syncs with the others when a token is set.
+    @discardableResult
+    func addPhoneDeck(title: String, cards: [DraftCard]) -> String {
+        let id = PhoneDecks.newId()
+        phoneDecks[id] = PhoneDecks.entry(id: id, title: title, cards: cards, updated: nowMs())
+        savePhoneDecks()
+        apply(doc)
+        dirty = true
+        saveProgress()
+        Task { await sync() }
+        return id
+    }
+
+    /// Deletes a deck made on an iPhone (browser decks can't be deleted here). Writes a tombstone
+    /// so the deletion reaches the gist and other phones.
+    func deletePhoneDeck(_ id: String) {
+        guard PhoneDecks.isPhoneId(id) else { return }
+        phoneDecks[id] = PhoneDecks.tombstone(id: id, updated: nowMs())
+        savePhoneDecks()
+        apply(doc)
+        dirty = true
+        saveProgress()
+        Task { await sync() }
+    }
 
     func plan(_ subset: [Deck]) -> StudyQueue.Plan {
         _ = tick
@@ -149,11 +188,19 @@ final class AppModel {
     func sync() async {
         guard !syncing else { return }
         guard let token = Keychain.token else { syncError = nil; return }
+        // Testing: `-CueDeckNoSync YES` at launch keeps a simulator off the real gist.
+        if defaults.bool(forKey: "CueDeckNoSync") { return }
         syncing = true
         defer { syncing = false }
         do {
-            let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews, now: nowMs())
+            let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews,
+                                                phone: phoneDecks, now: nowMs())
             gistId = res.gistId
+            // Keep any deck made while the sync was running.
+            var phone = res.phone
+            for (k, v) in phoneDecks where phone[k] == nil || PhoneDecks.updated(v) > PhoneDecks.updated(phone[k]!) { phone[k] = v }
+            phoneDecks = phone
+            savePhoneDecks()
             if let doc = res.doc {
                 apply(doc)
                 reviews = res.reviews
@@ -161,6 +208,7 @@ final class AppModel {
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }
             } else {
                 gistHasNoDecks = true
+                apply(doc)
             }
             dirty = false
             lastSync = Date()

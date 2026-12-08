@@ -12,7 +12,7 @@ struct DeckView: View {
         if let deck = model.deck(deckId) {
             content(deck)
         } else {
-            ContentUnavailableView("Deck removed", systemImage: "trash", description: Text("This deck was deleted in the browser."))
+            ContentUnavailableView("Deck removed", systemImage: "trash", description: Text("This deck was deleted."))
         }
     }
 
@@ -42,7 +42,14 @@ struct DeckView: View {
                 .padding(.vertical, 6)
             }
             Section("Progress") { ProgressRows(deck: deck) }
-            if let url = CardPage.momentURL(deck.source, t: nil).flatMap(URL.init(string:)) {
+            if deck.source.kind == "pdf" {
+                Section("Source") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(deck.source.title.isEmpty ? "PDF" : deck.source.title).lineLimit(2)
+                        Text(deck.isPhoneDeck ? "Made on iPhone from a PDF" : "PDF").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } else if let url = CardPage.momentURL(deck.source, t: nil).flatMap(URL.init(string:)) {
                 Section("Source") {
                     Link(destination: url) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -163,7 +170,7 @@ struct CardPreview: View {
 
     var body: some View {
         NavigationStack {
-            CardWebView(html: CardPage.html(card, side: .back, deck: deck, design: model.design))
+            CardWebView(html: CardPage.html(card, side: .back, deck: deck, design: model.design, math: CardMath.transform))
                 .background(Color(.systemBackground))
                 .navigationTitle("Card")
                 .navigationBarTitleDisplayMode(.inline)

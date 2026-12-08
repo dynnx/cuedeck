@@ -1,7 +1,7 @@
 import Foundation
 
-// GitHub Gist sync (docs/SYNC.md). The browsers write the decks; this app writes only the
-// `reviews` part of cuedeck-sync.json and never touches other files in the gist.
+// GitHub Gist sync (docs/SYNC.md). The browsers write their decks; this app writes the `reviews`
+// part of cuedeck-sync.json and its own `ios-` decks, and never touches other files in the gist.
 
 public protocol HTTP: Sendable {
     func send(_ req: URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -103,6 +103,15 @@ public struct GistClient: Sendable {
         let text = String(decoding: content, as: UTF8.self)
         _ = try await request("/gists/\(id)", method: "PATCH", body: ["files": [GistClient.file: ["content": text]]])
     }
+
+    /// A new secret gist holding only the sync file (same description as the browsers use).
+    public func create(_ content: Data) async throws -> String {
+        let text = String(decoding: content, as: UTF8.self)
+        let g = try await request("/gists", method: "POST", body: ["description": "CueDeck sync", "public": false,
+                                                                    "files": [GistClient.file: ["content": text]]])
+        guard let id = (g as? [String: Any])?["id"] as? String else { throw SyncError.http(0, "No gist id") }
+        return id
+    }
 }
 
 public enum Merge {
@@ -114,38 +123,53 @@ public enum Merge {
     }
 }
 
-public struct SyncResult: Sendable {
+public struct SyncResult: @unchecked Sendable {
     public var gistId: String?
     public var doc: SyncDoc?
     public var reviews: [String: Review]
     public var wrote: Bool
+    /// This phone's decks after the merge (`ios-` ids, tombstones included).
+    public var phone: [String: [String: Any]] = [:]
 }
 
 public enum SyncEngine {
-    /// Reads the gist, merges this phone's reviews in, writes back only if they changed.
-    /// Returns the merged reviews and the decks to show (nil doc: no CueDeck decks in the gist yet).
-    public static func sync(client: GistClient, gistId: String?, local: [String: Review], now: Double) async throws -> SyncResult {
+    /// Reads the gist, merges this phone's reviews and decks in, writes back only if they changed.
+    /// Returns the merged reviews, the phone's merged decks and the file (nil doc: no CueDeck file
+    /// in the gist and nothing from the phone to put there).
+    public static func sync(client: GistClient, gistId: String?, local: [String: Review],
+                            phone: [String: [String: Any]] = [:], now: Double) async throws -> SyncResult {
         var id = gistId
         var data: Data?
+        var found = false
         if let known = id {
-            do { data = try await client.read(known) } catch SyncError.noGistAccess { id = nil }
+            do { data = try await client.read(known); found = data != nil } catch SyncError.noGistAccess { id = nil }
         }
-        if data == nil {
-            guard let found = try await client.find() else { return SyncResult(gistId: nil, doc: nil, reviews: local, wrote: false) }
-            id = found.id
-            if found.hasFile { data = try await client.read(found.id) }
+        if !found {
+            if let f = try await client.find() {
+                id = f.id
+                if f.hasFile { data = try await client.read(f.id) }
+            } else {
+                id = nil
+            }
         }
-        guard let id, let data else { return SyncResult(gistId: id, doc: nil, reviews: local, wrote: false) }
-        var doc = try SyncDoc(data: data)
+        // Only the phone's own decks would start a file; reviews alone have no decks to belong to.
+        let hasPhoneDecks = phone.values.contains { !PhoneDecks.deleted($0) }
+        if data == nil && !hasPhoneDecks { return SyncResult(gistId: id, doc: nil, reviews: local, wrote: false, phone: phone) }
+
+        var doc = try data.map { try SyncDoc(data: $0) } ?? SyncDoc.empty()
         let remote = doc.reviews
         let merged = Merge.reviews(remote, local)
+        let remoteDecks = doc.raw["decks"] as? [String: Any] ?? [:]
+        let m = PhoneDecks.merge(local: phone, remoteDecks: remoteDecks, now: now)
+        var changed = data == nil
+        if merged != remote { doc.reviews = merged; changed = true }
+        if !PhoneDecks.same(m.decks, remoteDecks) { doc.raw["decks"] = m.decks; changed = true }
         var wrote = false
-        if merged != remote {
-            doc.reviews = merged
+        if changed {
             doc.raw["updated"] = max(doc.updated, now)
-            try await client.write(id, try doc.data())
+            if let id { try await client.write(id, try doc.data()) } else { id = try await client.create(try doc.data()) }
             wrote = true
         }
-        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote)
+        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote, phone: m.phone)
     }
 }

@@ -1,0 +1,361 @@
+import SwiftUI
+import UIKit
+import CueDeckCore
+
+/// What to make cards from.
+enum ImportInput: Identifiable {
+    case pdf(URL)
+    case scan([UIImage])
+
+    var id: String {
+        switch self {
+        case .pdf(let u): return u.absoluteString
+        case .scan(let pages): return "scan-\(pages.count)-\(ObjectIdentifier(pages.first ?? UIImage()).hashValue)"
+        }
+    }
+}
+
+/// PDF or scan → choose deck name, pages and amount → make cards → review → "Add deck".
+struct ImportView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let input: ImportInput
+
+    enum Phase: Equatable { case reading, options, making, review, failed(String) }
+
+    @State private var phase: Phase = .reading
+    @State private var readProgress: (Int, Int) = (0, 0)
+    @State private var source: SourceDocument?
+    @State private var deckName = ""
+    @State private var fromPage = 1
+    @State private var toPage = 1
+    @State private var amount: CardAmount = .normal
+    @State private var useModel = true
+    @State private var status = ModelStatus.current
+    @State private var progress = MakeProgress(page: 0, pageCount: 0, cards: 0)
+    @State private var cards: [DraftCard] = []
+    @State private var job: Task<Void, Never>?
+    @State private var editing: DraftCard?
+    @State private var makeError: String?
+    @State private var confirmDiscard = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch phase {
+                case .reading: reading
+                case .options: options
+                case .making: making
+                case .review: review
+                case .failed(let msg):
+                    ContentUnavailableView {
+                        Label("Can't read this file", systemImage: "doc.questionmark")
+                    } description: { Text(msg) }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+        }
+        .interactiveDismissDisabled(phase == .making || phase == .review)
+        .task { await read() }
+        .sheet(item: $editing) { card in
+            CardEditor(card: card) { edited in
+                if let i = cards.firstIndex(where: { $0.id == edited.id }) { cards[i] = edited }
+            }
+        }
+        .confirmationDialog("Discard these cards?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard Cards", role: .destructive) { dismiss() }
+        } message: {
+            Text("The \(cards.count) cards haven't been added to a deck.")
+        }
+    }
+
+    private var title: String {
+        switch phase {
+        case .review: return "\(cards.count) \(cards.count == 1 ? "Card" : "Cards")"
+        case .making: return "Making Cards"
+        default: return "New Deck"
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            if phase == .review {
+                Button("Cancel") { if cards.isEmpty { dismiss() } else { confirmDiscard = true } }
+            } else if phase != .making {
+                Button("Cancel") { dismiss() }
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            switch phase {
+            case .options:
+                Button("Make Cards") { start() }
+                    .disabled(deckName.trimmingCharacters(in: .whitespaces).isEmpty)
+            case .review:
+                Button("Add Deck") {
+                    model.addPhoneDeck(title: deckName.trimmingCharacters(in: .whitespaces), cards: cards)
+                    dismiss()
+                }
+                .disabled(cards.isEmpty)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    // MARK: Reading
+
+    private var reading: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text(readProgress.1 > 0 ? "Reading page \(readProgress.0) of \(readProgress.1)…" : "Reading…")
+                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func read() async {
+        guard source == nil else { return }
+        do {
+            let doc: SourceDocument
+            switch input {
+            case .pdf(let url):
+                let local = try PDFReader.copyIn(url)
+                doc = try await Task.detached(priority: .userInitiated) { try PDFReader.read(local) }.value
+            case .scan(let images):
+                var pages: [PageText] = []
+                for (i, img) in images.enumerated() {
+                    readProgress = (i + 1, images.count)
+                    var text = ""
+                    if let cg = img.cgImage { text = try await OCR.text(cg) }
+                    pages.append(PageText(number: i + 1, text: text))
+                }
+                doc = SourceDocument(title: "Scanned notes", pages: pages, fileURL: nil)
+            }
+            source = doc
+            deckName = doc.title
+            fromPage = 1
+            toPage = doc.pageCount
+            useModel = status == .available
+            phase = .options
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Options
+
+    private var options: some View {
+        Form {
+            Section("Deck name") {
+                TextField("Deck name", text: $deckName)
+                    .textInputAutocapitalization(.sentences)
+                    .submitLabel(.done)
+            }
+            if let source, source.pageCount > 1 {
+                Section {
+                    Stepper(value: $fromPage, in: 1...toPage) {
+                        LabeledContent("From page", value: "\(fromPage)").monospacedDigit()
+                    }
+                    Stepper(value: $toPage, in: fromPage...source.pageCount) {
+                        LabeledContent("To page", value: "\(toPage)").monospacedDigit()
+                    }
+                } header: {
+                    Text("Pages")
+                } footer: {
+                    Text("\(source.pageCount) pages in this \(sourceKind).")
+                }
+            }
+            Section {
+                Picker("Cards", selection: $amount) {
+                    ForEach(CardAmount.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            } header: {
+                Text("How many cards")
+            }
+            Section {
+                methodRow(model: true, title: "Apple Intelligence", detail: "Questions, fill-in-the-blanks and worked problems, made on this iPhone.")
+                    .disabled(status != .available)
+                methodRow(model: false, title: "Simple cards from definitions", detail: "Fill-in-the-blank cards from sentences like “X is …” and “X means …”. Works on any iPhone.")
+            } header: {
+                Text("Make cards with")
+            } footer: {
+                if let msg = status.message {
+                    Text(msg)
+                } else {
+                    Text("Apple Intelligence runs on-device: the text stays on this iPhone.")
+                }
+            }
+            if let makeError {
+                Section { Label(makeError, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.footnote) }
+            }
+        }
+    }
+
+    private var sourceKind: String {
+        if case .scan = input { return "scan" }
+        return "PDF"
+    }
+
+    private func methodRow(model useIt: Bool, title: String, detail: String) -> some View {
+        Button { useModel = useIt } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).foregroundStyle(.primary)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if useModel == useIt { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor) }
+            }
+        }
+        .tint(.primary)
+        .accessibilityAddTraits(useModel == useIt ? .isSelected : [])
+    }
+
+    // MARK: Making
+
+    private var making: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            ProgressView(value: Double(progress.page), total: Double(max(progress.pageCount, 1)))
+                .frame(maxWidth: 280)
+            VStack(spacing: 4) {
+                Text(progress.reading ? "Reading page \(progress.page) of \(progress.pageCount)"
+                                      : "Page \(max(progress.page, 1)) of \(progress.pageCount)")
+                    .font(.headline).monospacedDigit()
+                Text("\(progress.cards) \(progress.cards == 1 ? "card" : "cards") so far")
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Button("Cancel", role: .cancel) { job?.cancel() }
+                .buttonStyle(.bordered)
+            Spacer()
+            Text(useModel ? "Cards are made on this iPhone with Apple Intelligence." : "Cards are made on this iPhone.")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func start() {
+        guard let source else { return }
+        let range = fromPage...toPage
+        let opts = MakeOptions(deckName: deckName, pages: range, amount: amount, useModel: useModel && status == .available)
+        makeError = nil
+        progress = MakeProgress(page: 0, pageCount: range.count, cards: 0)
+        phase = .making
+        let title = deckName
+        job = Task {
+            do {
+                // Pages with no text layer (a scanned PDF) are read from their image first.
+                let doc = try await PDFReader.recognize(source, range: range) { i, n in
+                    await MainActor.run { progress = MakeProgress(page: i, pageCount: n, cards: 0, reading: true) }
+                }
+                let made = try await CardMaker.make(doc.pages, title: title, options: opts) { p in
+                    await MainActor.run { progress = p }
+                }
+                cards = made
+                phase = .review
+            } catch is CancellationError {
+                phase = .options
+            } catch {
+                makeError = error.localizedDescription
+                phase = .options
+            }
+        }
+    }
+
+    // MARK: Review
+
+    private var review: some View {
+        List {
+            Section {
+                ForEach(cards) { card in
+                    Button { editing = card } label: { DraftRow(card: card) }
+                        .foregroundStyle(.primary)
+                }
+                .onDelete { cards.remove(atOffsets: $0) }
+            } header: {
+                Text(deckName)
+            } footer: {
+                Text("Swipe a card to delete it. Tap to edit.")
+            }
+        }
+    }
+}
+
+private struct DraftRow: View {
+    let card: DraftCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(prompt).lineLimit(3)
+            if !answer.isEmpty { Text(answer).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            HStack(spacing: 6) {
+                if let p = card.page { Text("p. \(p)").monospacedDigit() }
+                if card.type == .cloze { Text("Fill in the blank") }
+                if !card.extra.isEmpty { Text("Extra") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var prompt: String {
+        card.type == .cloze ? CardPage.plain(Cloze.render(card.front, n: 1, reveal: false)) : CardPage.plain(card.front)
+    }
+
+    private var answer: String {
+        if card.type == .cloze {
+            return Cloze.numbers(in: card.front).isEmpty ? "" : CardPage.plain(Cloze.render(card.front, n: 1, reveal: true))
+        }
+        return CardPage.plain(card.back)
+    }
+}
+
+/// Edit a card's front, back and extra.
+private struct CardEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var card: DraftCard
+    let save: (DraftCard) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Front", text: $card.front, axis: .vertical).lineLimit(2...8)
+                } header: {
+                    Text(card.type == .cloze ? "Text" : "Front")
+                } footer: {
+                    if card.type == .cloze { Text("The hidden part is written as {{c1::…}}.") }
+                }
+                if card.type != .cloze || !card.back.isEmpty {
+                    Section(card.type == .cloze ? "Note" : "Back") {
+                        TextField("Back", text: $card.back, axis: .vertical).lineLimit(1...6)
+                    }
+                }
+                Section {
+                    TextField("Extra", text: $card.extra, axis: .vertical).lineLimit(1...10)
+                } header: {
+                    Text("Extra")
+                } footer: {
+                    Text(verbatim: "Shown with the answer. Math is written in LaTeX between \\( and \\).")
+                }
+                if let p = card.page {
+                    Section { LabeledContent("Page", value: "\(p)").monospacedDigit() }
+                }
+            }
+            .navigationTitle("Edit Card")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { save(card); dismiss() }
+                        .disabled(card.front.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}

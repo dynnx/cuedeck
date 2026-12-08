@@ -10,7 +10,13 @@ struct CueDeckApp: App {
         WindowGroup {
             DeckListView()
                 .environment(model)
+                // "Open in CueDeck" from Files, Safari or Mail: the PDF arrives as a file URL.
+                .onOpenURL { url in
+                    if url.isFileURL && url.pathExtension.lowercased() == "pdf" { model.openedPDF = url }
+                }
                 .task { await model.sync() }
+                // Load Temml once, off the main thread, before the first card needs it.
+                .task { await Task.detached(priority: .utility) { _ = CardMath.renderer }.value }
                 .task {
                     // Due counts move with the clock.
                     while !Task.isCancelled {

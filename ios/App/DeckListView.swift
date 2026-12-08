@@ -1,10 +1,15 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import CueDeckCore
 
 struct DeckListView: View {
     @Environment(AppModel.self) private var model
     @State private var showSettings = false
     @State private var studying: StudyTarget?
+    @State private var importing = false
+    @State private var scanning = false
+    @State private var importInput: ImportInput?
+    @State private var deleting: Deck?
 
     var body: some View {
         NavigationStack {
@@ -19,6 +24,12 @@ struct DeckListView: View {
                     Section {
                         ForEach(model.decks) { deck in
                             NavigationLink(value: deck.id) { DeckRow(deck: deck) }
+                                .swipeActions(edge: .trailing) {
+                                    if deck.isPhoneDeck {
+                                        Button { deleting = deck } label: { Label("Delete", systemImage: "trash") }
+                                            .tint(.red)
+                                    }
+                                }
                         }
                     } header: {
                         Text("Decks")
@@ -38,15 +49,52 @@ struct DeckListView: View {
                     if model.syncing { ProgressView() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    addMenu
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+                if case .success(let url) = result { importInput = .pdf(url) }
+            }
+            .fullScreenCover(isPresented: $scanning) {
+                DocumentScanner { images in
+                    scanning = false
+                    if !images.isEmpty { importInput = .scan(images) }
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(item: $importInput) { input in ImportView(input: input) }
+            .confirmationDialog(deleting.map { "Delete “\($0.displayName)”?" } ?? "", isPresented: Binding(
+                get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { deck in
+                Button("Delete Deck", role: .destructive) { model.deletePhoneDeck(deck.id) }
+            } message: { _ in
+                Text(model.hasToken ? "The deck and its progress are removed from this iPhone and from sync." : "The deck and its progress are removed from this iPhone.")
+            }
+            .onChange(of: model.openedPDF, initial: true) { _, url in
+                guard let url else { return }
+                model.openedPDF = nil
+                importInput = .pdf(url)
+            }
             .fullScreenCover(item: $studying) { t in
                 StudyView(deckIds: t.deckIds)
             }
         }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button { importing = true } label: { Label("Import PDF", systemImage: "doc") }
+            if DocumentScanner.isAvailable {
+                Button { scanning = true } label: { Label("Scan Pages", systemImage: "doc.viewfinder") }
+            }
+        } label: {
+            Image(systemName: "plus")
+        }
+        .accessibilityLabel("New deck")
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -57,6 +105,7 @@ struct DeckListView: View {
                 Text("Cards you make with CueDeck in Chrome come here through a private GitHub gist. Add the same GitHub token you use for Subling.")
             } actions: {
                 Button("Add GitHub token") { showSettings = true }.buttonStyle(.borderedProminent)
+                Button("Make cards from a PDF") { importing = true }
             }
             .listRowBackground(Color.clear)
         } else if model.syncing && model.lastSync == nil {
@@ -68,6 +117,8 @@ struct DeckListView: View {
                 Text(model.gistHasNoDecks || model.lastSync != nil
                      ? "Make cards with CueDeck in Chrome and turn on Phone & sync in its settings, with the same token. Then pull down here."
                      : "Pull down to sync.")
+            } actions: {
+                Button("Make cards from a PDF") { importing = true }
             }
             .listRowBackground(Color.clear)
         }
@@ -132,6 +183,7 @@ private struct DeckRow: View {
     private var subtitle: String {
         let n = deck.cards.count
         let cards = "\(n) \(n == 1 ? "note" : "notes")"
+        if deck.source.kind == "pdf" { return "PDF · \(cards)" }
         return deck.source.channel.isEmpty ? cards : "\(deck.source.channel) · \(cards)"
     }
 }

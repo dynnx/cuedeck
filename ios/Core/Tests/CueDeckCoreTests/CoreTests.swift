@@ -161,6 +161,13 @@ final class MockGitHub: HTTP, @unchecked Sendable {
             let f = (g["files"] as! [String: Any])[GistClient.file] as! [String: Any]
             return ((f["content"] as! String).data(using: .utf8)!, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [:])!)
         }
+        if url.path == "/gists" && req.httpMethod == "POST" {
+            let body = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
+            let g: [String: Any] = ["id": "new\(gists.count)", "description": body["description"] ?? "", "public": body["public"] ?? true,
+                                    "files": body["files"] ?? [:]]
+            gists.insert(g, at: 0)
+            return reply(g, 201)
+        }
         if url.path == "/gists" { return reply(gists.map { ["id": $0["id"]!, "files": ($0["files"] as! [String: Any]).mapValues { _ in [:] }] }) }
         let id = url.lastPathComponent
         guard let i = gists.firstIndex(where: { $0["id"] as? String == id }) else { return reply(["message": "Not Found"], 404) }
@@ -255,11 +262,153 @@ final class SyncTests: XCTestCase {
         XCTAssertNil(raw.value(forHTTPHeaderField: "Authorization"))
     }
 
+    func phoneDeck(_ id: String, _ updated: Double) -> [String: Any] {
+        PhoneDecks.entry(id: id, title: "Calc notes", cards: [DraftCard(type: .basic, front: "What is a limit?", back: "A value", page: 3)], updated: updated)
+    }
+
+    func written(_ gh: MockGitHub) throws -> SyncDoc {
+        let patch = gh.requests.last { $0.httpMethod == "PATCH" || $0.httpMethod == "POST" }!
+        let body = try JSONSerialization.jsonObject(with: patch.httpBody!) as! [String: Any]
+        let text = ((body["files"] as! [String: Any])[GistClient.file] as! [String: Any])["content"] as! String
+        return try SyncDoc(data: Data(text.utf8))
+    }
+
+    func testPhoneDecksSyncAndDelete() async throws {
+        let gh = MockGitHub()
+        gh.gists = [["id": "g", "files": [GistClient.file: ["content": try sampleDoc()]]]]
+        let client = GistClient(token: "t", http: gh)
+        let before = try SyncDoc(data: Data(try sampleDoc().utf8)).raw["decks"] as! [String: Any]
+        var res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], phone: ["ios-1": phoneDeck("ios-1", 50)], now: 60)
+        XCTAssertTrue(res.wrote)
+        var doc = try written(gh)
+        let decks = doc.raw["decks"] as! [String: Any]
+        XCTAssertEqual(decks.count, before.count + 1)
+        for (k, v) in before { XCTAssertEqual(decks[k] as? NSDictionary, v as? NSDictionary, "browser deck \(k) untouched") }
+        XCTAssertEqual((decks["ios-1"] as? [String: Any])?["origin"] as? String, "iphone")
+        XCTAssertTrue(doc.decks.contains { $0.id == "ios-1" && $0.cards[0].page == 3 })
+
+        // Nothing changed: no second write.
+        let writes = gh.requests.filter { $0.httpMethod == "PATCH" }.count
+        res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], phone: res.phone, now: 70)
+        XCTAssertFalse(res.wrote)
+        XCTAssertEqual(gh.requests.filter { $0.httpMethod == "PATCH" }.count, writes)
+
+        // Deleting writes a tombstone; the deck is gone from what the phone shows.
+        res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], phone: ["ios-1": PhoneDecks.tombstone(id: "ios-1", updated: 80)], now: 80)
+        XCTAssertTrue(res.wrote)
+        doc = try written(gh)
+        XCTAssertEqual((doc.raw["decks"] as! [String: Any])["ios-1"] as? NSDictionary, ["id": "ios-1", "updated": 80, "deleted": true] as NSDictionary)
+        XCTAssertFalse(PhoneDecks.visible(doc: doc, phone: res.phone).contains { $0.id == "ios-1" })
+    }
+
+    func testPhoneDecksStartAFile() async throws {
+        // Subling's gist with no CueDeck file: the phone adds its file there, and only its file.
+        let gh = MockGitHub()
+        gh.gists = [["id": "sub", "files": [GistClient.sublingFile: ["content": "{}"]]]]
+        let client = GistClient(token: "t", http: gh)
+        var res = try await SyncEngine.sync(client: client, gistId: nil, local: [:], phone: ["ios-1": phoneDeck("ios-1", 5)], now: 10)
+        XCTAssertEqual(res.gistId, "sub")
+        XCTAssertTrue(res.wrote)
+        XCTAssertEqual(try written(gh).decks.map(\.id), ["ios-1"])
+        XCTAssertEqual(((gh.gists[0]["files"] as! [String: Any])[GistClient.sublingFile] as! [String: Any])["content"] as? String, "{}")
+
+        // No gist at all: a new secret one.
+        let empty = MockGitHub()
+        res = try await SyncEngine.sync(client: GistClient(token: "t", http: empty), gistId: nil, local: [:], phone: ["ios-1": phoneDeck("ios-1", 5)], now: 10)
+        XCTAssertEqual(res.gistId, "new0")
+        XCTAssertEqual(empty.gists[0]["public"] as? Bool, false)
+        XCTAssertEqual(empty.gists[0]["description"] as? String, "CueDeck sync")
+
+        // Only tombstones and no file: nothing is created.
+        let none = MockGitHub()
+        res = try await SyncEngine.sync(client: GistClient(token: "t", http: none), gistId: nil, local: [:],
+                                        phone: ["ios-1": PhoneDecks.tombstone(id: "ios-1", updated: 5)], now: 10)
+        XCTAssertNil(res.doc)
+        XCTAssertTrue(none.gists.isEmpty)
+    }
+
     func testErrors() async {
         let gh = MockGitHub()
         for (code, want) in [(401, SyncError.badToken), (403, .noGistAccess), (404, .noGistAccess)] {
             gh.status = code
             do { _ = try await GistClient(token: "t", http: gh).find(); XCTFail() } catch { XCTAssertEqual(error as? SyncError, want) }
         }
+    }
+}
+
+final class MathTests: XCTestCase {
+    /// The app's copy of Temml (ios/App/Resources/temml.min.js).
+    static let renderer: MathRenderer? = {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/Resources/temml.min.js")
+        return MathRenderer(temmlURL: url)
+    }()
+
+    func testTidyPlainTextMath() {
+        XCTAssertEqual(MathText.tidy("How does the derivative of x^4 simplify?"), "How does the derivative of \\(x^{4}\\) simplify?")
+        XCTAssertEqual(MathText.tidy("x^(-1/2) or 1/(√x)."), "\\(x^{-1/2}\\) or \\(1/(\\sqrt{x})\\).")
+        XCTAssertEqual(MathText.tidy("What is the derivative of x²?"), "What is the derivative of \\(x^{2}\\)?")
+        XCTAssertEqual(MathText.tidy("What is the derivative of 4√x?"), "What is the derivative of \\(4\\sqrt{x}\\)?")
+        XCTAssertEqual(MathText.tidy("Take sqrt(x) first"), "Take \\(\\sqrt{x}\\) first")
+        XCTAssertEqual(MathText.tidy("The limit of (x² + 2x - 1) as x approaches 3 is 14."),
+                       "The limit of \\((x^{2} + 2x - 1)\\) as x approaches 3 is 14.")
+        XCTAssertEqual(MathText.tidy("<b>(x² + x - 6) / (x - 5)</b> at 2"), "<b>\\((x^{2} + x - 6) / (x - 5)\\)</b> at 2")
+        XCTAssertEqual(MathText.tidy("-6x⁻³ or -6/x³"), "\\(-6x^{-3}\\) or \\(-6/x^{3}\\)")
+        XCTAssertEqual(MathText.tidy("f(x) = x^2 + 1"), "\\(f(x) = x^{2} + 1\\)")
+    }
+
+    func testTidyLeavesProseAlone() {
+        for s in [
+            "Calculus 1 is about approach, change, and accumulation.",
+            "Meet at 12:05 or 3:30, version 1.2.3, 4-1=3 and 0/0 is indeterminate.",
+            "See https://example.com/a^2?x=sqrt(y) and www.x^2.org",
+            "Already \\( x^2 \\) and \\[ \\sqrt{x} \\] and $$ y^3 $$",
+            "<code>x^2</code> and <a href=\"x^2\">link</a>",
+            "We're well-known; the 2nd x-axis; I think so. Power rule!",
+            "Focus on where the function <i>approaches</i>.",
+        ] {
+            XCTAssertEqual(MathText.tidy(s), s, s)
+        }
+        // Idempotent.
+        let once = MathText.tidy("derivative of 4√x is x^(-1/2)")
+        XCTAssertEqual(MathText.tidy(once), once)
+    }
+
+    func testTemmlRendersMathML() throws {
+        let r = try XCTUnwrap(Self.renderer, "temml.min.js loads in JavaScriptCore")
+        let inline = r.transform("Simplify \\( \\frac{x^2-1}{x-1} \\) now")
+        XCTAssertTrue(inline.contains("<math"), inline)
+        XCTAssertTrue(inline.hasPrefix("Simplify <math"))
+        XCTAssertTrue(inline.contains("<mfrac"))
+        XCTAssertFalse(inline.contains("\\frac"))
+        XCTAssertTrue(r.transform("\\[ x^2 \\]").contains("display=\"block\""))
+        XCTAssertTrue(r.transform("$$ \\int_0^1 x\\,dx $$").contains("<math"))
+        // Plain-text math is tidied, then drawn.
+        let tidy = r.transform("What is the derivative of 4√x?")
+        XCTAssertTrue(tidy.contains("<msqrt>"), tidy)
+        // Entities inside TeX are decoded first.
+        XCTAssertTrue(r.transform("\\( x &lt; 2 \\)").contains("&lt;") || r.transform("\\( x &lt; 2 \\)").contains("<mo>&lt;"))
+        // Bad TeX falls back to its source, escaped, in <code>.
+        let bad = r.transform("Oops \\( \\frac{1 \\) <b>end</b>")
+        XCTAssertTrue(bad.contains("<code class=\"tex\">\\( \\frac{1 \\)</code>"), bad)
+        XCTAssertTrue(bad.contains("<b>end</b>"))
+        // Prose and code untouched.
+        XCTAssertEqual(r.transform("Meet at 12:05."), "Meet at 12:05.")
+        XCTAssertEqual(r.transform("<code>\\(x\\)</code>"), "<code>\\(x\\)</code>")
+    }
+
+    func testCardPageUsesMath() throws {
+        let r = try XCTUnwrap(Self.renderer)
+        let c = Card(id: "m", type: .basic, front: "Derivative of \\(x^4\\)?", back: "\\(4x^3\\)",
+                     extra: "<ol><li>Bring down 4</li><li>Subtract 1</li></ol>",
+                     diagram: "<figure class=\"cd-fig\"><svg class=\"cd-viz\"><text>x^2</text></svg></figure>")
+        let sc = StudyCard(card: c, ord: 0, deckId: "d")
+        let back = CardPage.html(sc, side: .back, deck: nil, design: Design(), math: r.transform)
+        XCTAssertFalse(back.contains("\\(x^4\\)"))
+        XCTAssertTrue(back.contains("<math"))
+        XCTAssertTrue(back.contains("<text>x^2</text>"), "diagram untouched")
+        XCTAssertTrue(back.contains("<ol><li>Bring down 4</li>"))
+        XCTAssertTrue(back.contains(".extra ol"))
+        XCTAssertTrue(CardPage.html(sc, side: .front, deck: nil, design: Design()).contains("\\(x^4\\)"), "no transform by default")
     }
 }
