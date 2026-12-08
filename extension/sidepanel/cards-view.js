@@ -7,6 +7,7 @@ import { toQuizItems, fetchAiDistractors, arrange, KAHOOT_LIMITS } from '../lib/
 import { clozeNumbers } from '../lib/anki-notes.js';
 import { renderVisual, VISUAL_LABELS } from '../lib/visuals.js';
 import { cardIssues } from '../lib/quality.js';
+import { statementToCloze } from '../lib/heuristic.js';
 import * as prompts from '../lib/prompts.js';
 import { openReview, cardVisual } from './review.js';
 import { renderMath, hasMath } from '../lib/math.js';
@@ -35,6 +36,8 @@ export function renderCards(app) {
   }
   wrap.append(exportBar(app));
   wrap.append(toolbar(app));
+  const fixes = fixOffer(app);
+  if (fixes) wrap.append(fixes);
   const offer = framesOffer(app);
   if (offer) wrap.append(offer);
   const list = h('div', { class: 'cardlist', id: 'cardlist' });
@@ -413,6 +416,46 @@ async function batchFrames(app, pool = selected(app)) {
   app.saveSetSoon();
   app.render();
   toast(`Added ${n} frame${n === 1 ? '' : 's'}.`, { kind: 'ok' });
+}
+
+// Many cards breaking the flashcard rules (statements on the front, wrong math, long answers):
+// one button fixes them all, one by one, with the same rewrite as each card's own fix link.
+// Without an AI service, statements become clozes locally.
+function fixOffer(app) {
+  const set = app.set;
+  if (!set || set.fixOffer === 'dismissed') return null;
+  const ai = app.settings.provider !== 'offline';
+  const todo = () => set.cards.filter((c) => !c.qualityOk && !c._busy && cardIssues(c).some((i) => i.fix && (ai || i.code === 'statement')));
+  const flagged = todo();
+  if (flagged.length < 3) return null;
+  const kinds = [...new Set(flagged.flatMap((c) => cardIssues(c).map((i) => i.code)))];
+  const what = [kinds.includes('statement') && 'statements instead of questions', kinds.includes('math') && 'answers that may be wrong', (kinds.includes('long') || kinds.includes('list')) && 'long answers'].filter(Boolean);
+  const text = h('p', { class: 'small' }, `${flagged.length} cards break the flashcard rules${what.length ? ` (${what.join(', ')})` : ''}.`);
+  const fix = h('button', { class: 'btn small', onclick: async () => {
+    fix.disabled = true;
+    let done = 0, failedInRow = 0;
+    const list = todo();
+    for (const c of list) {
+      if (app.set !== set) break;
+      text.textContent = `Fixing ${done + 1} of ${list.length}…`;
+      const issue = cardIssues(c).find((i) => i.fix && (ai || i.code === 'statement'));
+      if (!issue) continue;
+      if (!ai) {
+        const cl = statementToCloze(c);
+        if (cl) { app.replaceCard(c.id, [{ ...c, ...cl, id: c.id }]); done++; } else c.qualityOk = true;
+        continue;
+      }
+      await app.rewrite(c, issue.fix);
+      if (set.cards.includes(c)) { if (++failedInRow >= 3) break; } else { failedInRow = 0; done++; }
+    }
+    toast(failedInRow >= 3 ? `Fixed ${done} cards, then the AI service stopped answering.` : `Fixed ${done} card${done === 1 ? '' : 's'}.`, { kind: failedInRow >= 3 ? 'error' : 'ok' });
+    app.saveSetSoon();
+    app.render();
+  } }, `Fix ${flagged.length} cards`);
+  const note = h('div', { class: 'note frames-offer', role: 'region', 'aria-label': 'Card checks' }, text,
+    h('div', { class: 'row' }, fix,
+      h('button', { class: 'link small muted', onclick: () => { set.fixOffer = 'dismissed'; app.saveSetSoon(); note.remove(); } }, 'Not now')));
+  return note;
 }
 
 // "Add the board from the video": in a lecture or math video the board or slide at each card's
