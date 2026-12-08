@@ -112,6 +112,55 @@ Downloads has to be replaced by hand.
   phones easy, but it needs App Store Connect review and a privacy policy.
 - **A server of our own:** the gist keeps sync free, with no accounts to run.
 
+## Contracts (shared by the parts that build this)
+
+**`edits`: card changes made on the iPhone to decks that Chrome owns.** This is a new top-level
+key in the sync file:
+
+```jsonc
+"edits": {
+  "<deckId>/<cardId>": { "deck": "<deckId>", "card": "<cardId>", "updated": 1796…,
+                          "front": "…", "back": "…", "hint": "…", "extra": "…",  // only fields changed
+                          "deleted": true }                                    // or a delete
+}
+```
+
+- The phone writes an entry for every edit or delete of a card in a deck that is not `ios-`.
+  Per key, the newer `updated` wins. It keeps unsent edits locally until a write to the file
+  succeeds, and shows its own pending and file edits over the browser deck straight away.
+- A browser applies each entry whose deck is in its library and whose `updated` is newer than the
+  set's `updatedAt`. When the entry is older than the set, the browser's version wins. Either
+  way, the browser then drops the key from `edits` when it writes. Entries for decks it doesn't
+  have are left alone; entries older than 30 days are dropped.
+- Phone-made `ios-` decks are edited in place, as a new deck entry with a newer `updated`.
+- When an older app doesn't know `edits`, it keeps unknown top-level keys or ignores them.
+  Check that both mergers keep unknown keys.
+
+**Tombstones for `ios-` decks.** Moving a phone deck to the library is the one case where a
+browser writes a tombstone (`{ id, updated, deleted: true }`) for an `ios-` id. It is written at
+the same moment as the new library set. The phone already lets a newer tombstone win, and it
+must then remove the deck from its own `phone-decks.json` too.
+
+**Moved cards keep their progress.** A moved phone deck becomes a set with a new id `mv-<old
+id>`. Its cards keep their ids (`ios-…-n`), so the reviews keyed by `cardId|ord` still match.
+
+**Side panel hooks.**
+- `app.rebuild(setId)` lives in `sidepanel/app.js` and opens the rebuild flow. The Fix banner
+  calls it with `app.rebuild?.(set.id)`.
+- `sidepanel/update-notice.js` exports `updateNotice(app) → Element | null`, and `app.js`
+  mounts it at the top of the side panel.
+
+**GitHub sign-in.**
+- The client id is `GITHUB_CLIENT_ID` in `extension/lib/config.js` and in
+  `ios/App/Config.swift`. While it is empty (`''`), the sign-in button is hidden and only the
+  token field shows.
+- Device flow:
+  1. POST `https://github.com/login/device/code` with `client_id` and `scope=gist`, sending
+     `Accept: application/json`.
+  2. Poll `https://github.com/login/oauth/access_token` with
+     `grant_type=urn:ietf:params:oauth:grant-type:device_code`.
+- The resulting token is saved where the pasted token goes today, so sync doesn't change.
+
 ## Build order and size
 
 | # | Item | Size | Needs owner |
