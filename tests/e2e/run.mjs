@@ -137,6 +137,8 @@ const ctx = await chromium.launchPersistentContext(userDir, {
   acceptDownloads: true,
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
+// The update notice asks GitHub for the latest release; answer locally so tests never reach GitHub.
+await ctx.route('https://api.github.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tag_name: 'v0.0.1', html_url: '', assets: [] }) }));
 let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 });
 const extId = sw.url().split('/')[2];
 check('extension loads (service worker running)', !!extId, extId);
