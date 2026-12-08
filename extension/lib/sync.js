@@ -1,13 +1,14 @@
 // Sync with the CueDeck iPhone app (and other browsers) through one file, cuedeck-sync.json, in a
 // secret GitHub Gist in the user's own account. The contract is docs/SYNC.md.
 //
-// Browsers own `decks` and `design`; the iPhone app owns `reviews`. A browser reads the remote file,
-// merges its library in, and writes back only when something changed, carrying `reviews` (and any
-// key it doesn't know) through untouched.
+// Browsers own `decks` and `design`. `reviews` (study progress) come from the iPhone app and from
+// the browser's own study page; per card the newer review wins. A browser reads the remote file,
+// merges its library and reviews in, and writes back only when something changed, carrying any key
+// it doesn't know through untouched.
 //
 // The pure parts (buildDeck, buildLocalDoc, mergeDocs) have no browser dependencies and are
 // unit-tested; the gist client takes an injectable fetch.
-import { renderVisual } from './visuals.js';
+import { renderVisual, cardVisual } from './visuals.js';
 import { fillTemplate, cleanDeckName } from './util.js';
 import { DEFAULTS } from './settings.js';
 
@@ -25,7 +26,7 @@ export const IMAGE_MAX = 150000; // characters of one data URL
 export const IMAGES_TOTAL = 3000000; // characters of images in the whole file
 export const FILE_MAX = 8 * 1024 * 1024; // keep the whole file under this
 
-const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'tags', 'visual'];
+const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual'];
 
 export class SyncError extends Error {
   constructor(message, extra = {}) {
@@ -61,6 +62,7 @@ export function buildDeck(set, { template, budget } = {}) {
   const src = set.source || {};
   const source = {};
   for (const k of ['title', 'url', 'videoId', 'channel']) if (src[k]) source[k] = src[k];
+  if (src.kind === 'pdf') { source.kind = 'pdf'; if (src.pages) source.pages = src.pages; } // cards carry `page`
   const cards = [];
   for (const c of set.cards || []) {
     if (!c || c.selected === false || !c.id) continue;
@@ -68,9 +70,14 @@ export function buildDeck(set, { template, budget } = {}) {
     for (const k of CARD_KEYS) if (c[k] !== undefined && c[k] !== null && c[k] !== '') out[k] = c[k];
     if (!out.type) out.type = 'basic';
     if (out.t === undefined) out.t = null;
-    if (c.visual) {
-      const diagram = renderVisual(c.visual);
-      if (diagram) out.diagram = diagram; else delete out.visual;
+    // The card's own diagram, or a graph drawn from its text (cardVisual). Only a diagram the
+    // card carries goes out as `visual`; a drawn one travels as `diagram` alone.
+    delete out.visual;
+    const vis = cardVisual(c);
+    const diagram = vis ? renderVisual(vis) : '';
+    if (diagram) {
+      out.diagram = diagram;
+      if (vis === c.visual) out.visual = c.visual;
     }
     if (isImage(c.image) && c.image.length <= IMAGE_MAX && (!budget || c.image.length <= budget.left)) {
       out.image = c.image;
@@ -101,7 +108,7 @@ export function buildLocalDoc(sets, { template, tombstones = {}, design, designU
   }
   if (design) { doc.design = design; doc.designUpdated = designUpdated; }
   doc.updated = Math.max(0, ...Object.values(doc.decks).map((d) => d.updated || 0));
-  delete doc.reviews; // browsers never write reviews of their own
+  delete doc.reviews; // runSync adds this browser's study progress (reviews.js), if any
   return doc;
 }
 
@@ -284,6 +291,16 @@ async function defaultSettings() {
   const { loadSettings } = await import('./settings.js');
   return loadSettings();
 }
+// Study progress made in this browser (study/ page). Null outside an extension page (tests).
+async function defaultReviews() {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
+  const { getReviews, setReviews } = await import('./reviews.js');
+  const { reviewJSON } = await import('./fsrs.js');
+  return {
+    get: async () => Object.fromEntries(Object.entries(await getReviews()).map(([k, r]) => [k, reviewJSON(r)])),
+    set: (map) => setReviews(map, { silent: true }),
+  };
+}
 async function defaultSets() {
   const { getAllSets } = await import('./db.js');
   return getAllSets();
@@ -303,7 +320,7 @@ export function syncNow(deps = {}) {
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, storage = defaultStorage } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, storage = defaultStorage, reviews: reviewStore } = {}) {
   settings = settings || await defaultSettings();
   const token = (settings.sync?.token || '').trim();
   const state = { ...(await storage.get()) };
@@ -318,6 +335,10 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     for (const [id, ts] of Object.entries(state.tombstones || {})) if (now - ts <= KEEP_TOMBSTONES) tombstones[id] = ts;
     state.tombstones = tombstones;
     const local = buildLocalDoc(sets, { template: settings.anki?.deck, tombstones, design: settings.design, designUpdated: state.designUpdated || 0, now });
+    // Reviews: this browser's study progress joins the phone's; per card the newer one wins.
+    const store = reviewStore === undefined ? await defaultReviews() : reviewStore;
+    const mine = store ? await store.get() : {};
+    if (store) local.reviews = mine;
 
     let gistId = state.gistId, url = state.gistUrl, remote = null, fileThere = false;
     if (gistId) {
@@ -339,6 +360,7 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     }
 
     const { doc, changed } = mergeDocs(local, remote, now);
+    if (store && stable(doc.reviews || {}) !== stable(mine)) await store.set(doc.reviews || {});
     if (!gistId) {
       const c = await createGist(fetchFn, token, fitFile(doc));
       gistId = c.id; url = c.url;

@@ -416,6 +416,66 @@ try {
     await page.close(); await panel.close();
   }
 
+  // ===== P. cards from a PDF (No AI): pick the file, read it with pdf.js in the panel, make cards =====
+  if (want('P')) {
+    const { page, panel } = await openPanel(`${FX}/article.html`, { settings: { provider: 'offline', ui: { onboarded: true } } });
+    await panel.getByText('No video here').waitFor({ timeout: 15000 });
+    const workers = [];
+    panel.on('worker', (w) => workers.push(w.url()));
+    const chooser = panel.waitForEvent('filechooser');
+    await panel.getByRole('button', { name: 'From a PDF' }).click();
+    await (await chooser).setFiles(path.join(ROOT, 'tests/fixtures/calculus-notes.pdf'));
+    await panel.getByText('Text ready').waitFor({ timeout: 20000 });
+    const src = await panel.evaluate(() => ({ title: document.querySelector('.src-title')?.textContent, meta: document.querySelector('.src-meta')?.textContent, set: window.cuedeck.set.source, segs: window.cuedeck.transcript.segs.length, pages: [...new Set(window.cuedeck.transcript.segs.map((s) => s.page))] }));
+    check('P1 PDF read in the panel (pdf.js worker under MV3 CSP)', src.title === 'Calculus 1: Limits and Derivatives' && /PDF · 3 pages/.test(src.meta) && src.pages.join() === '1,2,3'
+      && workers.some((u) => u.endsWith('/vendor/pdfjs/pdf.worker.min.mjs')), JSON.stringify({ ...src, workers }));
+    check('P2 set source is { kind: pdf, title, pages, fileName } with no URL', src.set.kind === 'pdf' && src.set.pages === 3 && src.set.fileName === 'calculus-notes.pdf' && !src.set.url && !src.set.videoId, JSON.stringify(src.set));
+    const est = await panel.locator('.gen-head .est').nth(1).innerText();
+    await panel.screenshot({ path: path.join(OUT, 'panel-pdf.png') });
+    await panel.getByRole('radio', { name: 'Choose pages' }).click();
+    await panel.getByLabel('From page').fill('2');
+    await panel.getByLabel('From page').dispatchEvent('change');
+    const range = await panel.evaluate(() => window.cuedeck.range());
+    const note = await panel.locator('.range-note').innerText();
+    check('P3 page range control and estimate in pages', /for 3 pages/.test(est) && range.from === 2 && range.to === 3 && note === 'Pages 2–3 of 3.', JSON.stringify({ est, range, note }));
+    // A reload of the tab keeps the PDF open.
+    await page.reload();
+    await panel.waitForTimeout(1200);
+    check('P4 the PDF stays open when the tab reloads', await panel.evaluate(() => window.cuedeck.source?.kind === 'pdf'));
+    await panel.getByRole('button', { name: 'Make cards' }).click();
+    await panel.getByText(/Made \d+ cards?/).waitFor({ timeout: 20000 });
+    const cards = await panel.evaluate(() => window.cuedeck.set.cards.map((c) => ({ page: c.page, t: c.t, front: c.front })));
+    check('P5 No-AI cards from pages 2–3 carry a page and no time', cards.length >= 3 && cards.every((c) => c.t === null && c.page >= 2 && c.page <= 3), JSON.stringify(cards.map((c) => c.page)));
+    await panel.getByRole('button', { name: /^Cards/ }).click();
+    await panel.locator('.cardrow').first().waitFor();
+    const view = await panel.evaluate(() => ({ frames: !!document.querySelector('.frames-offer'), timeChips: document.querySelectorAll('.cardrow .chip.time').length }));
+    check('P6 cards view: no video-frame offer, no time chips', !view.frames && view.timeChips === 0, JSON.stringify(view));
+    await panel.screenshot({ path: path.join(OUT, 'panel-pdf-cards.png') });
+    // A scanned PDF (no text layer), dropped on the panel: clear message, no source change.
+    await panel.getByRole('button', { name: /^Create/ }).click();
+    await panel.evaluate(async () => {
+      const content = '0 0 m 200 200 l S';
+      const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << >> >>',
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`];
+      let out = '%PDF-1.4\n';
+      const offs = [];
+      objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      const dt = new DataTransfer();
+      dt.items.add(new File([out], 'scan.pdf', { type: 'application/pdf' }));
+      const target = document.getElementById('view');
+      for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    await panel.getByText('This PDF is scanned images; no text to read.').waitFor({ timeout: 15000 });
+    check('P7 dropped scanned PDF: "no text to read" message', true);
+    await panel.screenshot({ path: path.join(OUT, 'panel-pdf-scanned.png') });
+    await panel.getByRole('button', { name: 'Close' }).click();
+    check('P8 closing the message returns to the open PDF', await panel.evaluate(() => window.cuedeck.source?.kind === 'pdf' && !window.cuedeck.pdf));
+    await page.close(); await panel.close();
+  }
+
   // ===== E. Videos without captions =====
   if (want('E')) {
     const { page, panel } = await openPanel(`${FX}/nocaps.html`, { settings: { provider: 'openai', stt: { engine: 'local', localModel: 'onnx-community/whisper-tiny.en' } } });

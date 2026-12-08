@@ -8,7 +8,7 @@
 // side includes the front through {{FrontSide}}).
 import { escapeHtml, fmtTime, hash, cleanTag, dataUrlMime, extForMime } from './util.js';
 import { DEFAULTS } from './settings.js';
-import { renderVisual } from './visuals.js';
+import { renderVisual, cardVisual } from './visuals.js';
 
 // Bump whenever templates, styling or the script change: AnkiConnect compares it with the
 // marker stored in the note type's styling and updates the note types in Anki when it differs.
@@ -824,7 +824,8 @@ export function cardToNote(card, opts = {}) {
   const hint = card.hint || '';
   const tags = [...new Set([...(opts.baseTags || []), ...(card.tags || [])].map(cleanTag).filter(Boolean))];
   const kind = card.type === 'cloze' ? 'cloze' : card.type === 'reversed' ? 'reversed' : 'basic';
-  const diagram = opts.includeDiagram === false || !card.visual ? '' : renderVisual(card.visual);
+  const vis = opts.includeDiagram === false ? null : cardVisual(card);
+  const diagram = vis ? renderVisual(vis) : '';
   const fields = kind === 'cloze'
     ? { Text: ensureCloze(card.front || ''), Hint: hint, Extra: [card.back, card.extra].filter(Boolean).join('<br><br>'), Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip }
     : { Front: card.front || '', Back: card.back || '', Hint: hint, Extra: card.extra || '', Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip };

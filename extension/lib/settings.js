@@ -8,7 +8,7 @@ export const DEFAULTS = {
     anthropic: { apiKey: '', model: 'claude-haiku-5-5' },
   },
   gen: {
-    mode: 'standard',
+    mode: 'auto', // 'auto' picks math, language or standard per video (prompts.detectMode)
     cardType: 'mixed',
     amount: 'density', // 'density' | 'exact'
     density: 'normal',

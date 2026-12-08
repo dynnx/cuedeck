@@ -46,7 +46,7 @@ function row(app, s) {
     h('button', { class: 'lib-main', onclick: () => app.openSet(s.id), 'aria-current': current ? 'true' : null },
       h('span', { class: 'lib-text' },
         h('span', { class: 'lib-title', title: s.title || 'Untitled' }, s.title || 'Untitled'),
-        h('span', { class: 'lib-sub' }, [s.channel || hostOf(s.url), when, s.exported ? `${s.exported.toLocaleString()} in Anki` : null].filter(Boolean).join(' · '))),
+        h('span', { class: 'lib-sub' }, [s.kind === 'pdf' ? 'PDF' : (s.channel || hostOf(s.url)), when, s.exported ? `${s.exported.toLocaleString()} in Anki` : null].filter(Boolean).join(' · '))),
       h('span', { class: 'lib-n' },
         h('b', {}, n.toLocaleString()),
         h('span', {}, n === 1 ? 'card' : 'cards'))),

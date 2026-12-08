@@ -24,9 +24,22 @@
     try { parentWin.postMessage({ type: 'cd-preview-cmd', cmd: String(cmd) }, '*'); } catch { /* ignore */ }
   };
 
-  function show(html) {
+  // LaTeX \( … \) / \[ … \] on the card is drawn as MathML, as Anki draws it with MathJax.
+  // Loaded only when a card has math. Plain-text math is left as is: Anki would show it raw too.
+  const MATH = /\\\(|\\\[|\$\$/;
+  let mathLib = null;
+  const loadMath = () => (mathLib ||= import('../lib/math.js').catch(() => null));
+  let seq = 0;
+  async function show(html) {
+    const n = ++seq;
+    if (MATH.test(String(html || ''))) {
+      const m = await loadMath();
+      if (n !== seq) return; // a newer card arrived meanwhile
+      if (m) { try { html = m.renderMath(String(html), { tidy: false }); } catch (e) { /* keep the LaTeX */ } }
+    }
     const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
-    document.getElementById('cd-style').textContent = Array.from(doc.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+    document.getElementById('cd-style').textContent = Array.from(doc.querySelectorAll('style')).map((s) => s.textContent).join('\n')
+      + '\nmath { font-size: inherit; color: currentColor; } math[display="block"] { display: block math; margin: .5em auto; max-width: 100%; overflow-x: auto; }';
     document.documentElement.className = doc.documentElement.className;
     document.body.className = doc.body.className || 'card';
     const src = doc.getElementById('qa') || doc.body;

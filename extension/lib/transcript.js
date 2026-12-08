@@ -188,6 +188,18 @@ export function hasTiming(segs) {
   return segs.some((s) => s.start != null);
 }
 
+// Segments from a PDF (lib/pdf.js pdfSegments) carry `page`, and hold the page number in
+// start/end where a transcript holds seconds.
+export function isPaged(segs) {
+  return Array.isArray(segs) && segs.some((s) => s.page != null);
+}
+
+// Where a paragraph sits: "[12:05] " for a transcript, "[p. 3] " for a document, '' if unknown.
+export function posLabel(p) {
+  if (p.page != null) return `[p. ${p.page}] `;
+  return p.start != null ? `[${fmtTime(p.start)}] ` : '';
+}
+
 export function transcriptDuration(segs) {
   let max = 0;
   for (const s of segs) max = Math.max(max, s.end ?? 0, s.start ?? 0);
@@ -210,7 +222,10 @@ export function sliceSegments(segs, from, to) {
 
 // Group raw caption lines into readable paragraphs of ~targetSec seconds, breaking at
 // sentence ends where possible. Used for both the LLM input and the transcript view.
+// Document segments (with `page`) group by page instead: a paragraph never spans two pages,
+// a heading is a paragraph of its own (heading: true), and small paragraphs on one page join up to about targetChars.
 export function paragraphs(segs, targetSec = 25) {
+  if (isPaged(segs)) return pageParagraphs(segs);
   const out = [];
   let cur = null;
   for (const s of segs) {
@@ -227,6 +242,25 @@ export function paragraphs(segs, targetSec = 25) {
     } else {
       cur.text += ' ' + s.text;
       cur.end = s.end ?? cur.end;
+      cur.segs.push(s);
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function pageParagraphs(segs, targetChars = 700) {
+  const out = [];
+  let cur = null;
+  for (const s of segs) {
+    const brk = !cur || cur.page !== s.page || s.heading || cur.heading ||
+      (cur.text.length + s.text.length > targetChars && cur.text.length >= 200);
+    if (brk) {
+      if (cur) out.push(cur);
+      cur = { start: s.start, end: s.end, page: s.page, text: s.text, segs: [s] };
+      if (s.heading) cur.heading = true;
+    } else {
+      cur.text += ' ' + s.text;
       cur.segs.push(s);
     }
   }
@@ -263,17 +297,22 @@ export function contextAround(segs, t, { before = 10, after = 25, maxWords = 60 
   return text;
 }
 
-// Text handed to the model: "[m:ss] paragraph" lines.
+// Text handed to the model: "[m:ss] paragraph" lines ("[p. 3] paragraph" for a document).
 export function toPromptText(segs) {
   return paragraphs(segs)
-    .map((p) => (p.start != null ? `[${fmtTime(p.start)}] ` : '') + p.text)
+    .map((p) => posLabel(p) + p.text)
     .join('\n');
 }
 
 export function toPlainText(segs, withTimes = true) {
   return paragraphs(segs)
-    .map((p) => (withTimes && p.start != null ? `[${fmtTime(p.start)}] ` : '') + p.text)
+    .map((p) => (withTimes ? posLabel(p) : '') + p.text)
     .join('\n\n');
+}
+
+// The text of one document page (segments with `page`), for card context.
+export function pageText(segs, page) {
+  return (segs || []).filter((s) => s.page === page).map((s) => s.text).join('\n');
 }
 
 export function toSrt(segs) {

@@ -282,7 +282,9 @@ export function ankiSection(ctx) {
 export function cardsSection(ctx) {
   const g = ctx.settings.gen;
   const set = (k, v, rerender = false) => ctx.save((x) => { x.gen[k] = v; }, { rerender });
-  const modeSub = MODES[g.mode]?.hint || '';
+  const modeSub = g.mode === 'auto'
+    ? 'Math & problem solving for math and science videos, Language learning for language lessons, Key ideas for everything else.'
+    : MODES[g.mode]?.hint || '';
   const c1 = card(heading(ctx, 'What to make'),
     row(ctx, 'Mode', selectEl(Object.entries(MODES).map(([k, m]) => [k, m.label]), g.mode, (v) => set('mode', v, true), { 'aria-label': 'Mode' }), { sub: modeSub }),
     row(ctx, 'Card type', segmented(Object.entries(CARD_TYPES).map(([k, v]) => [k, { basic: 'Q & A', cloze: 'Cloze', reversed: 'Both ways' }[k] || v]), g.cardType, (v) => set('cardType', v), { label: 'Card type' }),

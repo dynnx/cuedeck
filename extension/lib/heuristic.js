@@ -138,3 +138,40 @@ export function heuristicCards(segs, { perMinute = 1, exact = null, cardType = '
   }
   return cards;
 }
+
+// A statement card ("X is Y." on the front, loose elaboration on the back) turned into a cloze
+// that deletes its key term, without AI. Returns { type: 'cloze', front, back, extra } or null
+// when no deletion is clearly safe. Tried in order: a bold term, a math result after "is"/"=",
+// a number in the predicate, the short subject of "X is/are/means …".
+export function statementToCloze(card) {
+  const front = String(card?.front ?? '').trim().replace(/\s+/g, ' ');
+  if (!front || /\{\{c\d+::/.test(front)) return null;
+  const done = (f) => {
+    const back = String(card.back ?? '').trim();
+    const extra = [back, String(card.extra ?? '').trim()].filter(Boolean).join('<br>');
+    return { type: 'cloze', front: f, back: '', extra };
+  };
+  // 1. The bold key term.
+  const bold = /<(b|strong)>([^<]{1,60})<\/\1>/i.exec(front);
+  if (bold) return done(front.replace(bold[0], `{{c1::${bold[2]}}}`));
+  // 2. A math result: "… is \( 2x \)." / "… = \( 4 \)".
+  const math = /(\b(?:is|are|equals|gives|=)\s*)(\\\(.{1,80}?\\\))(\s*[.!]?)$/.exec(front);
+  if (math) return done(front.slice(0, math.index) + math[1] + `{{c1::${math[2]}}}` + math[3]);
+  if (/<[a-z]/i.test(front)) return null; // other markup: too easy to break
+  const plain = front.replace(/[.!]+$/, '');
+  const verb = /^(.{2,60}?)\s+(is|are|was|were|means|equals|refers to|stands for|is called|are called)\s+(.+)$/i.exec(plain);
+  if (!verb) return null;
+  // 3. A number in the predicate ("A right angle is 90 degrees").
+  const num = /(?:^|\s)(-?\d+(?:[.,]\d+)?(?:\s*(?:%|percent|degrees?|km|kg|m|s))?)(?=$|[\s,.;])/i.exec(verb[3]);
+  const tail = front.slice(plain.length);
+  if (num) {
+    const at = verb[1].length + 1 + verb[2].length + 1 + num.index + (num[0].length - num[1].length);
+    return done(plain.slice(0, at) + `{{c1::${num[1]}}}` + plain.slice(at + num[1].length) + tail);
+  }
+  // 4. The short subject: "Osmosis is the movement of water …" → "{{c1::Osmosis}} is …".
+  const art = /^(the|a|an)\s+/i.exec(verb[1]);
+  const subject = art ? verb[1].slice(art[0].length) : verb[1];
+  const n = subject.split(/\s+/).length;
+  if (n > 4 || /^(it|this|that|these|those|there|they|he|she|we|you|i)$/i.test(subject)) return null;
+  return done(`${art ? art[0] : ''}{{c1::${subject}}}${plain.slice(verb[1].length)}${tail}`);
+}

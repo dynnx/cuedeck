@@ -22,6 +22,8 @@ pre { background: var(--bg3); padding: 7px 9px; border-radius: 7px; white-space:
 .top img { width: 22px; height: 22px; border-radius: 5px; display: block; }
 .top h1 { font-size: 16px; font-weight: 700; letter-spacing: -.015em; }
 .top .icon-btn { width: 30px; height: 30px; }
+.top .study-btn { height: 30px; padding: 0 10px; gap: 6px; font-size: 13px; font-weight: 600; border-radius: 8px; }
+.study-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .tabs { display: flex; gap: 2px; margin: 10px 12px 0; padding: 2px; background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; flex: none; }
 :root[data-theme="dark"] .tabs { background: #26272c; }
@@ -296,3 +298,13 @@ audio { height: 30px; max-width: 220px; }
 .rv-done { margin-top: 40px; }
 
 @media (prefers-reduced-motion: reduce) { .cardrow.new, .menu, .modal, .toast, .modal-backdrop { animation: none; } }
+
+/* ---------- PDF sources ---------- */
+.src > .icon-btn { margin: -2px -4px 0 0; }
+.page-range { gap: 6px; }
+.page-range input.num { width: 64px; }
+.drop-hint { margin-top: 2px; }
+body.drop-pdf::after { content: "Drop the PDF to make cards from it"; position: fixed; inset: 8px; z-index: 60; display: flex; align-items: center; justify-content: center; border: 1.5px dashed var(--accent); border-radius: 14px; background: var(--bg2); color: var(--text); font-size: 14px; font-weight: 600; pointer-events: none; }
+.tpage { font-size: 12px; font-weight: 600; color: var(--text2); padding: 8px 6px 2px; font-variant-numeric: tabular-nums; }
+.tpage:first-child { padding-top: 2px; }
+.tpara.thead .ttext { font-weight: 600; }

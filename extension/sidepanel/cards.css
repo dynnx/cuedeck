@@ -200,3 +200,13 @@
 .cz { background: var(--accent-soft); color: var(--link); border-radius: 4px; padding: 0 3px; font-weight: 600; }
 .cz-hint { color: var(--text2); font-weight: 400; font-size: .9em; }
 .cf-empty { padding: 18px 8px; text-align: center; }
+
+/* ---------- math (MathML from lib/math.js) ---------- */
+math { font-size: inherit; color: currentColor; }
+math[display="block"] { display: block math; margin: 8px auto; text-align: center; max-width: 100%; overflow-x: auto; }
+.ed math[display="block"] { margin: 4px auto; }
+.math-src { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--bg3); padding: 1px 5px; border-radius: 5px; }
+
+/* ---------- "Add the board from the video" offer ---------- */
+.frames-offer { display: flex; flex-direction: column; gap: 8px; }
+.frames-offer .row { display: flex; align-items: center; gap: 12px; }

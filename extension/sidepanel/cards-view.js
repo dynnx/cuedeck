@@ -1,13 +1,15 @@
-import { h, icon, menu, toast, errorText, download, confirmDialog, select, trapTab } from './ui.js';
+import { h, icon, menu, toast, errorText, download, confirmDialog, select, trapTab, segmented } from './ui.js';
 import { fmtTime, uid, sanitizeHtml, stripHtml } from '../lib/util.js';
 import { addCards as ankiAdd, openDeckInBrowser } from '../lib/anki-connect.js';
 import { buildApkg } from '../lib/apkg.js';
-import { toAnkiTsv, toTwoColumn, toMarkdown, toJson, safeFileName, toStudyNotes } from '../lib/exporters.js';
+import { toAnkiTsv, toTwoColumn, toMarkdown, toJson, safeFileName, toStudyNotes, toQuizletText, toKahootXlsx, toBlooketCsv, toGimkitCsv, KAHOOT_TIME_LIMITS } from '../lib/exporters.js';
+import { toQuizItems, fetchAiDistractors, arrange, KAHOOT_LIMITS } from '../lib/quiz.js';
 import { clozeNumbers } from '../lib/anki-notes.js';
 import { renderVisual, VISUAL_LABELS } from '../lib/visuals.js';
 import { cardIssues } from '../lib/quality.js';
 import * as prompts from '../lib/prompts.js';
-import { openReview } from './review.js';
+import { openReview, cardVisual } from './review.js';
+import { renderMath, hasMath } from '../lib/math.js';
 
 const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
 // Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
@@ -33,6 +35,8 @@ export function renderCards(app) {
   }
   wrap.append(exportBar(app));
   wrap.append(toolbar(app));
+  const offer = framesOffer(app);
+  if (offer) wrap.append(offer);
   const list = h('div', { class: 'cardlist', id: 'cardlist' });
   const shown = filtered(app);
   for (const c of shown) list.append(cardNode(app, c));
@@ -176,18 +180,189 @@ function exportMenu(app, anchor) {
   const name = safeFileName(app.deckName().split('::').pop());
   const cards = () => exportCards(app).length ? exportCards(app) : selected(app);
   const opt = { deckName: app.deckName(), source: app.set.source, baseTags: tagsFor(app), includeSource: app.settings.anki.includeSource, design: app.settings.design };
-  menu(anchor, [
+  const m = menu(anchor, [
     app.settings.anki.method === 'connect'
       ? { label: 'Anki package (.apkg)', hint: 'with images & audio', icon: 'download', run: () => downloadApkg(app, cards()) }
       : { label: 'Send to Anki (AnkiConnect)', icon: 'send', run: () => sendToAnki(app, anchor) },
     { label: 'Study notes (.html)', hint: 'printable, with diagrams', icon: 'text', run: () => download(name + ' (study notes).html', toStudyNotes(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/html') },
     { label: 'Anki text file (.txt)', hint: 'needs the CueDeck note types', icon: 'text', run: () => download(name + '.txt', toAnkiTsv(cards(), opt), 'text/plain') },
-    { label: 'Two columns (Quizlet, Knowt…)', icon: 'text', run: () => download(name + ' (two columns).txt', toTwoColumn(cards()), 'text/plain') },
+    { label: 'Two columns (Knowt, RemNote…)', icon: 'text', run: () => download(name + ' (two columns).txt', toTwoColumn(cards()), 'text/plain') },
     { label: 'Markdown', icon: 'text', run: () => download(name + '.md', toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/markdown') },
     { label: 'JSON (backup)', icon: 'text', run: () => download(name + '.json', toJson({ ...app.set, cards: cards() }), 'application/json') },
     '-',
     { label: 'Copy as text', icon: 'copy', run: () => { navigator.clipboard.writeText(toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source })); toast('Copied.'); } },
+    '-',
+    ...Object.entries(QUIZ_TOOLS).map(([id, t]) => ({ label: t.name, hint: t.ext ? '.' + t.ext : 'copy', icon: t.ext ? 'download' : 'copy', run: () => quizDialog(app, id) })),
   ]);
+  // A quiet group title above the quiz tools.
+  const first = [...m.querySelectorAll('.menu-item')].find((b) => b.textContent.startsWith(QUIZ_TOOLS.quizlet.name));
+  first?.before(h('div', { class: 'menu-head', role: 'presentation', style: 'padding: 6px 9px 3px; font-size: 12px; font-weight: 600; color: var(--text2);' }, 'Quiz games'));
+  const r = m.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - 8) m.style.top = Math.max(8, window.innerHeight - 8 - r.height) + 'px';
+}
+
+// ---------------- quiz games ----------------
+// Multiple-choice questions for classroom games, written in each tool's own import template
+// (lib/exporters.js), and term/definition text for Quizlet's Import box.
+const QUIZ_TOOLS = {
+  quizlet: { name: 'Quizlet', mc: false, howto: 'In Quizlet: Create → Flashcard set → Import, paste, then Import.', url: 'https://quizlet.com/create-set' },
+  kahoot: { name: 'Kahoot', ext: 'xlsx', mc: true, limits: KAHOOT_LIMITS, times: KAHOOT_TIME_LIMITS, howto: 'In Kahoot: Create → Add → Import → Import spreadsheet, then upload the file.' },
+  blooket: { name: 'Blooket', ext: 'csv', mc: true, times: [5, 10, 20, 30, 45, 60, 90, 120, 180, 240, 300], howto: 'In Blooket: create a set, choose Spreadsheet Import on the edit page, then upload the file.' },
+  gimkit: { name: 'Gimkit', ext: 'csv', mc: true, howto: 'In Gimkit: New Kit → Import from Spreadsheet → Upload File.' },
+};
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const quizPrefs = { time: 20, source: null }; // remembered while the panel is open
+
+function quizDialog(app, toolId) {
+  const tool = QUIZ_TOOLS[toolId];
+  const cards = selected(app).filter((c) => !c._busy);
+  if (!cards.length) { toast('Nothing to export. Select cards first.'); return; }
+  const aiOk = app.settings.provider !== 'offline';
+  let source = !tool.mc ? 'none' : quizPrefs.source === 'local' || !aiOk ? 'local' : 'ai';
+  let time = tool.times?.includes(quizPrefs.time) ? quizPrefs.time : 20;
+  let items = [];
+  let job = null;
+  const ctrl = new AbortController();
+  const opener = document.activeElement;
+  const name = safeFileName(app.deckName().split('::').pop());
+
+  const summary = h('p', { class: 'small' });
+  const skippedBox = h('div');
+  const status = h('p', { class: 'small muted', 'aria-live': 'polite', hidden: true });
+  const preview = h('div', { class: 'stack tight' });
+  const go = h('button', { class: 'btn primary', onclick: () => run() });
+  const titleId = 'quiz-title-' + toolId;
+
+  const compute = () => {
+    items = toQuizItems(cards, { distractors: source, pool: app.set.cards, limits: tool.limits || null });
+    draw();
+  };
+
+  function draw() {
+    const n = items.length;
+    summary.replaceChildren(
+      h('span', { class: 'num' }, String(n)), ` ${tool.mc ? 'question' : 'card'}${n === 1 ? '' : 's'} from `,
+      h('span', { class: 'num' }, String(cards.length)), ` selected card${cards.length === 1 ? '' : 's'}.`,
+      tool.limits ? ` ${tool.name} allows ${tool.limits.question} characters per question and ${tool.limits.answer} per answer.` : '');
+    const sk = items.skipped || [];
+    skippedBox.hidden = !sk.length;
+    skippedBox.replaceChildren(sk.length ? h('details', { class: 'small' },
+      h('summary', {}, `${plural(sk.length, 'card')} skipped`),
+      h('ul', { style: 'margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px;' },
+        sk.map((x) => h('li', {}, h('span', {}, clip(x.text, 60)), h('span', { class: 'muted' }, ` · ${x.reason}`))))) : '');
+    preview.replaceChildren(...items.slice(0, 2).map((it) => previewItem(it, tool)));
+    if (!n) preview.append(h('p', { class: 'small muted' }, 'No card can be turned into a question.'));
+    go.disabled = !n;
+    go.replaceChildren(tool.ext ? icon('download', 15) : icon('copy', 15), h('span', {}, tool.ext ? `Download .${tool.ext}` : 'Copy for Quizlet'));
+  }
+
+  async function fetchAi() {
+    if (source !== 'ai' || job) return;
+    status.hidden = false;
+    status.textContent = 'Writing wrong answers…';
+    job = fetchAiDistractors(cards, {
+      settings: app.settings, limits: tool.limits || null, signal: ctrl.signal,
+      onProgress: (d, t) => { status.textContent = `Writing wrong answers… ${d} of ${t}`; },
+    }).then((res) => {
+      if (res.got) app.saveSetSoon();
+      if (res.error) status.textContent = `Your AI service did not answer (${errorText(res.error)}). Wrong answers come from other cards in this deck instead.`;
+      else status.hidden = true;
+    }).catch((e) => {
+      if (e?.name === 'AbortError') return;
+      status.textContent = `Your AI service did not answer (${errorText(e)}). Wrong answers come from other cards in this deck instead.`;
+    }).finally(() => {
+      job = null;
+      if (!ctrl.signal.aborted) compute();
+    });
+  }
+
+  async function run() {
+    if (job) {
+      go.disabled = true;
+      go.dataset.waiting = '1';
+      await job;
+      delete go.dataset.waiting;
+      if (ctrl.signal.aborted) return;
+    }
+    if (!items.length) return;
+    quizPrefs.time = time;
+    if (tool.mc) quizPrefs.source = source;
+    const n = items.length;
+    try {
+      if (toolId === 'quizlet') {
+        await navigator.clipboard.writeText(toQuizletText(items));
+        close();
+        toast(`Copied ${plural(n, 'card')}. ${tool.howto}`, { kind: 'ok', timeout: 10000, action: { label: 'Open Quizlet', run: () => openUrl(tool.url) } });
+        return;
+      }
+      if (toolId === 'kahoot') download(`${name} (Kahoot).xlsx`, new Blob([await toKahootXlsx(items, { JSZip: window.JSZip, timeLimit: time })], { type: XLSX_MIME }));
+      else if (toolId === 'blooket') download(`${name} (Blooket).csv`, toBlooketCsv(items, { timeLimit: time }), 'text/csv');
+      else download(`${name} (Gimkit).csv`, toGimkitCsv(items), 'text/csv');
+      close();
+      toast(`Saved ${plural(n, 'question')}. ${tool.howto}`, { kind: 'ok', timeout: 10000 });
+    } catch (e) {
+      toast('Export failed: ' + errorText(e), { kind: 'error', timeout: 8000 });
+    }
+  }
+
+  const controls = [];
+  if (tool.times) {
+    controls.push(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Time limit'),
+      select(tool.times.map((t) => [String(t), `${t} seconds`]), String(time), (v) => { time = +v; }, { 'aria-label': 'Time limit' })));
+  }
+  if (tool.mc) {
+    controls.push(h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Wrong answers from'),
+      aiOk ? segmented([['ai', 'Your AI service'], ['local', 'Other cards in this deck']], source, (v) => { source = v; status.hidden = true; compute(); fetchAi(); }, { small: true, label: 'Wrong answers from' })
+        : h('p', { class: 'small muted' }, 'Other cards in this deck. Choose an AI service in Settings for better wrong answers.'),
+      status));
+  }
+
+  const dialog = h('div', { class: 'modal wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+    h('h2', { id: titleId }, `Export to ${tool.name}`),
+    summary,
+    skippedBox,
+    ...controls,
+    h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Preview'), preview),
+    tool.mc ? null : h('p', { class: 'small muted' }, tool.howto),
+    h('div', { class: 'row end' },
+      tool.url ? h('button', { class: 'link small', style: 'margin-right: auto; display: inline-flex; align-items: center; gap: 4px;', onclick: () => openUrl(tool.url) }, 'Open Quizlet', icon('external', 12)) : null,
+      h('button', { class: 'btn', onclick: () => close() }, 'Cancel'),
+      go));
+  const backdrop = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === backdrop) close(); } }, dialog);
+  const key = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'Tab') trapTab(e, dialog);
+  };
+  function close() {
+    ctrl.abort();
+    document.removeEventListener('keydown', key, true);
+    backdrop.remove();
+    if (opener?.isConnected) opener.focus?.();
+  }
+  document.addEventListener('keydown', key, true);
+  compute();
+  document.body.append(backdrop);
+  go.focus();
+  fetchAi();
+}
+
+function previewItem(it, tool) {
+  if (!tool.mc) {
+    return h('div', { class: 'note small' },
+      h('div', { style: 'font-weight: 600;' }, it.question),
+      h('div', { class: 'muted', style: 'margin-top: 2px;' }, it.correct));
+  }
+  const { options, correct } = arrange(it);
+  return h('div', { class: 'note small' },
+    h('div', { style: 'font-weight: 600; margin-bottom: 5px;' }, it.question),
+    h('ol', { style: 'margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px;' },
+      options.map((o, i) => h('li', { style: i === correct ? 'font-weight: 600;' : 'color: var(--text2);' },
+        o, i === correct ? h('span', { style: 'color: var(--good); margin-left: 6px; display: inline-flex; vertical-align: -2px;', 'aria-label': 'correct', title: 'Correct answer' }, icon('check', 13)) : null))));
+}
+
+const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s);
+function openUrl(url) {
+  if (globalThis.chrome?.tabs?.create) chrome.tabs.create({ url });
+  else window.open(url, '_blank', 'noopener');
 }
 
 // ---------------- toolbar ----------------
@@ -224,8 +399,8 @@ function toolbar(app) {
   return bar;
 }
 
-async function batchFrames(app) {
-  const cards = selected(app).filter((c) => c.t != null && !c.image);
+async function batchFrames(app, pool = selected(app)) {
+  const cards = pool.filter((c) => c.t != null && !c.image);
   if (!cards.length) { toast('No selected cards need a frame.'); return; }
   if (app.source?.frameId == null) { toast('Open the video to capture frames.', { kind: 'error' }); return; }
   let n = 0;
@@ -238,6 +413,29 @@ async function batchFrames(app) {
   app.saveSetSoon();
   app.render();
   toast(`Added ${n} frame${n === 1 ? '' : 's'}.`, { kind: 'ok' });
+}
+
+// "Add the board from the video": in a lecture or math video the board or slide at each card's
+// moment is worth having on the back. Offered once per set, quietly, above the card list.
+const LECTURE_RE = /\b(calculus|algebra|geometry|trigonometry|precalculus|statistics|probability|physics|chemistry|math|maths|mathematics|lecture|course|lesson|class|tutorial|derivatives?|integrals?|equations?)\b/i;
+function framesOffer(app) {
+  const set = app.set;
+  if (!set || set.framesOffer === 'dismissed' || app.source?.frameId == null) return null;
+  const timed = set.cards.filter((c) => c.t != null);
+  const missing = timed.filter((c) => !c.image);
+  if (missing.length < 2 || missing.length * 2 <= timed.length) return null;
+  const words = [set.source?.title, set.deckName, ...(set.tags || []), ...set.cards.slice(0, 40).flatMap((c) => c.tags || [])].filter(Boolean).join(' ');
+  const lecture = LECTURE_RE.test(words) || set.cards.some((c) => hasMath(c.front) || hasMath(c.back) || hasMath(c.extra));
+  if (!lecture) return null;
+  const note = h('div', { class: 'note frames-offer', role: 'region', 'aria-label': 'Video frames' },
+    h('p', { class: 'small' }, 'Add the video frame at each card\'s moment, so the board or slide is on the back.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn small', onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        await batchFrames(app, set.cards);
+      } }, 'Add frames'),
+      h('button', { class: 'link small muted', onclick: () => { set.framesOffer = 'dismissed'; app.saveSetSoon(); note.remove(); } }, 'Not now')));
+  return note;
 }
 
 async function captureFrame(app, t) {
@@ -277,11 +475,19 @@ function clozeDisplay(html) {
 function editable(cls, html, placeholder, onChange, { display } = {}) {
   const el = h('div', { class: 'ed ' + cls, contentEditable: 'true', 'data-placeholder': placeholder, spellcheck: true, role: 'textbox', 'aria-label': placeholder });
   let raw = html || '';
-  const pretty = () => (display && raw && document.activeElement !== el ? display(raw) : raw);
+  // The pretty view (cloze highlights, rendered math) is only shown while the field isn't being
+  // edited; on focus the raw text ({{c1::…}}, LaTeX) comes back so it can be edited.
+  let prettyShown = false;
+  const pretty = () => {
+    const out = display && raw && document.activeElement !== el ? display(raw) : raw;
+    prettyShown = out !== raw;
+    return out;
+  };
   el.innerHTML = pretty();
   if (display) {
     el.addEventListener('focus', () => {
-      if (el.innerHTML === raw) return;
+      if (!prettyShown) return;
+      prettyShown = false;
       el.innerHTML = raw;
       const r = document.createRange();
       r.selectNodeContents(el);
@@ -318,10 +524,10 @@ function cardNode(app, c) {
     save();
     redraw();
   }, { class: 'type-sel', 'aria-label': 'Card type' });
-  const front = editable('front', c.front, c.type === 'cloze' ? 'Text with {{c1::deletion}}' : 'Question', (v) => { c.front = v; save(); }, c.type === 'cloze' ? { display: clozeDisplay } : {});
-  const back = editable('back', c.back, c.type === 'cloze' ? 'Note (optional)' : 'Answer', (v) => { c.back = v; save(); });
-  const hint = editable('hint', c.hint, 'Hint (optional)', (v) => { c.hint = v; save(); });
-  const extra = editable('extra', c.extra, 'Explanation or example (optional)', (v) => { c.extra = v; save(); });
+  const front = editable('front', c.front, c.type === 'cloze' ? 'Text with {{c1::deletion}}' : 'Question', (v) => { c.front = v; save(); }, { display: c.type === 'cloze' ? (s) => renderMath(clozeDisplay(s)) : renderMath });
+  const back = editable('back', c.back, c.type === 'cloze' ? 'Note (optional)' : 'Answer', (v) => { c.back = v; save(); }, { display: renderMath });
+  const hint = editable('hint', c.hint, 'Hint (optional)', (v) => { c.hint = v; save(); }, { display: renderMath });
+  const extra = editable('extra', c.extra, 'Explanation or example (optional)', (v) => { c.extra = v; save(); }, { display: renderMath });
   front.addEventListener('keydown', (e) => {
     // Cmd/Ctrl+Shift+C: wrap the selection in a cloze deletion, like Anki.
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
@@ -379,19 +585,21 @@ function qualityNode(app, c, redraw) {
 }
 
 // The card's diagram, drawn the way Anki will show it.
+// cardVisual: the stored diagram, or a graph drawn locally from the card's function.
 function diagramNode(app, c, redraw) {
-  if (!c.visual) return null;
-  const html = renderVisual(c.visual);
+  const vis = cardVisual(c);
+  if (!vis) return null;
+  const html = renderVisual(vis);
   if (!html) return null;
   const art = h('div', { class: 'dg-art' });
   art.innerHTML = html; // our own SVG: escaped text, no script, no links
   return h('figure', { class: 'dg' },
     h('figcaption', { class: 'dg-head' },
       icon('chart', 13),
-      h('span', {}, VISUAL_LABELS[c.visual.kind] || 'Diagram'),
+      h('span', {}, VISUAL_LABELS[vis.kind] || 'Diagram'),
       h('span', { class: 'grow' }),
       app.settings.provider !== 'offline' ? h('button', { class: 'link small', title: 'Ask the AI for a different diagram', onclick: () => app.rewrite(c, 'visual') }, 'Redo') : null,
-      h('button', { class: 'icon-btn mini', title: 'Remove diagram', 'aria-label': 'Remove diagram', onclick: () => { delete c.visual; app.saveSetSoon(); redraw(); } }, icon('x', 11))),
+      h('button', { class: 'icon-btn mini', title: 'Remove diagram', 'aria-label': 'Remove diagram', onclick: () => { c.visual = { kind: 'none' }; app.saveSetSoon(); redraw(); } }, icon('x', 11))),
     art);
 }
 
@@ -424,7 +632,7 @@ function cardMenu(app, c, anchor, node) {
     .filter((k) => !(k === 'cloze' && c.type === 'cloze') && !(k === 'reverse' && c.type === 'reversed'))
     .sort((a, b) => rank(a) - rank(b))
     .map((k) => ({
-      label: k === 'hint' && (c.hint || '').trim() ? 'Rewrite the hint' : k === 'visual' && c.visual ? 'Redo the diagram' : prompts.REWRITE_LABELS?.[k] || REWRITE_LABEL[k] || k[0].toUpperCase() + k.slice(1),
+      label: k === 'hint' && (c.hint || '').trim() ? 'Rewrite the hint' : k === 'visual' && cardVisual(c) ? 'Redo the diagram' : prompts.REWRITE_LABELS?.[k] || REWRITE_LABEL[k] || k[0].toUpperCase() + k.slice(1),
       run: () => app.rewrite(c, k),
     })) : [];
   menu(anchor, [

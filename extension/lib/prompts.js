@@ -4,12 +4,38 @@
 // prompts" (focused, precise, consistent, tractable, effortful).
 import { VISUAL_SCHEMA, visualRules } from './visuals.js';
 
+// Cards that teach a method, not just name it. Written for calculus-style lectures but
+// general enough for algebra, statistics, physics and chemistry.
+const MATH_GUIDE = `The learner wants to be able to SOLVE problems like the ones in the video, not just recognise words. Make cards that teach:
+- Rule and formula cards: the rule in LaTeX, e.g. "What is the power rule for \\( \\frac{d}{dx} x^n \\)?" → "\\( n x^{n-1} \\)". Explain each symbol in "extra".
+- Worked-problem cards: "front" = a concrete problem worked in the video (e.g. "Find \\( \\lim_{x \\to 2} \\frac{x^2-4}{x-2} \\)"), "back" = only the final answer, "extra" = the steps as a short <ol> of 2–5 steps, one line each.
+- "Which technique?" cards: show an expression and ask which method fits and why in a few words (e.g. factor and cancel, multiply by the conjugate, L'Hôpital's rule, substitution, the chain rule).
+- Why/intuition cards: the reason behind a rule (e.g. "Why can't you always find \\( \\lim_{x \\to a} f(x) \\) by computing \\( f(a) \\)?").
+- Misconception cards: a common mistake the video warns about, asked as a question with the correct answer.
+- Write ALL math in LaTeX \\( … \\): exponents \\( x^{-1/2} \\), roots \\( 4\\sqrt{x} \\), fractions \\( \\frac{a}{b} \\), limits, derivatives and integrals. Never write x^2, sqrt(x) or 1/2 as plain text.
+- Every "front" is a question or a problem to solve, never a statement.
+- Check every computed answer twice by redoing the calculation (substitute the value, differentiate again, plug back in). If you are not certain a result is right, skip that problem: a missing card is better than a wrong one.
+- When one function is central to a card, add a "plot" diagram of it with markers if diagrams are on: a hole at the point a limit approaches, a tangent at the point of a derivative, a shaded area for a definite integral.`;
+
+const STANDARD_GUIDE = `Cover the most important facts, ideas and takeaways a viewer should remember a month later.
+Mix "what" questions with a few "why/how" questions.`;
+
 export const MODES = {
+  auto: {
+    label: 'Automatic',
+    hint: 'Picks the best style for the video',
+    // Resolved to a real mode before generating (detectMode); this is only the fallback.
+    guide: STANDARD_GUIDE,
+  },
   standard: {
     label: 'Key ideas',
     hint: 'The main facts and ideas, balanced.',
-    guide: `Cover the most important facts, ideas and takeaways a viewer should remember a month later.
-Mix "what" questions with a few "why/how" questions.`,
+    guide: STANDARD_GUIDE,
+  },
+  math: {
+    label: 'Math & problem solving',
+    hint: 'Rules, worked problems and graphs, for math and science',
+    guide: MATH_GUIDE,
   },
   deep: {
     label: 'Deep learning',
@@ -63,6 +89,45 @@ Mix "what" questions with a few "why/how" questions.`,
   },
 };
 
+// ---- automatic mode ----
+const MATH_TITLE = /\b(calculus|pre-?calculus|algebra|derivatives?|integrals?|integration|differentiation|differential equations?|limits? and continuity|trigonometry|trig identities|geometry|statistics|probability|physics|kinematics|(?:classical|quantum|fluid|newtonian) mechanics|thermodynamics|electromagnetism|linear algebra|matri(?:x|ces)|vectors?|polynomials?|logarithms?|exponents?|quadratic|equations?|fractions|arithmetic|math|maths|mathematics|stoichiometry|sat math|ap calc(?:ulus)?)\b/i;
+// Strong signals in speech: words that rarely appear outside math and science teaching.
+const MATH_WORDS = /\b(derivatives?|integrals?|integrate|differentiate|limits?|approaches|squared|cubed|square roots?|exponents?|polynomials?|numerators?|denominators?|asymptotes?|slopes?|tangent|secant|factor(?:ing|ise|ize)?|equations?|variables?|coefficients?|theorem|quotient rule|product rule|chain rule|power rule|f of x|g of x|dy dx|d ?y over d ?x|x squared|x cubed|to the power|plus|minus|divided by|times|equals|sine|cosine|logarithm|radians?|vectors?|matri(?:x|ces)|velocity|acceleration)\b|[=^√∫∑π]|\bx\s*[\^²³]|\d\s*[+\-*/]\s*\d/gi;
+
+export const LANGUAGE_NAMES = {
+  English: 'en', Spanish: 'es', French: 'fr', German: 'de', Italian: 'it', Portuguese: 'pt', Dutch: 'nl', Polish: 'pl', Russian: 'ru',
+  Ukrainian: 'uk', Turkish: 'tr', Arabic: 'ar', Hebrew: 'he', Hindi: 'hi', Bengali: 'bn', Japanese: 'ja', Korean: 'ko', 'Chinese (Simplified)': 'zh',
+  'Chinese (Traditional)': 'zh', Chinese: 'zh', Mandarin: 'zh', Cantonese: 'zh', Vietnamese: 'vi', Thai: 'th', Indonesian: 'id', Swedish: 'sv', Norwegian: 'no',
+  Danish: 'da', Finnish: 'fi', Greek: 'el', Czech: 'cs', Romanian: 'ro', Hungarian: 'hu', Latin: 'la', Tagalog: 'tl', Persian: 'fa', Swahili: 'sw',
+};
+const LANG_RE = new RegExp(`\\b(${Object.keys(LANGUAGE_NAMES).map((n) => n.replace(/[()]/g, '\\$&')).join('|')}|Español|Français|Deutsch|Italiano|日本語|한국어|中文)\\b`, 'i');
+const LEARNING = /\b(learn(?:ing)?|lessons?|listening|speaking|pronunciation|vocabulary|vocab|phrases|words|grammar|conversation|chat|practice|practise|for beginners|beginner|comprehensible input|dialogues?|immersion|native speakers?)\b/i;
+
+// Picks the mode for "Automatic": 'math' for math and science teaching, 'language' for
+// language-learning videos, else 'standard'. lang = transcript language code (e.g. "fr"),
+// cardLanguage = the card language setting ("auto" or a name like "English").
+export function detectMode({ title = '', channel = '', text = '', lang = '', cardLanguage = 'auto' } = {}) {
+  const head = `${title || ''} ${channel || ''}`;
+  if (MATH_TITLE.test(head)) return 'math';
+  const sample = String(text || '').slice(0, 30000);
+  const words = sample.split(/\s+/).filter(Boolean).length;
+  if (words >= 60) {
+    const hits = (sample.match(MATH_WORDS) || []).length;
+    if (hits >= 12 && hits / words >= 0.035) return 'math';
+  }
+  if (LANG_RE.test(head) && LEARNING.test(head.replace(LANG_RE, ' '))) return 'language';
+  const spoken = String(lang || '').toLowerCase().split(/[-_]/)[0];
+  const wanted = LANGUAGE_NAMES[cardLanguage];
+  if (spoken && wanted && spoken !== wanted) return 'language';
+  return 'standard';
+}
+
+// The real mode for a run: "auto" (or an unknown value) resolves with detectMode.
+export function resolveMode(mode, info = {}) {
+  if (mode && mode !== 'auto' && MODES[mode]) return mode;
+  return detectMode(info);
+}
+
 export const CARD_TYPES = {
   mixed: 'Mixed',
   basic: 'Question & answer',
@@ -85,7 +150,7 @@ const DIFFICULTY = {
 };
 
 export function systemPrompt(opts) {
-  const mode = MODES[opts.mode] || MODES.standard;
+  const mode = MODES[opts.mode] || MODES.standard; // "auto" falls back to the standard guide
   const lang = opts.language && opts.language !== 'auto'
     ? `Write all cards in ${opts.language}${opts.mode === 'language' ? ' (except the word/phrase and example sentence on the front, which stay in the video\'s language)' : ''}.`
     : `Write the cards in the same language as the transcript.`;
@@ -142,7 +207,7 @@ export function userPrompt({ meta, chunkText, chunkIndex, chunkCount, target, co
     parts.push('Write as many cards as the content deserves: every important idea gets a card, nothing filler-ish does.');
   }
   if (covered?.length) {
-    parts.push(`ALREADY COVERED in earlier parts — do not repeat these:\n${covered.map((c) => '- ' + c).join('\n')}`);
+    parts.push(`ALREADY COVERED in earlier parts (question → answer). Do not make another card that tests the same fact, even worded differently or as a cloze:\n${covered.map((c) => '- ' + c).join('\n')}`);
   }
   parts.push(`TRANSCRIPT:\n${chunkText}`);
   return parts.join('\n\n');
@@ -218,9 +283,75 @@ ${context ? `\nTRANSCRIPT CONTEXT (around this card):\n${context}` : ''}
 Reply with JSON only: {"cards":[…]} using the same card format (keep "t" as "${card.tLabel || ''}").`;
 }
 
+// One call per section that fixes the cards the checks flagged (quality.js): statements on the
+// front, references to the video, yes/no questions, long answers, math that fails a check.
+// items: [{ card, problems: ['…'] }].
+export const REPAIR_GUIDE = 'Turn each card into a real question with a short answer, or into a cloze with one meaningful deletion. Keep the same fact and the same type unless the type is the problem. Fix every problem listed for the card; when a math answer is wrong, recompute it carefully and correct it (or drop the card if you cannot be sure).';
+
+export function repairPrompt(items, context) {
+  const list = items.map(({ card, problems }, i) => `${i + 1}. ${JSON.stringify({ type: card.type, front: card.front, back: card.back, hint: card.hint || '', extra: card.extra || '' })}
+   Problems: ${problems.join(' ')}`).join('\n');
+  return `${REPAIR_GUIDE}
+Return the fixed cards in the same order, one card per input card (two only when a card holds two facts). Keep useful hints and extras.
+
+CARDS:
+${list}
+${context ? `\nTRANSCRIPT CONTEXT:\n${context}` : ''}
+
+Reply with JSON only: {"cards":[…]} using the same card format.`;
+}
+
 export function selectionPrompt(text, source) {
   return `Make flashcards from this passage${source ? ` (from "${source}")` : ''}. Every important idea in it gets a card.
 
 PASSAGE:
 ${text}`;
+}
+
+// ---- quiz games: wrong answers for multiple choice ----
+// items: [{ question, correct, kind }] in plain text (lib/quiz.js). One call per batch.
+export const DISTRACTOR_SYSTEM = 'You write wrong answer options for multiple-choice quiz questions used in classroom games. You reply with JSON only.';
+
+export const DISTRACTOR_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          i: { type: 'integer' },
+          wrong: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['i', 'wrong'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['items'],
+  additionalProperties: false,
+};
+
+const KIND_NOTE = {
+  number: 'a number: give other numbers in the same format and unit, near the right value (common slips: off by one, wrong sign, doubled or halved)',
+  year: 'a year: give other years close to it',
+  formula: 'a formula or expression: give expressions in the same notation with a typical mistake (wrong sign, wrong exponent, wrong function, flipped fraction)',
+  term: 'a short term: give other terms of the same category',
+  text: 'a short phrase: give phrases of the same length and grammar',
+};
+
+export function distractorPrompt(items, { maxLength = 75 } = {}) {
+  const list = items.map((it, i) => `${i + 1}. ${JSON.stringify({ question: it.question, correct: it.correct })}${KIND_NOTE[it.kind] ? `\n   The answer is ${KIND_NOTE[it.kind]}.` : ''}`).join('\n');
+  return `For each question below, write exactly 3 wrong answers.
+Rules:
+- Each wrong answer is plausible to a student who half-knows the topic, but clearly and certainly wrong. Never a synonym, an equivalent form, a rounding or a partly correct version of the correct answer.
+- Same type, format and length as the correct answer: a number for a number (same unit), a formula for a formula, a year for a year, a short term for a short term.
+- Write math as plain text with Unicode symbols (x², √x, π, →, ≤), never LaTeX or Markdown.
+- No "all of the above", "none of the above", jokes or answers that repeat the question.
+- The 3 wrong answers differ from each other. Each is at most ${maxLength} characters.
+
+QUESTIONS:
+${list}
+
+Reply with JSON only: {"items":[{"i":1,"wrong":["…","…","…"]}, …]} with one entry per question, "i" being its number.`;
 }

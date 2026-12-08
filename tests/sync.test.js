@@ -50,6 +50,21 @@ test('a library set becomes a deck: selected cards, known fields, a drawn diagra
   assert.equal(defaultDeckName(sampleSet(), '{channel}::{date}'), 'Sci::2026-12-06');
 });
 
+test('a card about a function gets a drawn graph as its diagram, without a visual key', () => {
+  const d = buildDeck(sampleSet({ cards: [
+    { id: 'm1', type: 'basic', front: 'What is the limit as x approaches 0 of sin(7x) / x?', back: '7' },
+    { id: 'm2', type: 'basic', front: 'What is the derivative of x²?', back: '2x', visual: { kind: 'none' } },
+    { id: 'm3', type: 'basic', front: 'Calculus 1 is about approach, change, and accumulation.', back: 'A' },
+  ] }));
+  const [m1, m2, m3] = d.cards;
+  assert.match(m1.diagram, /^<figure class="cd-fig cd-fig-plot"[\s\S]*<svg class="cd-viz"[\s\S]*fill="none" stroke="#0a84ff" class="cdv-as"/);
+  assert.doesNotMatch(m1.diagram, /NaN/);
+  assert.equal(m1.visual, undefined);
+  assert.equal(m2.diagram, undefined, 'the person removed it');
+  assert.equal(m2.visual, undefined);
+  assert.equal(m3.diagram, undefined);
+});
+
 test('pictures: too big ones stay home, and newest decks keep theirs first', () => {
   const big = buildDeck(sampleSet({ cards: [{ id: 'x', front: 'Q', back: 'A', image: img(IMAGE_MAX + 1) }, { id: 'y', front: 'Q', back: 'A', image: 'https://not-a-data-url' }] }));
   assert.equal(big.cards[0].image, undefined);
@@ -292,4 +307,26 @@ test('errors are explained, and stored for the settings page', async () => {
   await assert.rejects(syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage }), /can't create gists/);
   assert.match(storage.state.lastError, /can't create gists/);
   assert.equal(storage.state.lastErrorAt, NOW);
+});
+
+test('study progress from this browser and from the phone meet in the gist: per card the newer review wins', async () => {
+  const r = (state, due, updated) => ({ state, step: 0, due, s: 3, d: 5, reps: 1, lapses: 0, last: updated, updated });
+  const phone = { 'c1|0': r(2, NOW + DAY, NOW - 5000), 'c2|0': r(2, NOW + 2 * DAY, NOW - 9000) };
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: {}, reviews: phone };
+  const gh = fakeGitHub({ gists: [gist('g', { [FILE]: { content: JSON.stringify(remote) } })] });
+  let local = { 'c1|0': r(2, NOW + 3 * DAY, NOW - 1000), 'c3|0': r(1, NOW + 60000, NOW - 2000) };
+  const store = { get: async () => ({ ...local }), set: async (m) => { local = { ...m }; } };
+  await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage: memStorage(), reviews: store });
+  const doc = JSON.parse(gh.gists[0].files[FILE].content);
+  assert.equal(doc.reviews['c1|0'].due, NOW + 3 * DAY, 'the browser answered c1 later');
+  assert.equal(doc.reviews['c2|0'].due, NOW + 2 * DAY, 'the phone\'s c2 is kept');
+  assert.ok(doc.reviews['c3|0'], 'the browser\'s new review goes up');
+  assert.deepEqual(Object.keys(local).sort(), ['c1|0', 'c2|0', 'c3|0'], 'and the phone\'s comes down');
+});
+
+test('without a review store (tests, background) sync leaves reviews as they are', async () => {
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: {}, reviews: { 'c1|0': { state: 2, due: 1, updated: 5 } } };
+  const gh = fakeGitHub({ gists: [gist('g', { [FILE]: { content: JSON.stringify(remote) } })] });
+  await syncNow({ fetch: gh.fetch, now: NOW, settings: settings(), sets: [sampleSet()], storage: memStorage(), reviews: null });
+  assert.deepEqual(JSON.parse(gh.gists[0].files[FILE].content).reviews, remote.reviews);
 });

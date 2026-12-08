@@ -3,7 +3,16 @@
 // answer, then the answer with a gentle comparison, the extra and the transcript context.
 import { h, icon } from './ui.js';
 import { sanitizeHtml, stripHtml, fmtTime } from '../lib/util.js';
-import { renderVisual } from '../lib/visuals.js';
+import * as visuals from '../lib/visuals.js';
+import { renderMath } from '../lib/math.js';
+
+const { renderVisual } = visuals;
+// visuals.cardVisual (1.3): the card's diagram, or an automatic graph of its function, or null
+// when the person removed it. Falls back to the stored diagram on an older visuals.js.
+export const cardVisual = visuals.cardVisual
+  || ((c) => (c?.noAutoVisual || c?.visual?.kind === 'none' ? null : c?.visual || null));
+// Card HTML for display: sanitized, then math drawn as MathML (sanitizers drop <math>).
+const show = (s) => renderMath(sanitizeHtml(s));
 
 const CLOZE = /\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g;
 function clozeFront(text) {
@@ -102,12 +111,12 @@ export function openReview(app, cards, { title = 'Review', onClose } = {}) {
 
     const card = h('div', { class: 'rv-card' + (cloze ? ' cloze' : '') },
       h('div', { class: 'rv-kind small muted' }, cloze ? 'Fill in the gap' : reverse ? 'Reverse' : 'Question'),
-      h('div', { class: 'rv-q', html: sanitizeHtml(q) }));
+      h('div', { class: 'rv-q', html: show(q) }));
 
     if (!shown) {
       if (hint) {
         card.append(hintOpen || design.hintButton === false
-          ? h('div', { class: 'rv-hint', html: sanitizeHtml(hint) })
+          ? h('div', { class: 'rv-hint', html: show(hint) })
           : h('button', { class: 'rv-pill', onclick: () => { hintOpen = true; draw(); } }, 'Show hint', h('kbd', {}, 'H')));
       }
       if (recall !== 'off') {
@@ -123,23 +132,24 @@ export function openReview(app, cards, { title = 'Review', onClose } = {}) {
       }
       foot.append(h('button', { class: 'btn primary wide', onclick: reveal }, 'Show answer', h('kbd', {}, 'Space')));
     } else {
-      card.append(h('hr'), h('div', { class: 'rv-a', html: sanitizeHtml(a) }));
-      if (cloze && c.back) card.append(h('div', { class: 'rv-extra', html: sanitizeHtml(c.back) }));
+      card.append(h('hr'), h('div', { class: 'rv-a', html: show(a) }));
+      if (cloze && c.back) card.append(h('div', { class: 'rv-extra', html: show(c.back) }));
       const cmp = compareAnswer(typed, plainAnswer);
       if (cmp) {
         card.append(h('div', { class: 'rv-typed ' + cmp.level },
           h('span', { class: 'rv-typed-label' }, h('span', { class: 'dot' }), 'Your answer · ' + cmp.label),
           h('span', { class: 'rv-typed-text' }, typed)));
       }
-      if (hint && hintOpen) card.append(h('div', { class: 'rv-hint quiet', html: sanitizeHtml(hint) }));
-      if (c.extra) card.append(h('div', { class: 'rv-extra', html: sanitizeHtml(c.extra) }));
-      if (c.visual) { const html = renderVisual(c.visual); if (html) { const d = h('div', { class: 'rv-fig' }); d.innerHTML = html; card.append(d); } }
+      if (hint && hintOpen) card.append(h('div', { class: 'rv-hint quiet', html: show(hint) }));
+      if (c.extra) card.append(h('div', { class: 'rv-extra', html: show(c.extra) }));
+      const vis = cardVisual(c);
+      if (vis) { const html = renderVisual(vis); if (html) { const d = h('div', { class: 'rv-fig' }); d.innerHTML = html; card.append(d); } }
       if (c.image) card.append(h('img', { class: 'rv-img', src: c.image, alt: '' }));
       if (c.audio) card.append(h('audio', { src: c.audio, controls: true, autoplay: true }));
       const ctx = (c.context || '').trim();
       if (ctx && design.context !== false) {
         card.append(h('figure', { class: 'rv-ctx' },
-          h('figcaption', { class: 'small muted' }, 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : null),
+          h('figcaption', { class: 'small muted' }, c.page != null ? 'From the document' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
           h('p', {}, ctx)));
       }
       if (c.t != null && app.source?.frameId != null) card.append(h('button', { class: 'link small rv-watch', onclick: () => app.seek(c.t) }, icon('play', 11), 'Watch this part ', h('span', { class: 'num' }, fmtTime(c.t))));

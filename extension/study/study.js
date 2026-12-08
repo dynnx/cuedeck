@@ -1,0 +1,628 @@
+// CueDeck study page: decks, a deck's overview and card browser, and FSRS study sessions that
+// schedule exactly like the iPhone app (lib/fsrs.js, lib/studyqueue.js) and keep progress in
+// chrome.storage.local (lib/reviews.js) for sync.
+//
+// Routes (location.hash):  ''  decks  ·  #deck=<setId>  one deck  ·  #study=<setId|all>  study
+import { getAllSets } from '../lib/db.js';
+import { loadSettings } from '../lib/settings.js';
+import { Scheduler, Rating, RATINGS, RATING_TITLES, label as ivlLabel, State } from '../lib/fsrs.js';
+import { deckFromSet, plan, nextCard, queueOf, studyCards, cardStage, progress, nextDue, dayKey, dayBounds, LEARN_AHEAD } from '../lib/studyqueue.js';
+import {
+  getReviews, commitAnswer, undoLast, getUndo, clearUndo, getDayLog, getHistory, getStudySettings, saveStudySettings, KEYS, reviewListeners,
+} from '../lib/reviews.js';
+import { h, icon, plural } from './dom.js';
+import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './render.js';
+
+const $ = (s) => document.querySelector(s);
+const main = $('#main');
+const bar = $('#bar');
+const DAY = 86_400_000;
+
+const app = {
+  decks: [], reviews: {}, log: null, settings: null, design: {}, history: {},
+  view: null, // 'decks' | 'deck' | 'study'
+};
+
+// ======================================================================= data
+
+async function load() {
+  const [sets, reviews, log, settings, history, ext] = await Promise.all([
+    getAllSets().catch(() => []), getReviews(), getDayLog(), getStudySettings(), getHistory(), loadSettings().catch(() => null),
+  ]);
+  app.decks = sets.map(deckFromSet).filter((d) => d.cards.length).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  app.reviews = reviews;
+  app.log = log;
+  app.settings = settings;
+  app.history = history;
+  app.design = ext?.design || {};
+  applyTheme(ext?.ui?.theme);
+}
+
+function applyTheme(theme = 'auto') {
+  document.documentElement.dataset.theme = ['light', 'dark'].includes(theme) ? theme : 'auto';
+}
+
+const limits = () => ({ newPerDay: app.settings.newPerDay, reviewsPerDay: app.settings.reviewsPerDay });
+const deckById = (id) => app.decks.find((d) => d.id === id) || null;
+const planFor = (decks, now = Date.now()) => plan({ decks, reviews: app.reviews, log: app.log, limits: limits(), now });
+
+// ======================================================================= formatting
+
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtDate = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+/** "in 10m", "today, 3:40 PM", "tomorrow", "in 5 days", "Mar 4" */
+function dueText(due, now = Date.now()) {
+  if (due <= now) return 'Now';
+  const { end } = dayBounds(now);
+  if (due - now < 3_600_000) return `In ${Math.max(1, Math.round((due - now) / 60_000))}m`;
+  if (due < end) return `Today, ${fmtTime(due)}`;
+  if (due < end + DAY) return 'Tomorrow';
+  const days = Math.round((due - now) / DAY);
+  if (days < 7) return `In ${days} days`;
+  return fmtDate(due) + (new Date(due).getFullYear() !== new Date(now).getFullYear() ? `, ${new Date(due).getFullYear()}` : '');
+}
+
+function nextDueLine(decks, now = Date.now()) {
+  const t = nextDue(decks, app.reviews, now);
+  if (t === null) return null;
+  const { end } = dayBounds(now);
+  // How many come due by the end of that study day.
+  const dayEnd = t < end ? end : dayBounds(t).end;
+  let n = 0;
+  for (const d of decks) for (const c of studyCards(d)) { const r = app.reviews[c.id]; if (r && r.state !== State.new && r.due > now && r.due < dayEnd) n++; }
+  const when = t < end ? `today at ${fmtTime(t)}` : t < end + DAY ? 'tomorrow' : `on ${new Date(t).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}`;
+  return `Next: ${plural(n, 'card')} due ${when}.`;
+}
+
+// ======================================================================= top bar
+
+function topBar(...right) {
+  bar.replaceChildren(
+    h('a', { class: 'brand', href: '#', 'aria-label': 'CueDeck study, all decks' },
+      h('img', { src: '../icons/48.png', width: 22, height: 22, alt: '' }), h('span', {}, 'CueDeck'), h('span', { class: 'brand-sub' }, 'Study')),
+    h('div', { class: 'bar-right' }, ...right,
+      h('button', { class: 'btn ghost', type: 'button', onclick: openSettings, 'aria-label': 'Study settings' }, icon('gear'), h('span', { class: 'lbl' }, 'Settings'))));
+}
+
+function countTrio(counts, { big = false, current = null } = {}) {
+  const cell = (k, n, name) => h('div', { class: `ct ct-${k}${current === k ? ' on' : ''}${n ? '' : ' zero'}`, title: name },
+    h('span', { class: 'ct-n num' }, n), big ? h('span', { class: 'ct-l' }, name) : null);
+  return h('div', { class: 'trio' + (big ? ' big' : ''), role: 'group', 'aria-label': `${counts.new} new, ${counts.learn} learning, ${counts.review} due` },
+    cell('new', counts.new, 'New'), cell('learn', counts.learn, 'Learning'), cell('review', counts.review, 'Due'));
+}
+
+// ======================================================================= decks screen
+
+function renderDecks() {
+  app.view = 'decks';
+  document.title = 'Study · CueDeck';
+  topBar();
+  const now = Date.now();
+  const all = planFor(app.decks, now);
+  const total = all.counts.new + all.counts.learn + all.counts.review;
+
+  if (!app.decks.length) {
+    main.replaceChildren(h('section', { class: 'page' },
+      h('header', { class: 'page-head' }, h('h1', {}, 'Study')),
+      h('div', { class: 'panel empty' },
+        h('h2', {}, 'No decks yet'),
+        h('p', { class: 'muted' }, 'Make cards from a video in the CueDeck side panel. Every set in your library shows up here as a deck to study.'))));
+    return;
+  }
+
+  const todayAnswers = app.history[dayKey(now)] || 0;
+  const startAll = h('button', { class: 'btn primary lg', type: 'button', disabled: total === 0, onclick: () => go('#study=all') },
+    'Study all', h('kbd', { class: 'on-accent' }, 'Enter'));
+
+  const today = h('section', { class: 'panel today', 'aria-label': 'Today' },
+    h('div', { class: 'today-main' },
+      h('div', { class: 'today-text' },
+        h('h2', { class: 'section-title' }, 'Today'),
+        h('p', { class: 'today-lead' }, total
+          ? h('span', {}, h('b', { class: 'num' }, total), ` ${total === 1 ? 'card' : 'cards'} to study`)
+          : h('span', {}, 'Nothing due right now')),
+        h('p', { class: 'muted small' }, todayAnswers
+          ? `${plural(todayAnswers, 'answer')} so far today.`
+          : (nextDueLine(app.decks, now) || 'Start with a few new cards.'))),
+      countTrio(all.counts, { big: true }),
+      h('div', { class: 'today-go' }, startAll)));
+
+  // Deck table
+  const rows = app.decks.map((d) => {
+    const p = planFor([d], now);
+    const open = () => go('#deck=' + encodeURIComponent(d.id));
+    const n = studyCards(d).length;
+    const cell = (k, v) => h('td', { class: `n ${v ? 'ct-' + k : 'zero'}` }, h('span', { class: 'num' }, v));
+    return h('tr', { onclick: (e) => { if (!e.target.closest('a,button')) open(); } },
+      h('td', { class: 'deck-cell' },
+        h('button', { class: 'deck-link', type: 'button', onclick: open },
+          h('span', { class: 'deck-name' }, d.title),
+          h('span', { class: 'deck-sub' }, [d.source.channel, plural(n, 'card')].filter(Boolean).join(' · ')))),
+      cell('new', p.counts.new), cell('learn', p.counts.learn), cell('review', p.counts.review),
+      h('td', { class: 'go' }, icon('chevron', 14)));
+  });
+  const table = h('section', { class: 'panel flush' },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'section-title' }, 'Decks'), h('span', { class: 'muted small num' }, plural(app.decks.length, 'deck'))),
+    h('table', { class: 'decks' },
+      h('thead', {}, h('tr', {},
+        h('th', { scope: 'col' }, 'Deck'), h('th', { scope: 'col', class: 'n' }, 'New'), h('th', { scope: 'col', class: 'n' }, 'Learning'),
+        h('th', { scope: 'col', class: 'n' }, 'Due'), h('th', { scope: 'col', class: 'go', 'aria-label': 'Open' }))),
+      h('tbody', {}, rows)));
+
+  main.replaceChildren(h('section', { class: 'page' },
+    h('header', { class: 'page-head' }, h('h1', {}, 'Study')),
+    today, table, activity(now)));
+}
+
+/** 30-day bars of answers per study day, and the next-due line. */
+function activity(now) {
+  const days = [];
+  const lastByDay = {};
+  for (const r of Object.values(app.reviews)) if (r.last > 0) { const k = dayKey(r.last); lastByDay[k] = (lastByDay[k] || 0) + 1; }
+  for (let i = 29; i >= 0; i--) {
+    const t = now - i * DAY;
+    const k = dayKey(t);
+    // This browser's answers; reviews done on the phone show at least as the cards they touched.
+    days.push({ k, t, n: Math.max(app.history[k] || 0, lastByDay[k] || 0) });
+  }
+  const max = Math.max(1, ...days.map((d) => d.n));
+  const sum = days.reduce((a, d) => a + d.n, 0);
+  const active = days.filter((d) => d.n).length;
+  let streak = 0;
+  for (let i = days.length - 1; i >= 0; i--) { if (days[i].n) streak++; else if (i === days.length - 1) continue; else break; }
+  const pr = progress(app.decks, app.reviews);
+  const bars = h('div', { class: 'bars', role: 'img', 'aria-label': `${sum} answers in the last 30 days, on ${active} days` },
+    days.map((d, i) => h('div', { class: 'bar' + (d.n ? '' : ' empty') + (i === days.length - 1 ? ' today' : ''), title: `${new Date(d.t - 4 * 3_600_000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}: ${plural(d.n, 'answer')}` },
+      h('span', { style: { height: d.n ? `${Math.max(8, (d.n / max) * 100)}%` : '' } }))));
+  const nd = nextDueLine(app.decks, now);
+  return h('section', { class: 'panel activity', 'aria-label': 'Activity' },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'section-title' }, 'Last 30 days'),
+      h('span', { class: 'muted small num' }, sum ? `${plural(sum, 'answer')} · ${plural(active, 'day')}${streak > 1 ? ` · ${streak}-day streak` : ''}` : 'No reviews yet')),
+    bars,
+    h('div', { class: 'axis small muted' }, h('span', {}, fmtDate(days[0].t - 4 * 3_600_000)), h('span', {}, 'Today')),
+    h('div', { class: 'stats-row' },
+      stat(pr.total, 'Cards'), stat(pr.new, 'Not seen'), stat(pr.learning, 'Learning'), stat(pr.young, 'Young'), stat(pr.mature, 'Mature')),
+    nd ? h('p', { class: 'muted small next-line' }, nd) : null);
+}
+
+const stat = (n, l) => h('div', { class: 'stat' }, h('b', { class: 'num' }, n), h('span', {}, l));
+
+// ======================================================================= deck screen
+
+function renderDeck(id) {
+  const d = deckById(id);
+  if (!d) { go('#', true); return; }
+  app.view = 'deck';
+  document.title = `${d.title} · CueDeck`;
+  topBar();
+  const now = Date.now();
+  const p = planFor([d], now);
+  const total = p.counts.new + p.counts.learn + p.counts.review;
+  const cards = studyCards(d);
+  const pr = progress([d], app.reviews);
+  const link = d.source.videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(d.source.videoId)}` : (/^https?:/.test(d.source.url) ? d.source.url : null);
+
+  const start = h('button', { class: 'btn primary lg', type: 'button', disabled: total === 0, onclick: () => go('#study=' + encodeURIComponent(d.id)) },
+    'Study now', h('kbd', { class: 'on-accent' }, 'Enter'));
+
+  const head = h('header', { class: 'page-head deck-head' },
+    h('a', { class: 'crumb', href: '#' }, icon('back', 14), 'All decks'),
+    h('h1', {}, d.title),
+    h('p', { class: 'muted meta' },
+      [d.source.channel, plural(d.cards.length, 'note') + (cards.length !== d.cards.length ? ` · ${plural(cards.length, 'card')}` : '')].filter(Boolean).join(' · '),
+      link ? h('a', { class: 'ext', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the video', icon('external', 12)) : null));
+
+  const nd = nextDueLine([d], now);
+  const overview = h('section', { class: 'panel today' },
+    h('div', { class: 'today-main' },
+      h('div', { class: 'today-text' },
+        h('h2', { class: 'section-title' }, 'Today'),
+        h('p', { class: 'today-lead' }, total ? h('span', {}, h('b', { class: 'num' }, total), ` ${total === 1 ? 'card' : 'cards'} to study`) : h('span', {}, 'Nothing due right now')),
+        h('p', { class: 'muted small' }, total ? `Up to ${app.settings.newPerDay} new and ${app.settings.reviewsPerDay} reviews a day.` : (nd || 'All caught up.'))),
+      countTrio(p.counts, { big: true }),
+      h('div', { class: 'today-go' }, start)));
+
+  // Progress: Not seen / Learning / Young / Mature
+  const seg = (k, n, name) => (n ? h('span', { class: `seg-${k}`, style: { flexGrow: n }, title: `${name}: ${n}` }) : null);
+  const leg = (k, n, name) => h('div', { class: 'leg' }, h('span', { class: 'leg-name' }, h('span', { class: `sw seg-${k}` }), name),
+    h('span', { class: 'leg-val' }, h('b', { class: 'num' }, n), h('span', { class: 'pct num' }, pr.total ? `${Math.round((n / pr.total) * 100)}%` : '')));
+  const prog = h('section', { class: 'panel', 'aria-label': 'Progress' },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'section-title' }, 'Progress'), h('span', { class: 'muted small' }, 'Mature means an interval of 21 days or more')),
+    h('div', { class: 'stack', role: 'img', 'aria-label': `${pr.new} not seen, ${pr.learning} learning, ${pr.young} young, ${pr.mature} mature` },
+      seg('new', pr.new, 'Not seen'), seg('learn', pr.learning, 'Learning'), seg('young', pr.young, 'Young'), seg('mature', pr.mature, 'Mature')),
+    h('div', { class: 'legend' }, leg('new', pr.new, 'Not seen'), leg('learn', pr.learning, 'Learning'), leg('young', pr.young, 'Young'), leg('mature', pr.mature, 'Mature')));
+
+  // Card browser
+  const search = h('input', { type: 'search', class: 'search-input', placeholder: 'Search cards', 'aria-label': 'Search cards', spellcheck: 'false' });
+  const tbody = h('tbody');
+  const countEl = h('span', { class: 'muted small num count' });
+  const rows = cards.map((sc) => {
+    const r = app.reviews[sc.id];
+    const plain = plainSides(sc);
+    const stage = cardStage(r);
+    const ivl = r && r.state === State.review && r.last ? ivlLabel(r.due - r.last) : '';
+    const status = { new: 'New', learning: r?.state === State.relearning ? 'Relearning' : 'Learning', young: 'Young', mature: 'Mature' }[stage];
+    const tr = h('tr', { tabindex: '0', 'aria-label': `Preview: ${plain.prompt.slice(0, 80)}`,
+      onclick: () => previewCard(sc, d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); previewCard(sc, d); } } },
+      h('td', { class: 'pr' }, h('div', { class: 'clip', html: promptHtml(sc) }), sc.card.type === 'reversed' && sc.ord === 1 ? h('span', { class: 'tag-rev' }, 'Reverse') : null),
+      h('td', { class: 'an' }, h('div', { class: 'clip muted', html: answerHtml(sc) })),
+      h('td', { class: 'st' }, h('span', { class: `pill st-${stage}` }, status), ivl ? h('span', { class: 'ivl num' }, ivl) : null),
+      h('td', { class: 'du num' }, !r || r.state === State.new ? h('span', { class: 'faint' }, '—') : dueText(r.due, now)));
+    return { tr, text: (plain.prompt + ' ' + plain.answer + ' ' + (sc.card.tags || []).join(' ') + ' ' + (sc.card.extra || '')).toLowerCase() };
+  });
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = rows.filter((x) => !q || q.split(/\s+/).every((w) => x.text.includes(w)));
+    tbody.replaceChildren(...(shown.length ? shown.map((x) => x.tr) : [h('tr', { class: 'none' }, h('td', { colspan: 4 }, 'No cards match.'))]));
+    countEl.textContent = q ? `${shown.length} of ${rows.length}` : plural(rows.length, 'card');
+  };
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; filter(); } });
+  filter();
+  const browser = h('section', { class: 'panel flush', 'aria-label': 'Cards' },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'section-title' }, 'Cards'), countEl,
+      h('label', { class: 'search' }, icon('search', 14), search)),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'cards' },
+      h('colgroup', {}, h('col', { class: 'c-pr' }), h('col', { class: 'c-an' }), h('col', { class: 'c-st' }), h('col', { class: 'c-du' })),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Prompt'), h('th', { scope: 'col' }, 'Answer'), h('th', { scope: 'col' }, 'Status'), h('th', { scope: 'col' }, 'Due'))),
+      tbody)));
+
+  main.replaceChildren(h('section', { class: 'page' }, head, overview, prog, browser));
+}
+
+function previewCard(sc, deck) {
+  const dlg = h('dialog', { class: 'sheet preview', 'aria-label': 'Card preview' });
+  const close = () => dlg.close();
+  dlg.append(
+    h('div', { class: 'sheet-head' }, h('h2', {}, 'Preview'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'preview-body' },
+      h('div', { class: 'preview-side' }, h('div', { class: 'side-label' }, 'Front'), renderFace(sc, 'front', { deck, design: { ...app.design, hintButton: false } })),
+      h('div', { class: 'preview-side' }, h('div', { class: 'side-label' }, 'Back'), renderFace(sc, 'back', { deck, design: app.design }))));
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// ======================================================================= study session
+
+const scheduler = () => new Scheduler({ retention: app.settings.retention });
+let session = null;
+
+async function startStudy(target) {
+  const decks = target === 'all' ? app.decks : [deckById(target)].filter(Boolean);
+  if (!decks.length) { go('#', true); return; }
+  await clearUndo();
+  session = {
+    target, decks, answered: 0, started: Date.now(), tally: { 1: 0, 2: 0, 3: 0, 4: 0 }, lastRatings: [],
+    card: null, shown: false, hintOpen: false, busy: false, back: target === 'all' ? '#' : '#deck=' + encodeURIComponent(target),
+    total0: 0,
+  };
+  const p0 = planFor(decks);
+  session.total0 = p0.counts.new + p0.counts.learn + p0.counts.review;
+  app.view = 'study';
+  document.title = (target === 'all' ? 'Study' : decks[0].title) + ' · CueDeck';
+  buildStudyChrome();
+  advance();
+}
+
+function buildStudyChrome() {
+  const s = session;
+  const title = s.target === 'all' ? 'All decks' : s.decks[0].title;
+  s.el = {
+    counts: h('div', { class: 'study-counts' }),
+    undo: h('button', { class: 'btn ghost', type: 'button', onclick: doUndo, disabled: true, 'aria-label': 'Undo last answer', 'aria-keyshortcuts': 'Z' }, icon('undo'), h('span', { class: 'lbl' }, 'Undo'), h('kbd', {}, 'Z')),
+    progress: h('div', { class: 'study-progress', 'aria-hidden': 'true' }, h('span')),
+    stage: h('div', { class: 'stage' }),
+    answer: h('div', { class: 'answer-bar', role: 'toolbar', 'aria-label': 'Answer' }),
+  };
+  bar.replaceChildren(
+    h('button', { class: 'btn ghost back', type: 'button', onclick: leaveStudy, 'aria-label': 'Back (Esc)', 'aria-keyshortcuts': 'Escape' }, icon('back'), h('span', { class: 'lbl' }, title), h('kbd', {}, 'Esc')),
+    s.el.counts,
+    h('div', { class: 'bar-right' }, s.el.undo,
+      h('button', { class: 'btn ghost icon-only', type: 'button', onclick: openSettings, 'aria-label': 'Study settings' }, icon('gear'))),
+    s.el.progress);
+  main.replaceChildren(h('section', { class: 'study' }, s.el.stage), s.el.answer);
+  document.body.classList.add('studying');
+}
+
+function advance() {
+  const s = session;
+  const now = Date.now();
+  const p = planFor(s.decks, now);
+  s.plan = p;
+  s.card = nextCard(p, s.answered, now);
+  s.shown = false;
+  s.hintOpen = false;
+  drawCounts();
+  drawCard();
+}
+
+function drawCounts() {
+  const s = session;
+  const p = s.plan;
+  const q = s.card ? queueOf(p, s.card) : null;
+  // Learning cards due later (within learn-ahead) count when one is showing.
+  const counts = { ...p.counts };
+  if (q === 'learn' && !p.learning.some((c) => c.id === s.card.id)) counts.learn += 1;
+  s.el.counts.replaceChildren(countTrio(counts, { current: q }));
+  const left = counts.new + counts.learn + counts.review;
+  const pct = s.answered + left ? (s.answered / (s.answered + left)) * 100 : 100;
+  s.el.progress.firstChild.style.width = `${pct}%`;
+  getUndo().then((u) => { if (session === s) s.el.undo.disabled = !u.length || s.busy; });
+}
+
+function deckOf(sc) { return session.decks.find((d) => d.id === sc.deckId) || null; }
+
+function drawCard() {
+  const s = session;
+  if (!s.card) { drawDone(); return; }
+  const face = renderFace(s.card, s.shown ? 'back' : 'front', {
+    deck: deckOf(s.card), design: app.design, hintOpen: s.hintOpen, onHint: showHint,
+  });
+  const col = h('div', { class: 'column fade' }, face);
+  if (s.target === 'all') col.prepend(h('div', { class: 'deck-tag' }, deckOf(s.card)?.title || ''));
+  s.el.stage.replaceChildren(col);
+  document.querySelector('.study')?.scrollTo?.({ top: 0 });
+  window.scrollTo({ top: 0 });
+
+  const ab = s.el.answer;
+  if (!s.shown) {
+    const btn = h('button', { class: 'btn primary reveal', type: 'button', onclick: reveal, 'aria-keyshortcuts': 'Space' }, 'Show answer', h('kbd', { class: 'on-accent' }, 'Space'));
+    ab.replaceChildren(h('div', { class: 'answer-inner' }, btn));
+    main.focus({ preventScroll: true });
+  } else {
+    const prev = scheduler().preview(app.reviews[s.card.id] || null, Date.now());
+    const btns = RATINGS.map((g) => h('button', {
+      class: `rate r${g}`, type: 'button', onclick: () => answer(g), 'aria-keyshortcuts': String(g),
+      'aria-label': `${RATING_TITLES[g]}, next in ${ivlLabel(prev[g])}`,
+    }, h('span', { class: 'rate-ivl num' }, ivlLabel(prev[g])), h('span', { class: 'rate-name' }, RATING_TITLES[g]), h('kbd', {}, g)));
+    ab.replaceChildren(h('div', { class: 'answer-inner rates' }, btns));
+    main.focus({ preventScroll: true });
+  }
+}
+
+function drawDone() {
+  const s = session;
+  const now = Date.now();
+  s.el.answer.replaceChildren();
+  const mins = Math.max(1, Math.round((now - s.started) / 60_000));
+  const later = s.plan.later[0];
+  let next = null;
+  if (later) {
+    const n = s.plan.later.length;
+    next = `${plural(n, 'learning card')} ${n === 1 ? 'comes' : 'come'} back later today, the first at ${fmtTime(later.due)}.`;
+  } else {
+    next = nextDueLine(s.decks, now);
+  }
+  const t = s.tally;
+  const body = h('div', { class: 'column fade done' },
+    h('div', { class: 'done-mark' }, icon('check', 22)),
+    h('h2', {}, s.answered ? 'Done for now' : 'Nothing to study right now'),
+    h('p', { class: 'muted' }, s.answered
+      ? `You answered ${plural(s.answered, 'card')} in ${plural(mins, 'minute')}.`
+      : 'There are no cards due in this deck right now.'),
+    s.answered ? h('div', { class: 'tally' },
+      RATINGS.map((g) => h('div', { class: `tl r${g}` }, h('b', { class: 'num' }, t[g]), h('span', {}, RATING_TITLES[g])))) : null,
+    next ? h('p', { class: 'muted small' }, next) : null,
+    h('div', { class: 'done-actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: leaveStudy }, s.target === 'all' ? 'Back to decks' : 'Back to deck', h('kbd', { class: 'on-accent' }, 'Enter'))));
+  s.el.stage.replaceChildren(body);
+  drawCounts();
+  main.focus({ preventScroll: true });
+}
+
+function reveal() {
+  if (!session?.card || session.shown) return;
+  session.shown = true;
+  drawCard();
+}
+
+function showHint() {
+  if (!session?.card || session.hintOpen || !String(session.card.card.hint || '').trim()) return;
+  session.hintOpen = true;
+  drawCard();
+}
+
+async function answer(g) {
+  const s = session;
+  if (!s?.card || !s.shown || s.busy) return;
+  s.busy = true;
+  try {
+    const now = Date.now();
+    const sc = s.card;
+    const before = app.reviews[sc.id] || null;
+    const after = scheduler().answer(before, g, now);
+    const saved = await commitAnswer(sc, before, after, now);
+    app.reviews[sc.id] = saved;
+    app.log = await getDayLog(now);
+    app.history = await getHistory();
+    s.answered += 1;
+    s.tally[g] += 1;
+    s.lastRatings.push(g);
+  } finally {
+    s.busy = false;
+  }
+  if (session === s) advance();
+}
+
+async function doUndo() {
+  const s = session;
+  if (!s || s.busy) return;
+  s.busy = true;
+  let e = null;
+  try {
+    e = await undoLast(Date.now());
+    if (!e) return;
+    app.reviews = await getReviews();
+    app.log = await getDayLog();
+    app.history = await getHistory();
+    s.answered = Math.max(0, s.answered - 1);
+    const last = s.lastRatings.pop(); // undone answers from an earlier session aren't in the tally
+
+    if (last) s.tally[last] = Math.max(0, s.tally[last] - 1);
+  } finally {
+    s.busy = false;
+  }
+  if (!e || session !== s) return;
+  // Show the undone card again, front first.
+  const all = s.decks.flatMap(studyCards);
+  const sc = all.find((c) => c.id === e.key);
+  s.plan = planFor(s.decks);
+  s.card = sc || nextCard(s.plan, s.answered, Date.now());
+  s.shown = false;
+  s.hintOpen = false;
+  drawCounts();
+  drawCard();
+  toast('Answer undone');
+}
+
+function leaveStudy() {
+  const back = session?.back || '#';
+  session = null;
+  document.body.classList.remove('studying');
+  go(back);
+}
+
+// ======================================================================= settings sheet
+
+function openSettings() {
+  if (document.querySelector('dialog[open]')) return;
+  const st = app.settings;
+  const newIn = h('input', { type: 'number', min: 0, max: 9999, step: 1, value: st.newPerDay, id: 'set-new', class: 'num' });
+  const revIn = h('input', { type: 'number', min: 0, max: 99999, step: 1, value: st.reviewsPerDay, id: 'set-rev', class: 'num' });
+  const ret = h('select', { id: 'set-ret' },
+    [0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97].map((v) => h('option', { value: v, selected: Math.abs(v - st.retention) < 1e-9 }, `${Math.round(v * 100)}%${v === 0.9 ? ' (default)' : ''}`)));
+  if (![0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97].some((v) => Math.abs(v - st.retention) < 1e-9)) ret.prepend(h('option', { value: st.retention, selected: true }, `${Math.round(st.retention * 100)}%`));
+  const dlg = h('dialog', { class: 'sheet settings', 'aria-labelledby': 'set-title' });
+  const close = () => dlg.close();
+  const save = async (e) => {
+    e.preventDefault();
+    app.settings = await saveStudySettings({ newPerDay: +newIn.value, reviewsPerDay: +revIn.value, retention: +ret.value });
+    close();
+    refresh();
+    toast('Settings saved');
+  };
+  const row = (forId, title, sub, ctl) => h('div', { class: 'f' },
+    h('label', { class: 'f-text', for: forId }, title, h('span', { class: 'f-sub' }, sub)), ctl);
+  dlg.append(h('form', { method: 'dialog', onsubmit: save },
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'set-title' }, 'Study settings'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' },
+      h('div', { class: 'group' },
+        row('set-new', 'New cards per day', 'For each deck. Cards you are still learning are never held back.', newIn),
+        row('set-rev', 'Maximum reviews per day', 'For each deck.', revIn),
+        row('set-ret', 'Target recall', 'How likely you are to remember a card when it comes back. Higher means more reviews.', ret)),
+      h('p', { class: 'note small' },
+        'Progress syncs with the CueDeck iPhone app through ',
+        h('a', { href: '../options/options.html#sync', target: '_blank' }, 'Phone & sync'),
+        '. Both use the same scheduler, so a card answered on either one is due at the same time on both.')),
+    h('div', { class: 'sheet-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Save'))));
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  newIn.focus();
+}
+
+// ======================================================================= toast
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1600);
+}
+
+// ======================================================================= routing + keys
+
+function go(hash, replace = false) {
+  const target = hash.replace(/^#/, '');
+  if (location.hash.slice(1) === target) { route(); return; }
+  if (replace) { history.replaceState(null, '', target ? '#' + target : location.pathname); route(); } else location.hash = target;
+}
+
+function parseHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has('study')) return { view: 'study', id: p.get('study') };
+  if (p.has('deck')) return { view: 'deck', id: p.get('deck') };
+  return { view: 'decks' };
+}
+
+function route() {
+  const r = parseHash();
+  if (r.view !== 'study' && session) { session = null; document.body.classList.remove('studying'); }
+  if (r.view === 'study') startStudy(r.id);
+  else if (r.view === 'deck') renderDeck(r.id);
+  else renderDecks();
+}
+
+/** Redraw the current non-study view (after settings or a sync changed things). */
+function refresh() {
+  if (app.view === 'study' && session) { drawCounts(); if (!session.shown) drawCard(); return; }
+  const r = parseHash();
+  if (r.view === 'deck') renderDeck(r.id); else renderDecks();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
+  const inField = e.target.closest?.('input, textarea, select, [contenteditable]');
+  if (inField) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (app.view === 'study' && session) {
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); leaveStudy(); return; }
+    if ((k === 'z' || k === 'Z') && !e.altKey && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
+    if (mod || e.altKey) return;
+    // A focused button (Tab) answers Enter/Space itself.
+    if ((k === 'Enter' || k === ' ') && e.target.closest?.('button, a')) return;
+    if (!session.card) { if (k === 'Enter' || k === ' ') { e.preventDefault(); leaveStudy(); } return; }
+    if (!session.shown) {
+      if (k === ' ' || k === 'Enter') { e.preventDefault(); reveal(); } else if (k === 'h' || k === 'H') { e.preventDefault(); showHint(); }
+      return;
+    }
+    if (k >= '1' && k <= '4') { e.preventDefault(); answer(+k); } else if (k === ' ' || k === 'Enter') { e.preventDefault(); answer(Rating.good); }
+    return;
+  }
+  if (e.key === 'Escape' && app.view === 'deck') { e.preventDefault(); go('#'); return; }
+  // Enter with nothing focused starts studying (Study all / Study now).
+  if (e.key === 'Enter' && !mod && (document.activeElement === document.body || document.activeElement === main)) {
+    const btn = main.querySelector('.today-go .btn');
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  }
+});
+
+// Progress changed in another page (side panel, another study tab) or by sync: pick it up.
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (area !== 'local') return;
+    if (changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
+    if (changes.settings?.newValue?.design) app.design = changes.settings.newValue.design;
+    if (changes[KEYS.reviews] || changes[KEYS.settings]) {
+      if (session?.busy) return;
+      app.reviews = await getReviews();
+      app.settings = await getStudySettings();
+      if (app.view !== 'study') refresh();
+    }
+  });
+}
+
+window.addEventListener('hashchange', route);
+
+// Progress travels to the iPhone through Phone & sync: pull on open, push a few seconds after
+// answers, and right away when the tab is hidden or closed.
+const sync = await import('../lib/sync.js').catch(() => null);
+const syncReady = async () => { try { const st = await loadSettings(); return st.sync?.token && st.sync.auto !== false ? st : null; } catch { return null; } };
+const syncSoon = () => sync?.scheduleSync();
+const syncNowQuiet = async () => { const st = await syncReady(); if (st) sync?.syncNow({ settings: st }).catch(() => {}); };
+reviewListeners.add(syncSoon);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNowQuiet(); });
+syncNowQuiet();
+
+await load();
+document.body.dataset.math = capabilities.math ? 'on' : 'off';
+route();

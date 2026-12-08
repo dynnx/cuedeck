@@ -1,6 +1,6 @@
-# CueDeck: video to Anki flashcards
+# CueDeck: videos and PDFs to flashcards
 
-A Chrome extension that reads the transcript of the video you are watching and makes Anki flashcards from it. It works on YouTube and most other video sites. There is no limit on video length, on the number of cards, or on how many videos you use it on.
+A Chrome extension that reads the transcript of the video you are watching, or a PDF, and makes flashcards from it. Study them in Chrome or on the iPhone app with spaced repetition, send them to Anki, or export them to Quizlet, Kahoot, Blooket and Gimkit. It works on YouTube and most other video sites. There is no limit on video length, on the number of cards, or on how many videos you use it on.
 
 It is free and open source (MIT). It isn't on the Chrome Web Store; you load it yourself.
 
@@ -13,6 +13,10 @@ It is free and open source (MIT). It isn't on the Chrome Web Store; you load it 
 5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
 
 To give someone a copy, run `npm run package`. That writes `dist/cuedeck-1.2.0.zip`. They unzip it and load that folder the same way.
+
+## iPhone app
+
+`ios/` holds a native iPhone app (`cd ios && xcodegen`, then build the CueDeck scheme with your own team). It studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: add the same GitHub token (Gists: read and write) under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
 
 ## iPhone and iPad (Safari)
 
@@ -41,6 +45,8 @@ Click **Test** to check the connection. Keys are stored only on this computer.
 
 ### Modes
 
+- **Automatic** (default): picks Math, Language learning or Key ideas from the title and transcript.
+- **Math & problem solving**: rules and formulas, worked problems with the steps on the back, "which technique?" cards, why-questions and common mistakes, with graphs. All math is LaTeX and shows as real math everywhere.
 - **Key ideas**: the main points, as normal Q&A cards.
 - **Deep learning**: why and how questions, links between ideas, examples, and a little elaboration. Follows SuperMemo's 20 rules and Andy Matuschak's advice: one fact per card, no yes/no questions, no lists to recite.
 - **Exam prep**: definitions, formulas, steps and likely test questions.
@@ -53,7 +59,13 @@ Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways
 
 **Diagrams.** When a picture makes an answer easier to understand, the card gets one on its back: a bar or line chart, a graph of a function, a flow, a cycle, a timeline, a tree, a Venn diagram, or parts of a whole. The AI describes the diagram as data and CueDeck draws it, so the numbers come only from the video and it works in Anki on every device, in light and night mode. Choose **Off**, **When useful** or **Often**. Any card's ⋯ menu can add or redo a diagram. Diagrams need a cloud AI service or a larger local model; Chrome's built-in AI is too small for them. You can also choose the card language, a time range, and how many cards: Light, Normal, Dense, Auto, or an exact number.
 
+**Math.** Formulas show as real math in the panel, the study page and the iPhone app (and through MathJax in Anki). Plain-text math such as `x^2` or `4√x` is turned into LaTeX. Cards about a function get a graph drawn on the device, even with Chrome's built-in AI: an open circle at a limit's hole, the tangent line for a derivative, the shaded area for an integral. Stated limits and derivatives are checked numerically and wrong ones are flagged. Cards that are statements instead of questions are rewritten.
+
 ### Other features
+
+- **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, Z), a card browser and 30-day activity. Progress syncs with the iPhone through Phone & sync.
+- **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range. Scanned PDFs without a text layer can't be read in Chrome; the iPhone app reads them with on-device text recognition.
+- **Quiz games.** Export ⌄ → Quiz games: **Kahoot** (.xlsx), **Blooket** (.csv), **Gimkit** (.csv) and **Quizlet** (copy and paste). Each question gets three wrong answers, written by your AI service or picked from the deck's other answers, with a preview before you download.
 
 - **Any length.** Long transcripts are split into sections at natural pauses, processed in parallel, and checked for duplicates across sections. A 31-hour YouTube transcript (10,853 lines) loaded in testing.
 - **Live mode.** Makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
@@ -63,7 +75,7 @@ Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways
 - **Quiz while you watch.** With Live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
 - **Study notes.** Export a printable page of the video's cards, by section, with key terms, diagrams and links back to each moment. **Test yourself** hides the answers until you click them.
 - **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.
-- **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Quizlet or Knowt, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
+- **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Knowt or RemNote, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
 - **Right-click menu.** Make flashcards from selected text on any web page, or from the video under the cursor.
 - **Switching tabs is safe.** A run keeps putting its cards on the video it started from.
 

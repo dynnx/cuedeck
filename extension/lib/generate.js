@@ -1,11 +1,15 @@
 // Card generation pipeline: slice → chunk → prompt each chunk (in parallel where the
 // provider allows) → parse → clean → dedupe. No length limit: a 6-hour lecture just
 // becomes more chunks.
-import { paragraphs, sliceSegments, toPromptText, hasTiming, contextAround } from './transcript.js';
-import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, selectionPrompt } from './prompts.js';
+import { paragraphs, sliceSegments, toPromptText, hasTiming, contextAround, isPaged } from './transcript.js';
+import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, selectionPrompt, repairPrompt, resolveMode, MODES } from './prompts.js';
 import { normalizeVisual } from './visuals.js';
 import { makeProvider, providerLimits, parseCardsJson, ProviderError } from './providers.js';
-import { heuristicCards } from './heuristic.js';
+import { heuristicCards, statementToCloze } from './heuristic.js';
+import { cardIssues, isStatement, mathProblem } from './quality.js';
+
+// Plain-text math from weak models (x^4, 4√x, x^(-1/2)) becomes LaTeX \( … \).
+import { tidyMath } from './math.js';
 import { uid, estimateTokens, fmtTime, parseTime, wordSet, jaccard, cleanTag, abortError, sanitizeHtml, stripHtml, normalizeForCompare, clozeAnswers, trimWords } from './util.js';
 
 export const DENSITY = {
@@ -45,9 +49,59 @@ function splitChunk(chunk) {
   return [mk(a), mk(b)];
 }
 
+// Minutes of speech in a section. A document section (pages, no times) counts its words at
+// the pace of speech, so cards per minute mean the same thing for a PDF.
 function minutesOf(chunk) {
-  if (chunk.start == null || chunk.end == null) return estimateTokens(chunk.segs.map((s) => s.text).join(' ')) / 200;
+  if (chunk.start == null || chunk.end == null || isPaged(chunk.segs)) return Math.max(0.25, estimateTokens(chunk.segs.map((s) => s.text).join(' ')) / 200);
   return Math.max(0.25, (chunk.end - chunk.start) / 60);
+}
+
+// ---------- documents (PDF) ----------
+// The prompts (prompts.js) are written for video transcripts. For a document the same prompts
+// are reworded here: "video"/"transcript" become "document", the [m:ss] rule becomes the
+// [p. N] page rule. Anything the patterns miss stays as it was, so the prompt still works.
+const DOC_WORDING = [
+  [/You turn video transcripts into/g, 'You turn documents (lecture notes, textbook chapters, slides) into'],
+  [/Silently fix obvious speech-recognition errors \([^)]*\)/g, 'Silently fix obvious text-extraction errors (words split across lines, stray characters, page furniture)'],
+  [/"t": the \[m:ss\] timestamp[^\n]*/g, '"t": the page number from the [p. N] label of the paragraph the card comes from, as a plain number (e.g. "12").'],
+  [/"t":\s*"m:ss"/g, '"t":"12"'],
+  [/Never say "in the video", "the speaker", "this lecture", "he\/she says"/g, 'Never say "in the document", "the author", "this chapter", "on this page", "the slide"'],
+  [/\bVIDEO:/g, 'DOCUMENT:'],
+  [/\bTRANSCRIPT CONTEXT\b/g, 'DOCUMENT CONTEXT'],
+  [/\bTRANSCRIPT:/g, 'DOCUMENT TEXT:'],
+  [/\bspoken in the video\b/g, 'used in the document'],
+  [/\bvideo transcripts?\b/gi, 'documents'],
+  [/\b(?:video|transcript)'s\b/g, "document's"],
+  [/\b(?:Video|Transcript)\b/g, 'Document'],
+  [/\b(?:video|transcript)\b/g, 'document'],
+  [/\b(?:videos|transcripts)\b/g, 'documents'],
+  [/\b(?:VIDEO|TRANSCRIPT)\b/g, 'DOCUMENT'],
+  [/\bthe speaker\b/g, 'the author'],
+  [/\b(?:watch|watched|watching)\b/g, 'read'],
+];
+
+export function docWording(text) {
+  let s = String(text ?? '');
+  for (const [re, to] of DOC_WORDING) s = s.replace(re, to);
+  return s;
+}
+
+const isDoc = (meta, segs) => meta?.kind === 'pdf' || isPaged(segs);
+const wordFor = (doc) => (doc ? docWording : (s) => s);
+
+// The page a model's "t" names ("12", "p. 12", "[p. 12]"), kept inside the section's pages.
+export function pageFromT(raw, chunk) {
+  const v = raw?.page ?? raw?.t;
+  let page = null;
+  if (typeof v === 'number' && Number.isFinite(v)) page = Math.round(v);
+  else if (v != null) {
+    const m = /(\d{1,5})/.exec(String(v));
+    if (m) page = +m[1];
+  }
+  if (chunk && chunk.start != null) {
+    if (page == null || page < chunk.start || (chunk.end != null && page > chunk.end)) page = chunk.start;
+  }
+  return page;
 }
 
 // ---------- card cleanup ----------
@@ -157,13 +211,53 @@ export function sentenceWith(text, answer) {
   return hit ? trimWords(hit, 60) : '';
 }
 
+// ---------- junk cleanup ----------
+const Q = '"“”„«»';
+// Stray quotes and commas weak models leave around a field: `”，“`, `",`, a lone quote.
+export function cleanEnds(s) {
+  let t = String(s ?? '').trim();
+  for (let i = 0; i < 3; i++) {
+    const before = t;
+    t = t.replace(new RegExp(`\\s*(?:[${Q}]\\s*[,，、]+\\s*[${Q}]?|[,，、]+\\s*[${Q}]*)\\s*$`, 'u'), '');
+    t = t.replace(new RegExp(`^\\s*[${Q}]?\\s*[,，、]+\\s*[${Q}]?\\s*`, 'u'), '');
+    if (t === before) break;
+  }
+  const wrapped = new RegExp(`^[${Q}]([^${Q}]*)[${Q}]$`, 'u').exec(t);
+  if (wrapped) t = wrapped[1].trim();
+  if (((t.match(new RegExp(`[${Q}]`, 'gu')) || []).length) % 2 === 1) {
+    t = t.replace(new RegExp(`^[${Q}]\\s*|\\s*[${Q}]$`, 'u'), '');
+  }
+  return t.trim();
+}
+
+const JUNK_FIELD = /^(?:0|none|n\/?a|null|undefined|nil|nothing|no extra|[-–—.…]+)$/i;
+const BARE_NUMBER = /^[-−+]?\d+(?:[.,]\d+)?\s*%?$/;
+
+function junk(html) {
+  return JUNK_FIELD.test(stripHtml(html).trim());
+}
+
 export function normalizeCard(raw, chunk, opts = {}) {
   if (!raw || typeof raw !== 'object') return null;
   let type = ['basic', 'cloze', 'reversed'].includes(raw.type) ? raw.type : 'basic';
-  let front = mdToHtml(raw.front ?? raw.question ?? raw.text ?? '');
-  let back = mdToHtml(raw.back ?? raw.answer ?? '');
-  const extra = mdToHtml(raw.extra ?? raw.explanation ?? '');
-  let hint = mdToHtml(typeof raw.hint === 'string' ? raw.hint : '');
+  let rawBack = cleanEnds(raw.back ?? raw.answer ?? '');
+  let rawExtra = cleanEnds(raw.extra ?? raw.explanation ?? '');
+  // "Answer: …" written into back, and "Extra: …" written after the answer.
+  rawBack = rawBack.replace(/^\s*(?:\*\*|<b>)?\s*(?:answer|back)\s*[:：]\s*(?:\*\*|<\/b>)?\s*/i, '');
+  const inBack = /(?:\s|<br\s*\/?>)*(?:\*\*|<b>)?\s*extra\s*[:：]\s*(?:\*\*|<\/b>)?\s*([\s\S]*)$/i.exec(rawBack);
+  if (inBack) {
+    rawBack = rawBack.slice(0, inBack.index).trim();
+    if (!rawExtra || junk(rawExtra)) rawExtra = inBack[1].trim();
+  }
+  rawBack = rawBack.replace(/^\s*(?:\*\*|<b>)?\s*extra\s*[:：]\s*/i, '');
+  rawExtra = rawExtra.replace(/^\s*(?:\*\*|<b>)?\s*extra\s*[:：]\s*(?:\*\*|<\/b>)?\s*/i, '');
+  let front = tidyMath(mdToHtml(cleanEnds(raw.front ?? raw.question ?? raw.text ?? '')));
+  let back = tidyMath(mdToHtml(cleanEnds(rawBack)));
+  let extra = tidyMath(mdToHtml(cleanEnds(rawExtra)));
+  let hint = typeof raw.hint === 'string' ? cleanEnds(raw.hint).replace(/^\s*hint\s*[:：]\s*/i, '') : '';
+  hint = tidyMath(mdToHtml(hint));
+  if (junk(extra)) extra = '';
+  if (junk(hint)) hint = '';
   if (!front) return null;
   if (type === 'cloze' || /\{\{c\d+::/.test(front)) {
     if (/\{\{c\d+::.+?\}\}/.test(front)) {
@@ -177,19 +271,43 @@ export function normalizeCard(raw, chunk, opts = {}) {
       type = 'basic';
     }
   }
+  if (type !== 'cloze' && junk(back)) back = '';
   if (type !== 'cloze' && !back) return null;
   if (opts.forceType && opts.forceType !== 'mixed' && type !== opts.forceType) {
     if (opts.forceType === 'cloze' && type !== 'cloze') {
       // keep as basic rather than produce a broken cloze
     } else if (opts.forceType !== 'cloze' && type !== 'cloze') type = opts.forceType;
   }
+  // A reversed card whose back is a bare number ("The limit is" ↔ "4") makes no sense backwards.
+  if (type === 'reversed' && BARE_NUMBER.test(stripHtml(back).trim())) {
+    if (/\b(?:is|are|was|equals|=)\s*[:.]?\s*$/i.test(stripHtml(front))) {
+      front = `${front.replace(/\s*[:.]\s*$/, '')} {{c1::${back}}}.`;
+      back = '';
+      type = 'cloze';
+    } else {
+      type = 'basic';
+    }
+  }
+  // Extra that only repeats the answer adds nothing.
+  if (extra && type !== 'cloze' && normalizeForCompare(extra) === normalizeForCompare(back)) extra = '';
+  const tags = (Array.isArray(raw.tags) ? raw.tags : []).map(cleanTag).filter(Boolean).slice(0, 4);
+  if (hint && hintRevealsAnswer(hint, cardAnswers(type, front, back))) hint = '';
+  // A card from a document carries its page and no time.
+  if (opts.doc) {
+    const page = pageFromT(raw, chunk);
+    const card = { id: uid(), type, front, back, hint, extra, context: '', t: null, tags, selected: true };
+    if (page != null) card.page = page;
+    card.context = chunk?.segs && page != null ? pageContext(chunk.segs, page, card)
+      : typeof raw.context === 'string' ? trimWords(stripHtml(raw.context), 60) : '';
+    const visual = opts.visuals === false ? null : normalizeVisual(raw.visual);
+    if (visual) card.visual = visual;
+    return card;
+  }
   let t = null;
   if (raw.t != null && raw.t !== '') t = typeof raw.t === 'number' ? raw.t : parseTime(String(raw.t).replace(/[[\]]/g, ''));
   if (chunk && chunk.start != null) {
     if (t == null || t < chunk.start - 30 || (chunk.end != null && t > chunk.end + 30)) t = chunk.start;
   }
-  const tags = (Array.isArray(raw.tags) ? raw.tags : []).map(cleanTag).filter(Boolean).slice(0, 4);
-  if (hint && hintRevealsAnswer(hint, cardAnswers(type, front, back))) hint = '';
   let context = '';
   if (chunk?.segs && t != null) context = contextAround(chunk.segs, t);
   else if (typeof raw.context === 'string') context = trimWords(stripHtml(raw.context), 60);
@@ -199,48 +317,242 @@ export function normalizeCard(raw, chunk, opts = {}) {
   return card;
 }
 
+// ---------- duplicates ----------
+const CLOZE_MARK = /\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g;
+const stem = (w) => (w.length > 4 ? w.replace(/(?:ing|es|ed|s)$/, '') : w);
+// Words that frame a question without carrying the fact ("What is X called?", "the expression X").
+const FRAME = new Set('call called calls kind type sort known name named term termed expression mean means meaning refer refers describe describes thing things get gets give gives use used example'.split(' '));
+const sig = (s) => new Set([...wordSet(s)].filter((w) => !FRAME.has(w)).map(stem));
+
+function cardText(c) {
+  return normalizeForCompare(`${c.front || ''} ${c.back || ''}`);
+}
+
+function answerText(c) {
+  return c.type === 'cloze' ? clozeAnswers(c.front || '').join(' ') : c.back || '';
+}
+
+function prep(c) {
+  if (!c._sig) {
+    c._txt = cardText(c);
+    c._sig = sig(`${c.front || ''} ${c.back || ''}`);
+    c._ans = sig(answerText(c));
+    c._q = c.type === 'cloze' ? normalizeForCompare(String(c.front || '').replace(CLOZE_MARK, ' ')) : normalizeForCompare(c.front || '');
+  }
+  return c;
+}
+
+function overlap(a, b) {
+  let n = 0;
+  for (const w of a) if (b.has(w)) n++;
+  return n;
+}
+
+// Same fact as a pool card? Compares the normalized text (cloze markup stripped, so a cloze and
+// a question on the same fact meet), with a containment test for short cards: "0/0 is an
+// indeterminate form" and "What do you call 0/0 in a limit? An indeterminate form" match.
+function sameFact(a, b, threshold) {
+  if (a._txt && a._txt === b._txt) return true;
+  if (a.type === 'cloze' && b.type === 'cloze' && a._q && a._q === b._q) return true;
+  const A = a._sig, B = b._sig;
+  if (!A.size || !B.size) return false;
+  const inter = overlap(A, B);
+  const small = Math.min(A.size, B.size);
+  const jac = inter / (A.size + B.size - inter);
+  const near = jac >= threshold || (small <= 6 ? small >= 2 && inter / small >= 0.75 : inter / small >= 0.85 && jac >= 0.5);
+  if (!near) return false;
+  // Different numbers on both sides ("… is 46" / "… is 78") are different facts.
+  const num = (X, Y) => [...X].some((w) => /\d/.test(w) && !Y.has(w));
+  if (num(A, B) && num(B, A)) return false;
+  // Same wording but a different answer ("How many … humans? 46" vs "… dogs? 78") is not a duplicate.
+  // Only between cards of one kind: a cloze and a question on one fact hide different words.
+  if ((a.type === 'cloze') === (b.type === 'cloze') && a._ans.size && b._ans.size && !overlap(a._ans, b._ans)) return false;
+  return true;
+}
+
+export function findDuplicate(card, pool, threshold = 0.72) {
+  const a = prep({ ...card });
+  if (a._sig.size < 2) return pool.find((c) => c.front === card.front) || null;
+  return pool.find((c) => sameFact(a, prep(c), threshold)) || null;
+}
+
 export function isDuplicate(card, pool, threshold = 0.72) {
-  const a = wordSet(card.front + ' ' + card.back);
-  if (a.size < 2) return pool.some((c) => c.front === card.front);
-  const ab = wordSet(card.back);
-  return pool.some((c) => {
-    c._ws ||= wordSet(c.front + ' ' + c.back);
-    if (jaccard(a, c._ws) < threshold) return false;
-    // Same wording but a different answer ("How many … humans? 46" vs "… dogs? 78") is not a duplicate.
-    c._wb ||= wordSet(c.back);
-    if (!ab.size && !c._wb.size) return true;
-    return jaccard(ab, c._wb) >= 0.5;
+  return !!findDuplicate(card, pool, threshold);
+}
+
+// Which of two cards on one fact to keep: a real question (or cloze), with a hint, shorter.
+export function cardScore(c) {
+  const f = stripHtml(c.front || '');
+  let s = 0;
+  if (c.type === 'cloze' || /[?？]/.test(f)) s += 2;
+  if (isStatement(c)) s -= 2;
+  if (c.hint) s += 1;
+  s -= (f.length + stripHtml(c.back || '').length) / 300;
+  return s;
+}
+
+// Add a card to the run's pool unless it repeats one. A repeat of a card that is not out yet
+// (same section) replaces it when it is better. Returns 'added', 'replaced' or 'dup'.
+function addToPool(card, pool, pending) {
+  const dup = findDuplicate(card, pool);
+  if (!dup) { pool.push(card); pending.push(card); return 'added'; }
+  const i = pending.indexOf(dup);
+  if (i >= 0 && cardScore(card) > cardScore(dup)) {
+    pending[i] = card;
+    pool[pool.indexOf(dup)] = card;
+    return 'replaced';
+  }
+  return 'dup';
+}
+
+// ---------- repair pass ----------
+const REPAIR_CODES = new Set(['statement', 'video', 'yesno', 'long', 'math']);
+const REPAIR_MAX = 8;
+const BUILTIN_REPAIR_MS = 25000;
+
+function issuesToRepair(c) {
+  return cardIssues(c).filter((i) => REPAIR_CODES.has(i.code));
+}
+
+// The local fallback: statements become clozes where that is safe; anything else stays as it is
+// (the card list flags it).
+function localFix(c) {
+  if (!isStatement(c)) return c;
+  const z = statementToCloze(c);
+  return z ? { ...c, ...z, hint: c.hint } : c;
+}
+
+// One call that fixes a section's flagged cards (statements, video references, yes/no, long
+// answers, math that fails a numeric check). With Chrome's built-in model the call has a time
+// limit, cards with wrong math are dropped, and statements fall back to local clozes.
+export async function repairCards(cards, { provider, builtin = false, system, schema, signal, chunk, forceType, visuals, timeoutMs, doc = false } = {}) {
+  const items = [];
+  const out = [];
+  for (const c of cards) {
+    const issues = issuesToRepair(c);
+    if (builtin && issues.some((i) => i.code === 'math')) continue; // no wrong math from the small model
+    if (issues.length && items.length < REPAIR_MAX) {
+      items.push({ card: c, problems: issues.map((i) => i.text), at: out.length });
+    }
+    out.push(c);
+  }
+  if (!items.length || !provider || signal?.aborted) return out;
+  let fixed = null;
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  signal?.addEventListener?.('abort', stop);
+  const ms = timeoutMs ?? (builtin ? BUILTIN_REPAIR_MS : 0);
+  const timer = ms ? setTimeout(stop, ms) : null;
+  try {
+    const raw = await provider.generate({ system, user: wordFor(doc)(repairPrompt(items)), schema, signal: ac.signal });
+    fixed = parseCardsJson(raw).map((r) => normalizeCard(r, chunk, { forceType, visuals, doc })).filter(Boolean);
+  } catch (e) {
+    if (signal?.aborted) throw abortError();
+    fixed = null; // slow or failed: fall back below
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener?.('abort', stop);
+  }
+  const keepFrom = (orig, c) => {
+    const k = { ...c, t: orig.t, context: orig.context };
+    if (orig.page != null) k.page = orig.page; else delete k.page;
+    if (!k.visual && orig.visual) k.visual = orig.visual;
+    if (!k.hint && orig.hint && !hintRevealsAnswer(orig.hint, cardAnswers(k.type, k.front, k.back))) k.hint = orig.hint;
+    return k;
+  };
+  const after = (c) => {
+    if (builtin && mathProblem(c)) return null;
+    return localFix(c);
+  };
+  if (!fixed?.length) {
+    for (const it of items) out[it.at] = localFix(it.card);
+    return out.filter(Boolean);
+  }
+  if (fixed.length === items.length) {
+    items.forEach((it, i) => { out[it.at] = after(keepFrom(it.card, fixed[i])); });
+    return out.filter(Boolean);
+  }
+  // A different number came back (a card was split or dropped): each new card takes the
+  // timing of the flagged card it is closest to, and goes where the first flagged card was.
+  const repl = fixed.map((c) => {
+    const w = wordSet(c.front + ' ' + c.back);
+    let best = items[0].card, score = -1;
+    for (const it of items) {
+      const j = jaccard(w, wordSet(it.card.front + ' ' + it.card.back));
+      if (j > score) { score = j; best = it.card; }
+    }
+    return after(keepFrom(best, c));
+  }).filter(Boolean);
+  const drop = new Set(items.map((it) => it.at));
+  const res = [];
+  out.forEach((c, i) => {
+    if (i === items[0].at) res.push(...repl);
+    if (!drop.has(i)) res.push(c);
   });
+  return res;
 }
 
 function stripInternal(c) {
-  const { _ws, _wb, ...rest } = c;
+  const { _ws, _wb, _sig, _txt, _ans, _q, ...rest } = c;
   return rest;
 }
 
+// "front → answer" lines for later sections, so they skip facts already carded.
+function coveredLines(pool, n, len) {
+  return pool.slice(-n).map((c) => {
+    const q = stripHtml(c.type === 'cloze' ? String(c.front).replace(CLOZE_MARK, '[…]') : c.front);
+    const a = stripHtml(answerText(c));
+    return trimLine(a ? `${q} → ${a}` : q, len);
+  });
+}
+
+function trimLine(s, len) {
+  const t = String(s).replace(/\s+/g, ' ').trim();
+  return t.length > len ? t.slice(0, len - 1) + '…' : t;
+}
+
 // ---------- main entry ----------
-export async function generateCards({ segs, meta, settings, range, existing = [], signal, onProgress, onCards, onStatus }) {
-  const gen = settings.gen;
+// The mode a run uses: "Automatic" is resolved once from the title, channel and transcript.
+export function runMode(gen, { meta, segs } = {}) {
+  const text = (segs || []).slice(0, 4000).map((s) => s.text).join(' ').slice(0, 30000);
+  return resolveMode(gen?.mode, { title: meta?.title, channel: meta?.channel, lang: meta?.lang, text, cardLanguage: gen?.language });
+}
+
+export async function generateCards({ segs, meta, settings, range, existing = [], signal, onProgress, onCards, onStatus, onMode }) {
   const sliced = sliceSegments(segs, range?.from, range?.to);
   if (!sliced.length) throw new ProviderError('No transcript in that range.', { hint: 'Pick a different time range.' });
+  const mode = runMode(settings.gen, { meta, segs: sliced });
+  const gen = { ...settings.gen, mode };
+  // A PDF: segments hold pages (lib/pdf.js), cards carry `page`, the prompts say "document".
+  const doc = isDoc(meta, sliced);
+  const word = wordFor(doc);
+  onMode?.({ mode, label: MODES[mode]?.label || mode, auto: settings.gen.mode === 'auto' });
   const pool = existing.map((c) => ({ ...c }));
   const results = [];
+  results.mode = mode;
 
   // No-AI path.
   if (settings.provider === 'offline') {
     const perMin = DENSITY[gen.density]?.perMin ?? 0.8;
-    const raw = heuristicCards(sliced, { perMinute: perMin, exact: gen.amount === 'exact' ? gen.count : null, cardType: gen.cardType });
+    // A document has no minutes: its words count at the pace of speech (about 200 a minute).
+    const docCount = doc ? Math.max(3, Math.round(minutesOf({ segs: sliced }) * perMin)) : null;
+    const raw = heuristicCards(sliced, { perMinute: perMin, exact: gen.amount === 'exact' ? gen.count : docCount, cardType: gen.cardType });
+    const pending = [];
     for (const r of raw) {
-      const c = normalizeCard(r, null);
-      if (c && !isDuplicate(c, pool)) { pool.push(c); results.push(c); }
+      // The No-AI cards label their place with the segment start, which is the page for a document.
+      const c = doc ? normalizeCard({ ...r, t: r.t ? parseTime(r.t) : null }, { segs: sliced, start: null }, { doc: true }) : normalizeCard(r, null);
+      if (c) addToPool(c, pool, pending);
     }
+    results.push(...pending);
     onCards?.(results.map(stripInternal));
     onProgress?.({ done: 1, total: 1, cards: results.length });
-    return results.map(stripInternal);
+    const out = results.map(stripInternal);
+    out.mode = mode;
+    return out;
   }
 
   const limits = providerLimits(settings);
-  const timed = hasTiming(sliced);
+  const timed = !doc && hasTiming(sliced);
   let chunkTokens = limits.chunkTokens;
   if (gen.sectionMinutes > 0 && timed) chunkTokens = Math.max(400, Math.round(gen.sectionMinutes * 200));
 
@@ -249,7 +561,7 @@ export async function generateCards({ segs, meta, settings, range, existing = []
   const totalMinutes = timed ? Math.max(0.5, ((sliced[sliced.length - 1].end ?? sliced[sliced.length - 1].start) - sliced[0].start) / 60) : totalTokens / 200;
   let ratePerMin = null;
   if (gen.amount === 'exact' && gen.count > 0) ratePerMin = gen.count / totalMinutes;
-  else if (gen.mode === 'quick') ratePerMin = 0.3;
+  else if (mode === 'quick') ratePerMin = 0.3;
   else ratePerMin = DENSITY[gen.density]?.perMin ?? null;
   // Keep each call within the model's comfortable output size.
   if (ratePerMin) {
@@ -274,26 +586,27 @@ export async function generateCards({ segs, meta, settings, range, existing = []
 
   const provider = makeProvider(settings, { onStatus });
   const visuals = wantsVisuals(settings);
-  const system = systemPrompt({ ...gen, visuals: visuals ? gen.visuals || 'auto' : 'off' });
+  const system = word(systemPrompt({ ...gen, visuals: visuals ? gen.visuals || 'auto' : 'off' }));
   const schema = cardsSchema({ visuals });
   const queue = chunks.map((c, i) => ({ ...c, index: i }));
   let total = queue.length;
   let done = 0;
   onProgress?.({ done, total, cards: 0 });
 
+  const builtin = settings.provider === 'builtin';
   const runOne = async (chunk) => {
-    const covered = pool.slice(-40).map((c) => c.front.replace(/<[^>]+>/g, '').slice(0, 90));
-    const user = userPrompt({
+    const covered = builtin ? coveredLines(pool, 20, 110) : coveredLines(pool, 40, 150);
+    const user = word(userPrompt({
       meta,
       chunkText: toPromptText(chunk.segs),
       chunkIndex: chunk.index,
       chunkCount: chunks.length,
-      range: chunk.start != null ? `${fmtTime(chunk.start)}–${fmtTime(chunk.end)}` : '',
+      range: chunk.start == null ? '' : doc ? (chunk.end != null && chunk.end !== chunk.start ? `pages ${chunk.start}–${chunk.end}` : `page ${chunk.start}`) : `${fmtTime(chunk.start)}–${fmtTime(chunk.end)}`,
       target: chunk.exact ? { exact: chunk.exact } : chunk.approx ? { approx: chunk.approx } : null,
       covered,
       focus: gen.focus?.trim(),
       instructions: gen.instructions?.trim(),
-    });
+    }));
     let raw;
     try {
       raw = await provider.generate({ system, user, schema, signal });
@@ -319,18 +632,18 @@ export async function generateCards({ segs, meta, settings, range, existing = []
       raw = await provider.generate({ system, user: user + '\n\nReply with valid JSON only, in the exact format {"cards":[...]}.', schema, signal });
       cards = parseCardsJson(raw);
     }
+    let made = cards.map((r) => normalizeCard(r, chunk, { forceType: gen.cardType, visuals, doc })).filter(Boolean);
+    // Cards that state instead of ask, refer to the video, ask yes/no, run long or get the math
+    // wrong go back for one repair call (skipped once the run is cancelled).
+    if (!signal?.aborted) made = await repairCards(made, { provider, builtin, system, schema, signal, chunk, forceType: gen.cardType, visuals, doc });
+    // Dedupe against the whole run (earlier sections, sections running in parallel that
+    // finished first, and the deck's existing cards).
     const fresh = [];
-    for (const r of cards) {
-      const c = normalizeCard(r, chunk, { forceType: gen.cardType, visuals });
-      if (!c) continue;
-      if (isDuplicate(c, pool)) continue;
-      pool.push(c);
-      fresh.push(c);
-    }
+    for (const c of made) addToPool(c, pool, fresh);
     results.push(...fresh);
     done++;
     if (fresh.length) onCards?.(fresh.map(stripInternal));
-    onProgress?.({ done, total, cards: results.length, at: chunk.end });
+    onProgress?.({ done, total, cards: results.length, at: chunk.end, ...(doc ? { page: chunk.end } : {}) });
   };
 
   // Simple worker pool.
@@ -360,6 +673,7 @@ export async function generateCards({ segs, meta, settings, range, existing = []
   if (!results.length && errors.length) throw errors[0];
   const out = results.map(stripInternal);
   out.errors = errors.map((e) => e.message);
+  out.mode = mode;
   return out;
 }
 
@@ -369,14 +683,17 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
   const visuals = how === 'visual' || wantsVisuals(settings);
   if (how === 'visual' && settings.provider === 'builtin') throw new ProviderError('Diagrams need a cloud AI service or a larger local model.', { hint: 'Chrome\'s built-in AI is too small for them. Choose Gemini or another service in Settings.' });
   const provider = makeProvider(settings, { onStatus });
+  // A card from a document (it has a page, no time): the prompts say "document" and "t" is the page.
+  const doc = card.page != null && card.t == null;
+  const word = wordFor(doc);
   try {
     const raw = await provider.generate({
-      system: systemPrompt({ ...settings.gen, cardType: how === 'cloze' ? 'cloze' : how === 'reverse' ? 'reversed' : 'mixed', visuals: visuals ? (how === 'visual' ? 'more' : settings.gen.visuals || 'auto') : 'off' }),
-      user: rewritePrompt({ ...card, tLabel: card.t != null ? fmtTime(card.t) : '' }, how, context),
+      system: word(systemPrompt({ ...settings.gen, mode: runMode(settings.gen, { segs: context ? [{ text: context }] : [] }), cardType: how === 'cloze' ? 'cloze' : how === 'reverse' ? 'reversed' : 'mixed', visuals: visuals ? (how === 'visual' ? 'more' : settings.gen.visuals || 'auto') : 'off' })),
+      user: word(rewritePrompt({ ...card, tLabel: doc ? String(card.page) : card.t != null ? fmtTime(card.t) : '' }, how, context)),
       schema: cardsSchema({ visuals }),
       signal,
     });
-    const out = parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean);
+    const out = parseCardsJson(raw).map((r) => normalizeCard(r, null, { doc })).filter(Boolean);
     if (how === 'visual') {
       const visual = out.map((c) => c.visual).find(Boolean);
       if (!visual) throw new ProviderError('No diagram fits this card.', { hint: 'Diagrams suit numbers, processes, cycles, timelines, hierarchies and comparisons.' });
@@ -395,6 +712,7 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
       let hint = c.hint;
       if (!hint && card.hint && out.length === 1 && !hintRevealsAnswer(card.hint, cardAnswers(c.type, c.front, c.back))) hint = card.hint;
       const keep = { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+      if (doc) keep.page = card.page; else delete keep.page;
       if (!keep.visual && card.visual && out.length === 1) keep.visual = card.visual;
       return keep;
     });
@@ -404,24 +722,36 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
 }
 
 // Cards from arbitrary text (context-menu selection, pasted passage).
-export async function cardsFromText({ text, source, settings, t = null, signal, onStatus }) {
+// page: the passage comes from this page of a document (the cards carry it, with t: null).
+export async function cardsFromText({ text, source, settings, t = null, page = null, signal, onStatus }) {
+  const place = (c) => (page != null ? { ...c, t: null, page, context: textContext(text, c) } : { ...c, t, context: textContext(text, c) });
   if (settings.provider === 'offline') {
-    return heuristicCards([{ start: t, end: t, text }], { exact: 3, cardType: settings.gen.cardType })
-      .map((r) => normalizeCard({ ...r, context: '' }, null)).filter(Boolean).map((c) => ({ ...c, t, context: textContext(text, c) }));
+    return heuristicCards([{ start: page != null ? null : t, end: page != null ? null : t, text }], { exact: 3, cardType: settings.gen.cardType })
+      .map((r) => normalizeCard({ ...r, context: '' }, null)).filter(Boolean).map(place);
   }
   const provider = makeProvider(settings, { onStatus });
   try {
     const visuals = wantsVisuals(settings);
     const raw = await provider.generate({
-      system: systemPrompt({ ...settings.gen, visuals: visuals ? settings.gen.visuals || 'auto' : 'off' }),
+      system: wordFor(page != null)(systemPrompt({ ...settings.gen, mode: runMode(settings.gen, { meta: { title: source }, segs: [{ text }] }), visuals: visuals ? settings.gen.visuals || 'auto' : 'off' })),
       user: selectionPrompt(text, source),
       schema: cardsSchema({ visuals }),
       signal,
     });
-    return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map((c) => ({ ...c, t, context: textContext(text, c) }));
+    return parseCardsJson(raw).map((r) => normalizeCard(r, null)).filter(Boolean).map(place);
   } finally {
     provider?.dispose?.();
   }
+}
+
+// Context for a card from a document: the sentence on its page that holds the answer.
+function pageContext(segs, page, card) {
+  for (const s of segs) {
+    if (s.page !== page || s.heading) continue;
+    const c = textContext(s.text, card);
+    if (c) return c;
+  }
+  return '';
 }
 
 // Context for a card made from a passage: the sentence holding the answer, unless that

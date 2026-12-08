@@ -1,9 +1,9 @@
-import { h, icon, segmented, select, field, toggle, toast, download, errorText, commandKeys, fillShortcuts } from './ui.js';
+import { h, icon, ICONS, segmented, select, field, toggle, toast, download, errorText, commandKeys, fillShortcuts } from './ui.js';
 import { MODES, CARD_TYPES } from '../lib/prompts.js';
 import { PROVIDERS, OPENAI_PRESETS, BuiltinProvider } from '../lib/providers.js';
-import { DENSITY } from '../lib/generate.js';
+import { DENSITY, runMode } from '../lib/generate.js';
 import { paragraphs, wordCount, toPlainText, toSrt, sliceSegments, transcriptDuration } from '../lib/transcript.js';
-import { fmtTime, parseTime } from '../lib/util.js';
+import { fmtTime, parseTime, estimateTokens } from '../lib/util.js';
 import { safeFileName } from '../lib/exporters.js';
 import { status as ankiStatus, ANKICONNECT_CODE } from '../lib/anki-connect.js';
 
@@ -14,9 +14,84 @@ export const LANGUAGES = ['auto', 'English', 'Spanish', 'French', 'German', 'Ita
 export function renderCreate(app) {
   const wrap = h('div', { class: 'stack' });
   if (!app.settings.ui.onboarded) wrap.append(onboarding(app));
+  if (app.pdf) {
+    wrap.append(pdfStatusCard(app));
+    return wrap;
+  }
   wrap.append(sourceCard(app));
   if (app.tStatus === 'ready') wrap.append(generateCard(app));
   return wrap;
+}
+
+// ---------------- PDF ----------------
+// A page outline with a folded corner, for PDF sources (stroke style of ui.js icons).
+ICONS.doc ??= '<path d="M7 3.5h6.5L18.5 8.5V19A1.5 1.5 0 0 1 17 20.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.5 3.5v5h5M8.5 13h7M8.5 16.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+
+const isPdfSource = (app) => app.source?.kind === 'pdf';
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+
+// Opens the file picker for a PDF (also: drop a PDF anywhere on the panel).
+export function pickPdf(app) {
+  const input = h('input', { type: 'file', accept: '.pdf,application/pdf', hidden: true, 'aria-hidden': 'true' });
+  const done = () => input.remove();
+  input.addEventListener('change', () => { const f = input.files[0]; done(); if (f) app.loadPdf(f); });
+  input.addEventListener('cancel', done);
+  document.body.append(input);
+  input.click();
+}
+
+function pdfButton(app, primary = false) {
+  return h('button', { class: 'btn' + (primary ? ' primary' : ''), onclick: () => pickPdf(app) }, icon('doc'), 'From a PDF');
+}
+
+// Reading a PDF, or why it could not be used.
+function pdfStatusCard(app) {
+  const job = app.pdf;
+  const card = h('section', { class: 'card', 'aria-live': 'polite' });
+  card.append(srcHead(job.name.replace(/\.pdf$/i, ''), 'PDF', 'pdf'));
+  if (job.status === 'reading') {
+    const bar = h('div', { class: 'progress' }, h('div'));
+    const label = h('span', { class: 'small' });
+    const upd = () => {
+      const j = app.pdf;
+      if (!j) return;
+      bar.firstChild.style.width = `${Math.max(4, Math.round((j.done / Math.max(1, j.total)) * 100))}%`;
+      label.textContent = j.total ? `Reading page ${Math.min(j.done + 1, j.total)} of ${j.total}…` : 'Opening the PDF…';
+    };
+    upd();
+    app.soft.add(upd);
+    card.append(h('div', { class: 'stack tight tstatus' }, bar,
+      h('div', { class: 'row between' }, label, h('button', { class: 'btn small', onclick: () => app.cancelPdf() }, 'Cancel'))));
+    return card;
+  }
+  card.append(h('div', { class: 'tstatus' },
+    h('div', { class: 'warn-line' }, h('span', { class: 'dot warn' }), h('span', {}, job.message || 'CueDeck could not read this PDF.')),
+    job.status === 'scanned' ? h('p', { class: 'small muted' }, `${job.total ? plural(job.total, 'page') + ' without' : 'No'} selectable text. CueDeck reads the text inside a PDF, not pictures of pages. A PDF saved from the original document, or one with text recognition applied, will work.`) : null,
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: () => pickPdf(app) }, icon('doc'), 'Choose another PDF'),
+      h('button', { class: 'btn', onclick: () => app.cancelPdf() }, 'Close'))));
+  return card;
+}
+
+// The source card for an open PDF: title, page count, words, pages without text.
+function pdfSource(app, card) {
+  const s = app.source;
+  const t = app.transcript;
+  const pages = s.pages || t?.pages || 0;
+  const head = srcHead(app.set?.source?.title || s.title || 'PDF', ['PDF', pages ? plural(pages, 'page') : null, s.fileName].filter(Boolean).join(' · '), 'pdf');
+  head.append(h('button', { class: 'icon-btn', title: 'Close the PDF', 'aria-label': 'Close the PDF', onclick: () => app.closePdf() }, icon('x')));
+  card.append(head);
+  const row = h('div', { class: 'tstatus' });
+  row.append(h('div', { class: 'tready' },
+    h('span', { class: 'dot ok' }),
+    h('span', { class: 'grow' }, h('b', {}, 'Text ready'), h('span', { class: 'tsub' }, ` · ${plural(wordCount(t.segs), 'word')}`))));
+  const empty = t.emptyPages || [];
+  if (empty.length) {
+    const list = empty.length > 6 ? `${empty.slice(0, 6).join(', ')} and ${empty.length - 6} more` : empty.join(', ');
+    row.append(h('div', { class: 'small muted' }, `${empty.length === 1 ? 'Page' : 'Pages'} ${list} ${empty.length === 1 ? 'has' : 'have'} no text (scanned images or blank) and ${empty.length === 1 ? 'is' : 'are'} left out.`));
+  }
+  card.append(row, transcriptViewer(app));
+  return card;
 }
 
 // ---------------- first run ----------------
@@ -50,19 +125,10 @@ function onboarding(app) {
   showUsing();
   const detail = h('div', { class: 'stack tight' });
   const pick = (provider, mutate) => app.updateSettings((x) => { x.provider = provider; mutate?.(x); }).then(showUsing);
-  const keyInput = h('input', { type: 'password', class: 'grow', placeholder: 'Paste a Gemini API key', autocomplete: 'off', spellcheck: false, value: s.providers.gemini.apiKey || '', 'aria-label': 'Gemini API key' });
-  const saveKey = () => {
-    const key = keyInput.value.trim();
-    if (!key) { keyInput.focus(); return; }
-    pick('gemini', (x) => { x.providers.gemini.apiKey = key; }).then(() => toast('Gemini key saved.', { kind: 'ok' }));
-  };
-  keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
+  const gemini = geminiSetup(app, (key) => pick('gemini', (x) => { x.providers.gemini.apiKey = key; }).then(() => toast('Gemini key saved.', { kind: 'ok' })));
   const show = (which) => {
     if (which === 'gemini') {
-      detail.replaceChildren(
-        h('p', { class: 'small' }, 'Best cards, fast on long videos. The key is free, no card needed: ',
-          h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'get one at aistudio.google.com'), '.'),
-        h('div', { class: 'row' }, keyInput, h('button', { class: 'btn primary', onclick: saveKey }, 'Save')));
+      detail.replaceChildren(...gemini);
     } else if (which === 'builtin') {
       const avail = h('span', {}, 'Checking…');
       const dot = h('span', { class: 'dot' });
@@ -143,6 +209,48 @@ function onboarding(app) {
       h('button', { class: 'btn primary', onclick: () => app.updateSettings((x) => { x.ui.onboarded = true; }, { rerender: true }) }, 'Got it')));
 }
 
+// The Gemini key step: a line with the free-key link and a key box with Save. Used by the first
+// run steps and by the math note above "Make cards". onSave(key) stores it.
+function geminiSetup(app, onSave) {
+  const keyInput = h('input', { type: 'password', class: 'grow', placeholder: 'Paste a Gemini API key', autocomplete: 'off', spellcheck: false, value: app.settings.providers.gemini.apiKey || '', 'aria-label': 'Gemini API key' });
+  const saveKey = () => {
+    const key = keyInput.value.trim();
+    if (!key) { keyInput.focus(); return; }
+    onSave(key);
+  };
+  keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
+  return [
+    h('p', { class: 'small' }, 'Best cards, fast on long videos. The key is free, no card needed: ',
+      h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'get one at aistudio.google.com'), '.'),
+    h('div', { class: 'row' }, keyInput, h('button', { class: 'btn primary', onclick: saveKey }, 'Save')),
+  ];
+}
+
+// The mode a run will use for this video ("Automatic" resolved), from title, channel and transcript.
+function effectiveMode(app) {
+  const src = app.set?.source || app.source || {};
+  return runMode(app.settings.gen, { meta: { title: src.title || app.source?.title, channel: src.channel || app.source?.channel, lang: app.transcript?.lang }, segs: app.transcript?.segs || [] });
+}
+
+// Chrome's on-device model and math: one quiet note, with a way to switch to Gemini in place.
+function mathNote(app) {
+  if (app.settings.provider !== 'builtin' || app.mathNoteHidden) return null;
+  const note = h('div', { class: 'note stack tight' });
+  const g = app.settings.providers.gemini;
+  const useGemini = (mutate) => app.updateSettings((x) => { x.provider = 'gemini'; mutate?.(x); }, { rerender: true });
+  const setup = h('div', { class: 'stack tight', hidden: true },
+    ...geminiSetup(app, (key) => useGemini((x) => { x.providers.gemini.apiKey = key; }).then(() => toast('Gemini key saved. Cards are now written by Gemini.', { kind: 'ok' }))));
+  note.append(
+    h('div', { class: 'small' }, 'Chrome\'s built-in model often gets math wrong and can\'t draw graphs. A free Gemini key from Google AI Studio writes much better math cards.'),
+    h('div', { class: 'row wrap' },
+      g.apiKey
+        ? h('button', { class: 'btn small', onclick: () => useGemini() }, 'Use Gemini')
+        : h('button', { class: 'btn small', onclick: (e) => { setup.hidden = false; e.currentTarget.hidden = true; setup.querySelector('input')?.focus(); } }, 'Set up Gemini'),
+      h('button', { class: 'link small', onclick: () => { app.mathNoteHidden = true; note.remove(); } }, 'Not now')),
+    setup);
+  return note;
+}
+
 // ---------------- source + transcript ----------------
 function sourceCard(app) {
   const s = app.source;
@@ -151,6 +259,7 @@ function sourceCard(app) {
     card.append(h('div', { class: 'row' }, h('span', { class: 'spinner' }), h('span', { class: 'muted' }, 'Looking for a video…')));
     return card;
   }
+  if (s.kind === 'pdf' && app.tStatus === 'ready' && app.transcript) return pdfSource(app, card);
   if (s.kind === 'page' || s.kind === 'text') {
     if (app.tStatus === 'ready') {
       card.append(srcHead(app.set?.source?.title || s.title || 'Transcript', '', 'text'));
@@ -162,10 +271,12 @@ function sourceCard(app) {
       h('h2', {}, 'No video here'),
       h('p', { class: 'muted' }, app.page?.restricted
         ? 'Chrome doesn\'t let extensions read this page. Open a video (YouTube, Coursera, Udemy, Vimeo, any site with a video) and CueDeck picks it up automatically.'
-        : 'Open a page with a video and CueDeck picks it up automatically. Or paste a transcript, or select any text and right-click "Make flashcards from selection".')),
+        : 'Open a page with a video and CueDeck picks it up automatically. Or make cards from a PDF or a transcript, or select any text and right-click "Make flashcards from selection".')),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary', onclick: () => pasteDialog(app) }, icon('text'), 'Paste or upload transcript'),
-        app.page?.restricted ? null : h('button', { class: 'btn', onclick: () => app.detect({ force: true }) }, icon('refresh'), 'Look again')));
+        pdfButton(app),
+        app.page?.restricted ? null : h('button', { class: 'btn', onclick: () => app.detect({ force: true }) }, icon('refresh'), 'Look again')),
+      h('p', { class: 'small muted drop-hint' }, 'Lecture notes, a textbook chapter or slides: drop the PDF on this panel.'));
     return card;
   }
   const meta = [s.channel || s.site, s.duration ? fmtTime(s.duration) : null].filter(Boolean).join(' · ');
@@ -177,7 +288,7 @@ function sourceCard(app) {
 
 function srcHead(title, meta, kind) {
   return h('div', { class: 'src' },
-    h('span', { class: 'src-kind' + (kind === 'yt' ? ' yt' : ''), 'aria-hidden': 'true' }, icon(kind === 'text' ? 'text' : 'play', 16)),
+    h('span', { class: 'src-kind' + (kind === 'yt' ? ' yt' : ''), 'aria-hidden': 'true' }, icon(kind === 'text' ? 'text' : kind === 'pdf' ? 'doc' : 'play', 16)),
     h('div', { class: 'src-text' },
       h('div', { class: 'src-title', title }, title),
       meta ? h('div', { class: 'src-meta' }, meta) : null));
@@ -238,7 +349,8 @@ function transcriptRow(app) {
   row.append(h('div', { class: 'stack tight' },
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => app.loadTranscript() }, icon('refresh'), 'Look again'),
-      h('button', { class: 'btn', onclick: () => pasteDialog(app) }, icon('text'), 'Paste or upload')),
+      h('button', { class: 'btn', onclick: () => pasteDialog(app) }, icon('text'), 'Paste or upload'),
+      pdfButton(app)),
     h('div', { class: 'sub-label' }, 'Transcribe the audio instead'),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => app.startTranscribe('live'), title: 'Listens to the tab while the video plays' }, icon('mic'), 'Listen while it plays'),
@@ -253,20 +365,34 @@ function transcriptRow(app) {
 // ---------------- transcript viewer ----------------
 function transcriptViewer(app) {
   const t = app.transcript;
+  const pdf = isPdfSource(app);
   const det = h('details', { class: 'tview', open: app.tviewOpen || null, ontoggle: (e) => { app.tviewOpen = e.target.open; } });
   const list = h('div', { class: 'tlist' });
-  const search = h('input', { type: 'search', placeholder: 'Search transcript', 'aria-label': 'Search transcript', class: 'full' });
+  const what = pdf ? 'text' : 'transcript';
+  const search = h('input', { type: 'search', placeholder: `Search ${pdf ? 'the text' : 'transcript'}`, 'aria-label': `Search ${pdf ? 'the text' : 'transcript'}`, class: 'full' });
   const paras = paragraphs(t.segs);
-  const nodes = paras.map((p) => {
-    const el = h('div', { class: 'tpara', 'data-start': p.start ?? '' },
-      p.start != null ? h('button', { class: 'chip time', onclick: () => app.seek(p.start), title: 'Jump to this moment' }, fmtTime(p.start)) : null,
-      h('span', { class: 'ttext' }, p.text));
-    return el;
-  });
-  list.append(...nodes);
+  const nodes = paras.map((p) => h('div', { class: 'tpara' + (p.page != null ? ' paged' : '') + (p.heading ? ' thead' : ''), 'data-start': p.page != null ? '' : p.start ?? '', 'data-page': p.page ?? '' },
+    p.page == null && p.start != null ? h('button', { class: 'chip time', onclick: () => app.seek(p.start), title: 'Jump to this moment' }, fmtTime(p.start)) : null,
+    h('span', { class: 'ttext' }, p.text)));
+  // A document gets a "Page N" line above each page's text instead of a chip per paragraph.
+  const pageHeads = [];
+  if (pdf) {
+    let last = null;
+    nodes.forEach((n, i) => {
+      const pg = paras[i].page;
+      if (pg === last) return;
+      last = pg;
+      const head = h('div', { class: 'tpage', 'data-page': pg }, `Page ${pg}`);
+      pageHeads.push(head);
+      nodes[i] = [head, n];
+    });
+  }
+  list.append(...nodes.flat());
+  const paraNodes = nodes.map((n) => (Array.isArray(n) ? n[1] : n));
   search.addEventListener('input', () => {
     const q = search.value.trim().toLowerCase();
-    for (const n of nodes) n.hidden = q && !n.textContent.toLowerCase().includes(q);
+    for (const n of paraNodes) n.hidden = q && !n.textContent.toLowerCase().includes(q);
+    for (const hd of pageHeads) hd.hidden = !!q && !paraNodes.some((n) => !n.hidden && n.dataset.page === hd.dataset.page);
   });
   // Highlight the paragraph being played.
   let lastOn = null;
@@ -274,7 +400,7 @@ function transcriptViewer(app) {
     if (!det.open || !app.video) return;
     const now = app.video.currentTime;
     let on = null;
-    for (const n of nodes) { const s = +n.dataset.start; if (n.dataset.start !== '' && s <= now + 0.5) on = n; else if (s > now) break; }
+    for (const n of paraNodes) { const s = +n.dataset.start; if (n.dataset.start !== '' && s <= now + 0.5) on = n; else if (s > now) break; }
     if (on !== lastOn) {
       lastOn?.classList.remove('now');
       on?.classList.add('now');
@@ -288,23 +414,24 @@ function transcriptViewer(app) {
     const sel = getSelection();
     const text = String(sel).trim();
     const para = sel.anchorNode?.parentElement?.closest('.tpara');
-    if (text) app.cardsFromText(text, { t: para?.dataset.start !== '' ? +para?.dataset.start : null, source: app.source?.title });
+    if (text && pdf) app.cardsFromText(text, { page: para?.dataset.page ? +para.dataset.page : null, source: app.set?.source?.title || app.source?.title });
+    else if (text) app.cardsFromText(text, { t: para?.dataset.start !== '' ? +para?.dataset.start : null, source: app.source?.title });
     selBtn.hidden = true;
   } }, icon('cards', 14), 'Cards from selection');
   list.addEventListener('mouseup', () => setTimeout(() => {
     const text = String(getSelection()).trim();
     selBtn.hidden = text.length < 15;
   }, 10));
-  const name = safeFileName(app.source?.title || 'transcript');
+  const name = safeFileName(app.set?.source?.title || app.source?.title || what);
   det.append(
-    h('summary', {}, 'View transcript'),
+    h('summary', {}, pdf ? 'View text' : 'View transcript'),
     h('div', { class: 'row' }, search),
     h('div', { class: 'row between small' },
-      h('label', { class: 'check' }, follow, h('span', {}, 'Follow video')),
+      pdf ? h('span', { class: 'muted' }, 'Select text to make cards from it') : h('label', { class: 'check' }, follow, h('span', {}, 'Follow video')),
       h('div', { class: 'row' },
-        h('button', { class: 'link', onclick: () => { navigator.clipboard.writeText(toPlainText(t.segs)); toast('Transcript copied.'); } }, 'Copy'),
+        h('button', { class: 'link', onclick: () => { navigator.clipboard.writeText(toPlainText(t.segs)); toast(pdf ? 'Text copied.' : 'Transcript copied.'); } }, 'Copy'),
         h('button', { class: 'link', onclick: () => download(name + '.txt', toPlainText(t.segs), 'text/plain') }, '.txt'),
-        h('button', { class: 'link', onclick: () => download(name + '.srt', toSrt(t.segs), 'text/plain') }, '.srt'))),
+        pdf ? null : h('button', { class: 'link', onclick: () => download(name + '.srt', toSrt(t.segs), 'text/plain') }, '.srt'))),
     selBtn,
     list,
   );
@@ -318,10 +445,14 @@ function generateCard(app) {
   const card = h('section', { class: 'card' });
 
   card.append(h('div', { class: 'label' }, 'What to focus on'));
+  // The mode hints speak of "the video"; for a PDF they speak of the document.
+  const hintFor = (t) => (isPdfSource(app) ? String(t).replace(/\bthe video\b/g, 'the document').replace(/\bvideos?\b/g, 'document') : t);
   const modes = h('div', { class: 'modes' }, Object.entries(MODES).map(([k, m]) =>
     h('button', { class: 'mode' + (g.mode === k ? ' on' : ''), onclick: () => set('mode', k), 'aria-pressed': String(g.mode === k) },
-      h('b', {}, m.label), h('span', {}, m.hint))));
+      h('b', {}, m.label), h('span', {}, hintFor(m.hint)))));
   card.append(modes);
+  const using = effectiveMode(app);
+  if (g.mode === 'auto') card.append(h('div', { class: 'small muted' }, 'Using: ', MODES[using]?.label || MODES.standard.label));
   if (g.mode === 'custom') {
     card.append(h('textarea', { class: 'full', rows: 3, placeholder: 'e.g. "Make cards only about the formulas, with a worked example in Extra"', value: g.instructions,
       oninput: (e) => set('instructions', e.target.value, false) }));
@@ -339,11 +470,16 @@ function generateCard(app) {
   card.append(dg);
 
   // Amount
+  const pdf = isPdfSource(app);
   const range = app.range();
   const segs = sliceSegments(app.transcript.segs, range.from, range.to);
-  const mins = segs.length && segs[0].start != null ? Math.max(0.5, ((segs[segs.length - 1].end ?? segs[segs.length - 1].start) - segs[0].start) / 60) : wordCount(segs) / 150;
+  // A document has no running time: its words count at the pace of speech, as the generator counts them.
+  const mins = pdf ? Math.max(0.25, estimateTokens(segs.map((x) => x.text).join(' ')) / 200)
+    : segs.length && segs[0].start != null ? Math.max(0.5, ((segs[segs.length - 1].end ?? segs[segs.length - 1].start) - segs[0].start) / 60) : wordCount(segs) / 150;
   const est = g.amount === 'exact' ? g.count : g.mode === 'quick' ? Math.max(3, Math.round(mins * 0.3)) : DENSITY[g.density]?.perMin ? Math.max(1, Math.round(mins * DENSITY[g.density].perMin)) : null;
-  card.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'How many'), h('span', { class: 'est' }, est ? `About ${est} card${est === 1 ? '' : 's'} for ${fmtTime(mins * 60)}` : 'As many as the content needs')));
+  const pagesIn = pdf ? new Set(segs.map((x) => x.page)).size : 0;
+  const span = pdf ? plural(pagesIn, 'page') : fmtTime(mins * 60);
+  card.append(h('div', { class: 'gen-head' }, h('span', { class: 'label' }, 'How many'), h('span', { class: 'est' }, est ? `About ${est} card${est === 1 ? '' : 's'} for ${span}` : 'As many as the content needs')));
   const amountVal = g.amount === 'exact' ? 'exact' : g.density;
   card.append(segmented([['light', 'Light'], ['normal', 'Normal'], ['dense', 'Dense'], ['auto', 'Auto'], ['exact', 'Exact']], amountVal, (v) => {
     app.updateSettings((s) => { if (v === 'exact') s.gen.amount = 'exact'; else { s.gen.amount = 'density'; s.gen.density = v; } }, { rerender: true });
@@ -354,6 +490,53 @@ function generateCard(app) {
   }
 
   // Range
+  if (pdf) card.append(pageRange(app));
+  else card.append(...videoRange(app));
+  return finishGenerateCard(app, card, { using, pdf });
+}
+
+// "Pages": the whole document, after the last page with cards, or from one page to another.
+function pageRange(app) {
+  const wrap = h('div', { class: 'stack tight' });
+  const r = app.rangeSel || { kind: 'all' };
+  const total = app.source?.pages || app.transcript?.pages || Math.max(1, ...app.transcript.segs.map((x) => x.page || 1));
+  const setRange = (v) => { app.rangeSel = v; app.render(); };
+  wrap.append(h('div', { class: 'label' }, 'Pages'));
+  const opts = [['all', 'All'], ['custom', 'Choose pages']];
+  if (app.set?.cards?.some((c) => c.page != null)) opts.splice(1, 0, ['new', 'After my cards']);
+  wrap.append(segmented(opts, opts.some(([k]) => k === r.kind) ? r.kind : 'all', (k) => setRange(k === 'custom' ? { kind: 'custom', from: r.from ?? 1, to: r.to ?? total } : { kind: k }), { small: true, label: 'Pages' }));
+  const note = h('div', { class: 'range-note' });
+  const upd = () => {
+    const rr = app.range();
+    if (rr.from == null && rr.to == null) note.textContent = `All ${plural(total, 'page')}.`;
+    else if (rr.from != null && rr.from > total) note.textContent = 'Every page already has cards.';
+    else {
+      const a = rr.from ?? 1, b = rr.to ?? total;
+      note.textContent = a === b ? `Page ${a} only.` : `Pages ${a}–${b} of ${total}.`;
+    }
+  };
+  if (r.kind === 'custom') {
+    const clamp = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(1, Math.min(total, n)) : d; };
+    const from = h('input', { type: 'number', class: 'num', min: 1, max: total, value: r.from ?? 1, 'aria-label': 'From page' });
+    const to = h('input', { type: 'number', class: 'num', min: 1, max: total, value: r.to ?? total, 'aria-label': 'To page' });
+    const apply = () => {
+      let a = clamp(from.value, 1), b = clamp(to.value, total);
+      if (a > b) [a, b] = [b, a];
+      from.value = a; to.value = b;
+      app.rangeSel = { kind: 'custom', from: a, to: b };
+      upd();
+    };
+    from.onchange = apply; to.onchange = apply;
+    wrap.append(h('div', { class: 'row page-range' }, h('span', { class: 'muted small' }, 'Page'), from, h('span', { class: 'muted small' }, 'to'), to, h('span', { class: 'muted small' }, `of ${total}`)));
+  }
+  upd();
+  wrap.append(note);
+  return wrap;
+}
+
+function videoRange(app) {
+  const out = [];
+  const card = { append: (...els) => out.push(...els) };
   const r = app.rangeSel || { kind: 'all' };
   const setRange = (v) => { app.rangeSel = v; app.render(); };
   const now = app.video?.currentTime;
@@ -378,6 +561,12 @@ function generateCard(app) {
       now != null ? h('button', { class: 'link small', onclick: () => { to.value = fmtTime(now); apply(); } }, 'now') : null));
   }
   card.append(rangeNote);
+  return out;
+}
+
+function finishGenerateCard(app, card, { using, pdf }) {
+  const g = app.settings.gen;
+  const set = (k, v, rerender = true) => app.updateSettings((s) => { s.gen[k] = v; }, { rerender });
 
   // More options
   const more = h('details', { class: 'more', open: app.moreOpen || null, ontoggle: (e) => { app.moreOpen = e.target.open; } },
@@ -387,9 +576,9 @@ function generateCard(app) {
       g.mode !== 'custom' ? field('Extra instructions (optional)', h('textarea', { class: 'full', rows: 2, placeholder: 'e.g. "Add a mnemonic when useful", "Questions in Spanish"', value: g.instructions, oninput: (e) => set('instructions', e.target.value, false) })) : null,
       h('div', { class: 'grid2' },
         field('Level', select([['auto', 'Any'], ['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']], g.difficulty, (v) => set('difficulty', v, false))),
-        field(g.mode === 'language' ? 'Explain in' : 'Card language', select(LANGUAGES.map((l) => [l, l === 'auto' ? (g.mode === 'language' ? 'English' : 'Same as video') : l]), g.language, (v) => set('language', v, false)))),
+        field(using === 'language' ? 'Explain in' : 'Card language', select(LANGUAGES.map((l) => [l, l === 'auto' ? (using === 'language' ? 'English' : pdf ? 'Same as document' : 'Same as video') : l]), g.language, (v) => set('language', v, false)))),
       toggle(g.includeExtra, (v) => set('includeExtra', v, false), 'Add a short explanation or example to cards'),
-      field('Section size', select([['0', 'Automatic'], ['2', '2 min'], ['5', '5 min'], ['10', '10 min'], ['20', '20 min'], ['40', '40 min']], String(g.sectionMinutes || 0), (v) => set('sectionMinutes', +v, false)),
+      pdf ? null : field('Section size', select([['0', 'Automatic'], ['2', '2 min'], ['5', '5 min'], ['10', '10 min'], ['20', '20 min'], ['40', '40 min']], String(g.sectionMinutes || 0), (v) => set('sectionMinutes', +v, false)),
         'The transcript is sent in sections. Smaller sections give more detailed cards; any video length works.'),
     ));
   card.append(more);
@@ -412,6 +601,8 @@ function generateCard(app) {
     card.append(h('div', { class: 'stack tight genbox' }, bar, h('div', { class: 'row between' }, label,
       h('button', { class: 'btn small', onclick: () => app.cancelGenerate() }, 'Cancel'))));
   } else {
+    const note = using === 'math' ? mathNote(app) : null;
+    if (note) card.append(note);
     card.append(h('button', { class: 'btn primary big', onclick: () => app.generate() }, icon('cards'), 'Make cards'));
   }
 
@@ -451,15 +642,20 @@ export function providerName(s) {
 // ---------------- paste / upload ----------------
 export function pasteDialog(app) {
   const ta = h('textarea', { rows: 12, class: 'full', placeholder: 'Paste a transcript. Timestamps like [1:23] or 1:23 are used when present. You can also drop an .srt, .vtt or .txt file here.' });
+  // A PDF picked or dropped here opens as a PDF, not as transcript text.
+  const isPdf = (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+  const usePdf = (f) => { close(); app.loadPdf(f); };
   const file = h('input', { type: 'file', accept: '.srt,.vtt,.txt,.ttml,.dfxp,.xml,.json,text/*', onchange: async () => {
     const f = file.files[0];
-    if (f) ta.value = await f.text();
+    if (isPdf(f)) usePdf(f);
+    else if (f) ta.value = await f.text();
   } });
   ta.addEventListener('dragover', (e) => e.preventDefault());
   ta.addEventListener('drop', async (e) => {
     e.preventDefault();
     const f = e.dataTransfer.files[0];
-    if (f) ta.value = await f.text();
+    if (isPdf(f)) usePdf(f);
+    else if (f) ta.value = await f.text();
   });
   const close = () => d.remove();
   const d = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === d) close(); } },

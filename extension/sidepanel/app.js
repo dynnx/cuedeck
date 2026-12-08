@@ -8,6 +8,7 @@ import { GeminiProvider } from '../lib/providers.js';
 import { putSet, findByKey, getSet, changeListeners } from '../lib/db.js';
 import { scheduleSync } from '../lib/sync.js';
 import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
+import { readPdf, pdfSegments, SCANNED_MESSAGE } from '../lib/pdf.js';
 import { renderCreate } from './create-view.js';
 import { renderCards, appendCardNodes } from './cards-view.js';
 import { renderLibrary } from './library-view.js';
@@ -20,7 +21,9 @@ const app = {
   tabId: null,
   windowId: null,
   page: null, // {url,title,site,restricted}
-  source: null, // {kind:'youtube'|'video'|'page'|'text', key, url, videoId, title, channel, duration, frameId, videoIndex, src}
+  source: null, // {kind:'youtube'|'video'|'page'|'text'|'pdf', key, url, videoId, title, channel, duration, frameId, videoIndex, src; pdf: pages, fileName}
+  pdf: null, // a PDF being read: {status:'reading'|'scanned'|'error', name, done, total, message, abort}
+  pdfBase: null, // the tab's own source key while a PDF is open, so a reload of that tab keeps the PDF
   transcript: null, // {segs, label, via, lang, options:[{key,label}], key}
   tStatus: 'idle', // idle | loading | ready | none | error
   tError: '',
@@ -138,7 +141,10 @@ function bestVideo(frames) {
 function cleanYtTitle(t) { return String(t || '').replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, ''); }
 
 async function setSource(src, force) {
+  // A PDF stays open while the panel's tab is the same page; another page or "Look again" replaces it.
+  if (app.source?.kind === 'pdf' && !force && src.key === app.pdfBase) return;
   const same = app.source?.key === src.key;
+  if (!same && (app.source?.kind === 'pdf' || app.pdf)) { app.pdf?.abort?.abort(); app.pdf = null; app.pdfBase = null; }
   if (same && !force) {
     // Same video: refresh frame info (YouTube can rebuild the player).
     // YouTube's own length (from loadYouTube) wins: during an ad the <video> element is the ad.
@@ -170,8 +176,78 @@ function newSet(src) {
   return { id: uid(), key: src.key, source: pickSource(src), cards: [], deckName: '', createdAt: Date.now() };
 }
 function pickSource(s) {
+  if (s.kind === 'pdf') return { kind: 'pdf', title: s.title, pages: s.pages, fileName: s.fileName };
   return { kind: s.kind, url: s.url, videoId: s.videoId, title: s.title, channel: s.channel, duration: s.duration, site: s.site };
 }
+
+// ---------- PDF ----------
+export const isPdfFile = (f) => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+app.isPdf = () => (app.set?.source?.kind || app.source?.kind) === 'pdf';
+
+// Read a PDF the person picked or dropped. Its pages become the "transcript" (segments that
+// hold page numbers, lib/pdf.js), and the set's source is { kind: 'pdf', title, pages, fileName }.
+app.loadPdf = async (file) => {
+  if (!file) return;
+  if (!isPdfFile(file)) { toast('That file is not a PDF.', { kind: 'error' }); return; }
+  if (app.gen) { toast('Cards are still being made. Cancel them or wait, then open the PDF.', { kind: 'error' }); return; }
+  app.pdf?.abort?.abort();
+  const abort = new AbortController();
+  const job = { status: 'reading', name: file.name, done: 0, total: 0, abort };
+  app.pdf = job;
+  if (app.view !== 'create') app.view = 'create';
+  app.render();
+  try {
+    const doc = await readPdf(await file.arrayBuffer(), {
+      fileName: file.name, signal: abort.signal,
+      onProgress: (p) => { job.done = p.done; job.total = p.total; app.renderSoft(); },
+    });
+    if (app.pdf !== job) return;
+    if (doc.scanned) {
+      Object.assign(job, { status: 'scanned', message: SCANNED_MESSAGE, total: doc.numPages });
+      app.render();
+      return;
+    }
+    const base = app.source?.kind === 'pdf' ? app.pdfBase : app.source?.key ?? null;
+    if (app.live.on) app.setLive(false);
+    const src = { kind: 'pdf', key: `pdf:${file.name}:${file.size}`, title: doc.title, pages: doc.numPages, fileName: file.name, frameId: null };
+    const existing = (await findByKey(src.key).catch(() => []))?.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (app.pdf !== job) return;
+    app.pdf = null;
+    app.pdfBase = base;
+    app.source = src;
+    app.set = existing || newSet(src);
+    app.set.source = { ...pickSource(src), title: existing?.source?.title || src.title };
+    app.transcript = { segs: pdfSegments(doc.pages), label: 'PDF', via: 'pdf', key: 'pdf', options: [], pages: doc.numPages, emptyPages: doc.emptyPages };
+    app.set.transcript = app.transcript;
+    app.tStatus = 'ready';
+    app.tError = '';
+    app.tLog = [];
+    app.rangeSel = { kind: 'all' };
+    app.video = null;
+    updateBadge();
+    saveSetSoon();
+    app.render();
+  } catch (e) {
+    if (app.pdf !== job) return;
+    if (e.name === 'AbortError') { app.pdf = null; app.render(); return; }
+    Object.assign(job, { status: 'error', message: errorText(e) });
+    app.render();
+  }
+};
+
+app.cancelPdf = () => {
+  app.pdf?.abort?.abort();
+  app.pdf = null;
+  app.render();
+};
+
+// Close the open PDF and go back to what the tab shows.
+app.closePdf = () => {
+  app.pdf?.abort?.abort();
+  app.pdf = null;
+  app.pdfBase = null;
+  app.detect({ force: true });
+};
 
 // ---------- transcript ----------
 app.loadTranscript = async (choiceKey) => {
@@ -467,12 +543,15 @@ app.baseTags = () => {
   return tags;
 };
 
+// Where a card sits in its source: the time in a video, the page in a PDF.
+const cardPos = (c) => c.t ?? c.page ?? 1e9;
+
 // `set` defaults to the open video's set; generation passes the set it started on, so
 // switching tabs mid-run never puts cards on the wrong video.
 app.addCards = (cards, { atTop = false, set = app.set } = {}) => {
   if (!cards.length) return;
   if (atTop) set.cards.unshift(...cards); else set.cards.push(...cards);
-  if (!atTop) set.cards.sort((a, b) => (a.t ?? Infinity) - (b.t ?? Infinity));
+  if (!atTop) set.cards.sort((a, b) => cardPos(a) - cardPos(b));
   if (set !== app.set) { app.saveSet(set); return; }
   saveSetSoon();
   if (app.view === 'cards') appendCardNodes(app, cards);
@@ -494,7 +573,7 @@ app.deleteCards = (ids) => {
   saveSetSoon();
   app.render();
   toast(`Deleted ${removed.length} card${removed.length === 1 ? '' : 's'}.`, {
-    action: { label: 'Undo', run: () => { app.set.cards.push(...removed); app.set.cards.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9)); saveSetSoon(); app.render(); } },
+    action: { label: 'Undo', run: () => { app.set.cards.push(...removed); app.set.cards.sort((a, b) => cardPos(a) - cardPos(b)); saveSetSoon(); app.render(); } },
   });
 };
 
@@ -503,6 +582,7 @@ app.openSet = async (id) => {
   if (!set) return;
   app.set = set;
   if (set.transcript?.segs?.length && app.source?.key !== set.key) {
+    if (set.source?.kind === 'pdf' && app.source?.kind !== 'pdf') app.pdfBase = app.source?.key ?? null;
     app.source = { ...set.source, key: set.key, frameId: null };
     app.transcript = set.transcript;
     app.tStatus = 'ready';
@@ -513,6 +593,15 @@ app.openSet = async (id) => {
 // ---------- generation ----------
 app.range = () => {
   const r = app.rangeSel || { kind: 'all' };
+  // A PDF: from/to are page numbers.
+  if (app.isPdf()) {
+    if (r.kind === 'custom') return { from: r.from ?? null, to: r.to ?? null };
+    if (r.kind === 'new' && app.set?.cards?.length) {
+      const last = Math.max(0, ...app.set.cards.map((c) => c.page ?? 0));
+      return { from: last ? last + 1 : null, to: null };
+    }
+    return { from: null, to: null };
+  }
   const now = app.video?.currentTime;
   if (r.kind === 'upto' && now != null) return { from: null, to: now };
   if (r.kind === 'from' && now != null) return { from: now, to: null };
@@ -538,7 +627,7 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
   try {
     const cards = await generateCards({
       segs,
-      meta: { title: set.source?.title || app.source?.title, channel: set.source?.channel || app.source?.channel },
+      meta: { title: set.source?.title || app.source?.title, channel: set.source?.channel || app.source?.channel, kind: set.source?.kind || app.source?.kind },
       settings,
       range,
       existing: set.cards,
@@ -586,8 +675,11 @@ app.cancelGenerate = () => {
 };
 
 app.rewrite = async (card, how) => {
-  const context = card.t != null && app.transcript?.segs
-    ? paragraphs(sliceSegments(app.transcript.segs, card.t - 40, card.t + 60)).map((p) => p.text).join(' ').slice(0, 3000) : '';
+  const segs = app.transcript?.segs;
+  const context = card.t == null && card.page != null && segs
+    ? sliceSegments(segs, card.page, card.page).map((s) => s.text).join(' ').slice(0, 3000)
+    : card.t != null && segs
+      ? paragraphs(sliceSegments(segs, card.t - 40, card.t + 60)).map((p) => p.text).join(' ').slice(0, 3000) : '';
   card._busy = true;
   app.render();
   try {
@@ -601,10 +693,10 @@ app.rewrite = async (card, how) => {
   }
 };
 
-app.cardsFromText = async (text, { t = null, source } = {}) => {
+app.cardsFromText = async (text, { t = null, page = null, source } = {}) => {
   const busy = toastBusy('Making cards from the selection…');
   try {
-    const cards = await cardsFromText({ text, source, settings: app.settings, t });
+    const cards = await cardsFromText({ text, source, settings: app.settings, t, page });
     app.addCards(cards);
     toast(`Made ${cards.length} card${cards.length === 1 ? '' : 's'}.`, { kind: 'ok' });
     app.go('cards');
@@ -707,6 +799,30 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.pending?.newValue) handlePending();
 });
 
+// ---------- drop a PDF on the panel ----------
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+let dragDepth = 0;
+const dropOff = () => { dragDepth = 0; document.body.classList.remove('drop-pdf'); };
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth++;
+  document.body.classList.add('drop-pdf');
+});
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  if (--dragDepth <= 0) dropOff();
+});
+window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+window.addEventListener('drop', (e) => {
+  dropOff();
+  if (e.defaultPrevented || !hasFiles(e)) return; // the paste dialog handles its own drops
+  e.preventDefault();
+  const files = [...e.dataTransfer.files];
+  const pdf = files.find(isPdfFile);
+  if (pdf) app.loadPdf(pdf);
+  else if (files.length) toast('Drop a PDF to make cards from it. Transcripts go in Paste or upload.', { kind: 'error' });
+});
+
 // ---------- tab tracking ----------
 const redetect = debounce(() => app.detect(), 350);
 chrome.tabs.onActivated.addListener(() => redetect());
@@ -742,11 +858,40 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
 });
 
+// "Study" opens the full-tab study page (spaced repetition, synced with the iPhone), on the open
+// deck when one is open. The badge counts the cards waiting today.
+function studyButton() {
+  const badge = h('span', { class: 'study-count', hidden: true });
+  const btn = h('button', {
+    class: 'btn study-btn', title: 'Study your decks with spaced repetition', onclick: () => {
+      const id = app.view === 'cards' && app.set?.id ? app.set.id : '';
+      chrome.tabs.create({ url: chrome.runtime.getURL('study/index.html' + (id ? '#deck=' + encodeURIComponent(id) : '')) });
+    },
+  }, icon('cards', 15), h('span', {}, 'Study'), badge);
+  const update = async () => {
+    try {
+      const [{ getAllSets }, q, r] = await Promise.all([import('../lib/db.js'), import('../lib/studyqueue.js'), import('../lib/reviews.js')]);
+      const now = Date.now();
+      const [sets, reviews, log, st] = await Promise.all([getAllSets(), r.getReviews(), r.getDayLog(now), r.getStudySettings()]);
+      const p = q.plan({ decks: sets.map(q.deckFromSet), reviews, log, limits: { newPerDay: st.newPerDay, reviewsPerDay: st.reviewsPerDay }, now });
+      const n = p.learning.length + p.reviews.length + p.new.length;
+      badge.textContent = n > 999 ? '999+' : String(n);
+      badge.hidden = n === 0;
+      btn.setAttribute('aria-label', n ? `Study, ${n} cards waiting` : 'Study');
+    } catch { badge.hidden = true; }
+  };
+  update();
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && Object.keys(ch).some((k) => k.startsWith('study.'))) update(); });
+  setInterval(update, 60000);
+  return btn;
+}
+
 function header() {
   return h('header', { class: 'top' },
     h('img', { src: '../icons/48.png', alt: '' }),
     h('h1', {}, 'CueDeck'),
     h('span', { class: 'grow' }),
+    studyButton(),
     h('button', { class: 'icon-btn', title: 'Open the settings page', 'aria-label': 'Open the settings page', onclick: () => chrome.runtime.openOptionsPage() }, icon('settings', 18)));
 }
 
