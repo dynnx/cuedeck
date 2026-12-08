@@ -200,7 +200,7 @@ public enum CardAmount: String, CaseIterable, Identifiable, Sendable {
 
     /// Cards to ask for from a chunk of `words` words.
     public func target(words: Int) -> Int {
-        let (per, cap): (Int, Int) = switch self { case .fewer: (220, 4); case .normal: (120, 7); case .more: (75, 10) }
+        let (per, cap): (Int, Int) = switch self { case .fewer: (100, 5); case .normal: (50, 10); case .more: (32, 12) } // notes are dense: ~a card a paragraph
         return min(cap, max(1, Int((Double(words) / Double(per)).rounded())))
     }
 }
@@ -319,13 +319,17 @@ public enum CardCleanup {
     public static func tidy(_ c: DraftCard) -> DraftCard? {
         var c = c
         func clean(_ s: String) -> String {
-            var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            var t = SpokenMath.repairLatexEscapes(s).trimmingCharacters(in: .whitespacesAndNewlines)
             t = t.replacingOccurrences(of: #"^(?:front|back|answer|extra|hint|question)\s*:\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
             t = t.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”„'").union(.whitespacesAndNewlines))
             if ["0", "-", "—", "n/a", "none", "null"].contains(t.lowercased()) { return "" }
             return t
         }
         c.front = clean(c.front); c.back = clean(c.back); c.hint = clean(c.hint); c.extra = clean(c.extra)
+        // Math the model wrote in words ("(x squared minus 4) over (x minus 2)") becomes symbols, so
+        // it renders as math; a cloze ending in a brace ("{{c1::x^{n-1}}}") gets the space Anki needs.
+        c.front = SpokenMath.symbols(c.front).replacingOccurrences(of: "}}}", with: "} }}")
+        c.back = SpokenMath.symbols(c.back); c.extra = SpokenMath.symbols(c.extra); c.hint = SpokenMath.symbols(c.hint)
         c.tags = Array(c.tags.map { $0.lowercased().replacingOccurrences(of: " ", with: "-") }.filter { !$0.isEmpty && $0.count <= 30 }.prefix(3))
         guard !c.front.isEmpty else { return nil }
         let lowered = CardPage.plain(c.front + " " + c.back).lowercased()
@@ -337,6 +341,9 @@ public enum CardCleanup {
                 guard !c.back.isEmpty, isQuestion(c.front) else { return nil }
                 c.type = .basic
             } else {
+                // A gap whose braces don't balance ("{{c2::exponent} minus 1}}") shows garbage.
+                let bodies = clozeAnswers(c.front)
+                if bodies.contains(where: { $0.filter { $0 == "{" }.count != $0.filter { $0 == "}" }.count }) { return nil }
                 c.type = .cloze
             }
         } else {
@@ -406,5 +413,67 @@ public enum MathDetect {
         guard n >= 60 else { return false }
         let hits = words.numberOfMatches(in: sample, range: NSRange(sample.startIndex..., in: sample))
         return hits >= 12 && Double(hits) / Double(n) >= 0.035
+    }
+}
+
+
+// MARK: - Spoken math
+
+/// Math written out in words, as notes read aloud or a small model often write it, turned into
+/// symbols that MathText.tidy then renders: "x squared" → x^2, "x cubed" → x^3, "x to the power n"
+/// → x^n, "(x minus 2)" → (x - 2), "(a plus b)" → (a + b), ") over (" → ")/(", "square root of x"
+/// → √x. Only inside clear math context (a single-letter variable or a closing bracket), so prose
+/// such as "over the interval" or "minus the cost" is left alone.
+public enum SpokenMath {
+    static let rules: [(NSRegularExpression, String)] = [
+        (#"\b([a-zA-Z]|\d+)\s+squared\b"#, "$1^2"),
+        (#"\)\s+squared\b"#, ")^2"),
+        (#"\b([a-zA-Z])\s+cubed\b"#, "$1^3"),
+        (#"\)\s+cubed\b"#, ")^3"),
+        (#"\b([a-zA-Z])\s+to the (?:power(?: of)?|)\s*([a-z0-9]|\d+)\b(?!\s+(?:minus|plus))"#, "$1^$2"),
+        (#"\b([a-zA-Z])\s+to the power(?: of)?\s+([a-z0-9])\s+minus\s+(\d)\b"#, "$1^($2-$3)"),
+        (#"\bsquare root of\s+([a-zA-Z0-9]+)\b"#, "√$1"),
+        (#"\)\s+over\s+\("#, ")/("),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+    /// "(x minus 2)", "(x^2 plus 2x minus 1)": operators in words inside a short bracket with a variable.
+    static let bracket = try! NSRegularExpression(pattern: #"\(([^()]{1,40})\)"#)
+
+    /// LaTeX from the model whose backslash was read as an escape: "\boxed" arrives as a backspace
+    /// + "oxed", "\frac" as a form feed + "rac", "\times"/"\to" as a tab, "\rightarrow" as a
+    /// carriage return, "\neq"/"\nabla" as a new line. Put the commands back.
+    public static func repairLatexEscapes(_ s: String) -> String {
+        guard s.unicodeScalars.contains(where: { [0x08, 0x0C, 0x09, 0x0D, 0x0A].contains($0.value) }) else { return s }
+        var t = s.replacingOccurrences(of: "\u{08}", with: "\\b").replacingOccurrences(of: "\u{0C}", with: "\\f")
+        t = t.replacingOccurrences(of: #"\t(?=(?:imes|o\b|heta|an|ext|frac|riangle|ilde|op))"#, with: "\\\\t", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\r(?=(?:ightarrow|ight|ho|angle|m))"#, with: "\\\\r", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\n(?=(?:eq|abla|ot|u|e|leq|geq)\b)"#, with: "\\\\n", options: .regularExpression)
+        return t
+    }
+
+    public static func symbols(_ s: String) -> String {
+        guard !s.isEmpty else { return s }
+        var t = s
+        for (re, tpl) in rules { t = re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: tpl) }
+        let ns = t as NSString
+        var out = ""
+        var last = 0
+        for m in bracket.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+            let inner = ns.substring(with: m.range(at: 1))
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let words = inner.split(separator: " ")
+            let mathy = inner.range(of: #"(^|[\s(])[a-z](\^|\s|$)|\d"#, options: .regularExpression) != nil
+                && words.allSatisfy { w in w.count <= 4 || ["minus", "plus", "times"].contains(w.lowercased()) || w.contains("^") }
+            if mathy {
+                let r = inner.replacingOccurrences(of: #"\s+minus\s+"#, with: " - ", options: .regularExpression)
+                    .replacingOccurrences(of: #"\s+plus\s+"#, with: " + ", options: .regularExpression)
+                    .replacingOccurrences(of: #"\s+times\s+"#, with: "·", options: .regularExpression)
+                out += "(" + r + ")"
+            } else {
+                out += ns.substring(with: m.range)
+            }
+            last = m.range.location + m.range.length
+        }
+        out += ns.substring(from: last)
+        return out
     }
 }

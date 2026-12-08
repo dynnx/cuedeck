@@ -18,6 +18,7 @@
 		857DCF2A4C21474FFA50CD3F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A57FE7D0BB78837E27C248 /* SettingsView.swift */; };
 		9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */; };
 		B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 58378E667B3D5C78447C2D22 /* Assets.xcassets */; };
+		C19EF5F76C4D77F240A081AE /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */; };
 		C4ACDBAD241476D244F9E764 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBD7E20A57255467B655648 /* AppModel.swift */; };
 		C81832A72CA1B00B59524E5E /* Scratchpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0710A93A639F8D99963E2EE5 /* Scratchpad.swift */; };
 		D28FFBE30BE6AD67E5512269 /* CueDeckExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -66,6 +67,7 @@
 		9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyView.swift; sourceTree = "<group>"; };
 		A8A57FE7D0BB78837E27C248 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		B8A07F0C9AEE651EA20CF5E0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDeckApp.swift; sourceTree = "<group>"; };
 		D385CD9B9BAB9A417BE1321A /* CardMaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardMaker.swift; sourceTree = "<group>"; };
 		DF03E4ABC803AC9EE0847C9C /* CueDeck.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueDeck.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -126,6 +128,7 @@
 				074086BD2BA90EAD352EE635 /* Keychain.swift */,
 				7CE9850591FE970E6B44BCBD /* PDFReader.swift */,
 				0710A93A639F8D99963E2EE5 /* Scratchpad.swift */,
+				B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */,
 				A8A57FE7D0BB78837E27C248 /* SettingsView.swift */,
 				9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */,
 				2BF36C83C02BD98E8937E943 /* Resources */,
@@ -294,6 +297,7 @@
 				F60778E802B49C7650946C4A /* Keychain.swift in Sources */,
 				5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */,
 				C81832A72CA1B00B59524E5E /* Scratchpad.swift in Sources */,
+				C19EF5F76C4D77F240A081AE /* SelfTest.swift in Sources */,
 				857DCF2A4C21474FFA50CD3F /* SettingsView.swift in Sources */,
 				9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */,
 			);

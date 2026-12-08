@@ -49,10 +49,11 @@ function splitChunk(chunk) {
   return [mk(a), mk(b)];
 }
 
-// Minutes of speech in a section. A document section (pages, no times) counts its words at
-// the pace of speech, so cards per minute mean the same thing for a PDF.
+// Minutes of speech in a section. A document section (pages, no times) is far denser than
+// speech (notes pack an idea every few lines), so it counts as a minute per ~70 tokens (about
+// 55 words): Normal makes roughly a card per short paragraph of notes.
 function minutesOf(chunk) {
-  if (chunk.start == null || chunk.end == null || isPaged(chunk.segs)) return Math.max(0.25, estimateTokens(chunk.segs.map((s) => s.text).join(' ')) / 200);
+  if (chunk.start == null || chunk.end == null || isPaged(chunk.segs)) return Math.max(0.25, estimateTokens(chunk.segs.map((s) => s.text).join(' ')) / 70);
   return Math.max(0.25, (chunk.end - chunk.start) / 60);
 }
 

@@ -185,6 +185,19 @@ enum ModelCards {
             }
             await progress(MakeProgress(page: chunk.pages.upperBound - first + 1, pageCount: total, cards: cards.count))
         }
+        // The small model sometimes covers only the first pages of a part. A page with real text
+        // and no card gets one more request of its own (up to 6 such pages).
+        let covered = Set(cards.compactMap(\.page))
+        let missed = pages.filter { !covered.contains($0.number) && $0.text.split(whereSeparator: \.isWhitespace).count >= 40 }.prefix(6)
+        for page in missed {
+            try Task.checkCancellation()
+            for chunk in Chunker.chunks([page], maxChars: size) {
+                if let made = try? await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true) {
+                    cards = CardDedup.unique(cards + made)
+                }
+            }
+            await progress(MakeProgress(page: page.number - first + 1, pageCount: total, cards: cards.count))
+        }
         if cards.isEmpty {
             if languageFailures > 0 { throw MakeError.language }
             throw answered == 0 ? MakeError.modelFailed : MakeError.nothing
@@ -204,10 +217,11 @@ enum ModelCards {
                 fixed = a + b + 80
             }
         }
-        let answer = 1300 // up to ~10 cards
+        let answer = 1700 // up to 12 cards with worked steps
         let room = max(500, context - fixed - answer - 150)
         // Notes with math run about 3 characters per token; keep under that.
-        return min(9000, room * 3)
+        // A page or two per request: the small model covers a short part fully, and skips ideas in a long one.
+        return min(2400, room * 3)
     }
 
     static func generate(_ chunk: TextChunk, instructions: String, title: String, amount: CardAmount,
@@ -215,13 +229,13 @@ enum ModelCards {
         let n = amount.target(words: chunk.words)
         let session = LanguageModelSession(model: model, instructions: instructions)
         let prompt = """
-        Write about \(n) flashcard\(n == 1 ? "" : "s") from this part of "\(title)". Pick the ideas most worth remembering.
+        Write about \(n) flashcard\(n == 1 ? "" : "s") from this part of "\(title)". Cover every idea worth remembering in it, from each page.\(isMathPrompt(instructions) ? " When the text works an example to a result, make a basic card that asks for that result (back = the result, extra = the steps as <ol><li>…</li></ol>)." : "")
 
         \(chunk.text)
         """
         do {
             let response = try await session.respond(to: prompt, generating: GeneratedDeck.self,
-                                                     options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 1300))
+                                                     options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 1700))
             makerLog.info("chunk p\(chunk.pages.lowerBound, privacy: .public)-\(chunk.pages.upperBound, privacy: .public): \(response.content.cards.count, privacy: .public) cards from the model")
             return response.content.cards.compactMap { g in
                 let page = chunk.pages.contains(g.page) ? g.page : chunk.pages.lowerBound
@@ -244,6 +258,8 @@ enum ModelCards {
             throw kind
         }
     }
+
+    static func isMathPrompt(_ instructions: String) -> Bool { instructions.contains("MATH & PROBLEM SOLVING") }
 
     /// A chunk's text back as pages, by its [Page n] markers.
     static func split(_ chunk: TextChunk) -> [PageText] {

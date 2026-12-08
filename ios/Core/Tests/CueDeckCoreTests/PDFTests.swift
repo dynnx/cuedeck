@@ -215,3 +215,31 @@ final class PhoneDeckTests: XCTestCase {
         XCTAssertEqual(PhoneDecks.visible(doc: doc, phone: ["ios-x": PhoneDecks.tombstone(id: "ios-x", updated: 2)]).map(\.id), [])
     }
 }
+
+final class SpokenMathTests: XCTestCase {
+    func testSpokenMathBecomesSymbols() {
+        XCTAssertEqual(SpokenMath.symbols("The limit of (x squared minus 4) over (x minus 2) as x approaches 2 equals 4."),
+                       "The limit of (x^2 - 4)/(x - 2) as x approaches 2 equals 4.")
+        XCTAssertEqual(SpokenMath.symbols("the derivative of x cubed is 3 x squared"), "the derivative of x^3 is 3 x^2")
+        XCTAssertEqual(SpokenMath.symbols("x to the power n"), "x^n")
+        XCTAssertEqual(SpokenMath.symbols("square root of x"), "√x")
+        // Prose stays.
+        let prose = "The area over the interval grows (as the economy grows, minus the cost)."
+        XCTAssertEqual(SpokenMath.symbols(prose), prose)
+    }
+
+    func testLatexEscapesAreRepaired() {
+        XCTAssertEqual(SpokenMath.repairLatexEscapes("\u{08}oxed{x} and \u{0C}rac{a}{b}, x \times y, x \to 1, a \neq b"),
+                       "\\boxed{x} and \\frac{a}{b}, x \\times y, x \\to 1, a \\neq b")
+        XCTAssertEqual(SpokenMath.repairLatexEscapes("line one\nline two"), "line one\nline two")
+    }
+
+    func testBrokenClozeIsDropped() {
+        XCTAssertNil(CardCleanup.tidy(DraftCard(type: .cloze, front: "The derivative of x^n is {{c1::power}} times x to the {{c2::exponent} minus 1}}.")))
+    }
+
+    func testClozeEndingInBraceGetsASpace() {
+        let c = CardCleanup.tidy(DraftCard(type: .cloze, front: "The power rule: the derivative of x^n is {{c1::nx^{n-1}}}."))
+        XCTAssertEqual(c?.front, "The power rule: the derivative of x^n is {{c1::nx^{n-1} }}.")
+    }
+}
