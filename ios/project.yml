@@ -90,7 +90,7 @@ targets:
           set -e
           SRC="${PROJECT_DIR}/../build/safari/extension"
           if [ ! -f "$SRC/manifest.json" ]; then echo "error: run node scripts/safari.mjs first"; exit 1; fi
-          rsync -a --delete --exclude '*.swift' --exclude Info.plist --exclude _CodeSignature --exclude '*.mobileprovision' --exclude CueDeckExtension "$SRC/" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/" --filter 'protect Info.plist' --filter 'protect CueDeckExtension' --filter 'protect _CodeSignature' --filter 'protect embedded.mobileprovision'
+          rsync -a --delete --exclude '*.swift' --exclude Info.plist --exclude _CodeSignature --exclude '*.mobileprovision' --exclude CueDeckExtension --exclude '*.dylib' "$SRC/" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/" --filter 'protect Info.plist' --filter 'protect *.dylib' --filter 'protect CueDeckExtension' --filter 'protect _CodeSignature' --filter 'protect embedded.mobileprovision'
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.dynnx.cuedeck.Extension
