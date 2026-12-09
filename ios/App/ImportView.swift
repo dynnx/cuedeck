@@ -30,6 +30,7 @@ struct ImportView: View {
     @State private var fromPage = 1
     @State private var toPage = 1
     @State private var amount: CardAmount = .normal
+    @State private var material: Material = .notes
     @State private var useModel = true
     @State private var status = ModelStatus.current
     @State private var progress = MakeProgress(page: 0, pageCount: 0, cards: 0)
@@ -128,13 +129,14 @@ struct ImportView: View {
                 for (i, img) in images.enumerated() {
                     readProgress = (i + 1, images.count)
                     var text = ""
-                    if let cg = img.cgImage { text = try await OCR.text(cg) }
+                    if let cg = img.uprightCGImage { text = try await OCR.text(cg) }
                     pages.append(PageText(number: i + 1, text: text))
                 }
-                doc = SourceDocument(title: "Scanned notes", pages: pages, fileURL: nil)
+                doc = SourceDocument(title: "Scanned pages", pages: pages, fileURL: nil)
             }
             source = doc
-            deckName = doc.title
+            if case .scan = input { material = .assignment }
+            deckName = material == .assignment ? Self.assignmentName() : doc.title
             fromPage = 1
             toPage = doc.pageCount
             useModel = status == .available
@@ -146,8 +148,31 @@ struct ImportView: View {
 
     // MARK: Options
 
+    static func assignmentName() -> String {
+        "Assignment, " + Date().formatted(.dateTime.month(.abbreviated).day())
+    }
+
     private var options: some View {
         Form {
+            Section {
+                Picker("What is it?", selection: $material) {
+                    ForEach(Material.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .onChange(of: material) { old, new in
+                    // Swap the suggested name, never one the student typed.
+                    if new == .assignment && deckName == source?.title { deckName = Self.assignmentName() }
+                    if new == .notes && deckName.hasPrefix("Assignment, ") { deckName = source?.title ?? deckName }
+                }
+            } header: {
+                Text("What is it?")
+            } footer: {
+                Text(material == .assignment
+                     ? "Homework, a worksheet or a quiz: one card per question, with its answer."
+                     : "Notes, slides or a textbook page: cards for the ideas in it.")
+            }
             Section("Deck name") {
                 TextField("Deck name", text: $deckName)
                     .textInputAutocapitalization(.sentences)
@@ -167,20 +192,28 @@ struct ImportView: View {
                     Text("\(source.pageCount) pages in this \(sourceKind).")
                 }
             }
-            Section {
-                Picker("Cards", selection: $amount) {
-                    ForEach(CardAmount.allCases) { Text($0.label).tag($0) }
+            if material == .notes {
+                Section {
+                    Picker("Cards", selection: $amount) {
+                        ForEach(CardAmount.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                } header: {
+                    Text("How many cards")
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            } header: {
-                Text("How many cards")
             }
             Section {
-                methodRow(model: true, title: "Apple Intelligence", detail: "Questions, fill-in-the-blanks and worked problems, made on this iPhone.")
-                    .disabled(status != .available)
-                methodRow(model: false, title: "Simple cards from definitions", detail: "Fill-in-the-blank cards from sentences like “X is …” and “X means …”. Works on any iPhone.")
+                if material == .assignment {
+                    methodRow(model: true, title: "Apple Intelligence", detail: "Reads each question and answers it on this iPhone, with wrong answers for quiz games.")
+                        .disabled(status != .available)
+                    methodRow(model: false, title: "Questions as written", detail: "A card for each numbered question. Answers written on the page are kept; you add the rest. Works on any iPhone.")
+                } else {
+                    methodRow(model: true, title: "Apple Intelligence", detail: "Questions, fill-in-the-blanks and worked problems, made on this iPhone.")
+                        .disabled(status != .available)
+                    methodRow(model: false, title: "Simple cards from definitions", detail: "Fill-in-the-blank cards from sentences like “X is …” and “X means …”. Works on any iPhone.")
+                }
             } header: {
                 Text("Make cards with")
             } footer: {
@@ -251,7 +284,8 @@ struct ImportView: View {
     private func start() {
         guard let source else { return }
         let range = fromPage...toPage
-        let opts = MakeOptions(deckName: deckName, pages: range, amount: amount, useModel: useModel && status == .available)
+        let opts = MakeOptions(deckName: deckName, pages: range, amount: amount, useModel: useModel && status == .available,
+                               assignment: material == .assignment)
         makeError = nil
         progress = MakeProgress(page: 0, pageCount: range.count, cards: 0)
         phase = .making
@@ -283,6 +317,17 @@ struct ImportView: View {
 
     // MARK: Review
 
+    private var reviewFooter: String {
+        let check = cards.filter { $0.tags.contains(checkAnswerTag) }.count
+        let empty = cards.filter { $0.type != .cloze && CardPage.plain($0.back).isEmpty }.count
+        var parts: [String] = []
+        if check > 0 { parts.append("Apple Intelligence wasn't sure of \(check) \(check == 1 ? "answer" : "answers"): check \(check == 1 ? "it" : "them").") }
+        if empty > 0 { parts.append("\(empty) \(empty == 1 ? "question has" : "questions have") no answer yet: tap to add one.") }
+        if material == .assignment && useModel && check == 0 { parts.append("Answers made by Apple Intelligence can be wrong; check them before a test.") }
+        parts.append("Swipe a card to delete it. Tap to edit.")
+        return parts.joined(separator: " ")
+    }
+
     private var review: some View {
         List {
             Section {
@@ -294,7 +339,7 @@ struct ImportView: View {
             } header: {
                 Text(deckName)
             } footer: {
-                Text("Swipe a card to delete it. Tap to edit.")
+                Text(reviewFooter)
             }
         }
     }
@@ -311,6 +356,12 @@ private struct DraftRow: View {
                 if let p = card.page { Text("p. \(p)").monospacedDigit() }
                 if card.type == .cloze { Text("Fill in the blank") }
                 if !card.extra.isEmpty { Text("Extra") }
+                if !card.wrong.isEmpty { Text("\(card.wrong.count) wrong \(card.wrong.count == 1 ? "answer" : "answers")") }
+                if card.tags.contains(checkAnswerTag) {
+                    Label("Check answer", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                } else if card.type != .cloze && answer.isEmpty {
+                    Label("No answer yet", systemImage: "pencil.circle").foregroundStyle(.orange)
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -329,11 +380,16 @@ private struct DraftRow: View {
     }
 }
 
-/// Edit a card's front, back and extra.
+/// Edit a card's front, back, extra and wrong answers.
 private struct CardEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var card: DraftCard
     let save: (DraftCard) -> Void
+
+    private func wrongBinding(_ i: Int) -> Binding<String> {
+        Binding(get: { i < card.wrong.count ? card.wrong[i] : "" },
+                set: { v in while card.wrong.count <= i { card.wrong.append("") }; card.wrong[i] = v })
+    }
 
     var body: some View {
         NavigationStack {
@@ -357,16 +413,33 @@ private struct CardEditor: View {
                 } footer: {
                     Text(verbatim: "Shown with the answer. Math is written in LaTeX between \\( and \\).")
                 }
+                if card.type != .cloze {
+                    Section {
+                        ForEach(0..<3, id: \.self) { i in
+                            TextField("Wrong answer \(i + 1)", text: wrongBinding(i))
+                        }
+                    } header: {
+                        Text("Wrong answers")
+                    } footer: {
+                        Text("Used as the other choices in Kahoot, Blooket and Gimkit. Leave empty to use other cards' answers.")
+                    }
+                }
                 if let p = card.page {
                     Section { LabeledContent("Page", value: "\(p)").monospacedDigit() }
                 }
             }
             .navigationTitle("Edit Card")
+            .onAppear { while card.wrong.count < 3 { card.wrong.append("") } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { save(card); dismiss() }
+                    Button("Done") {
+                        var c = card
+                        c.wrong = c.wrong.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        c.tags.removeAll { $0 == checkAnswerTag }  // looked at by the student
+                        save(c); dismiss()
+                    }
                         .disabled(card.front.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

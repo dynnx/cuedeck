@@ -41,6 +41,8 @@ struct MakeOptions: Sendable {
     var amount: CardAmount
     /// Use the on-device model; false: the offline definition cards.
     var useModel: Bool
+    /// A worksheet or homework: one card per question, answered.
+    var assignment: Bool = false
 }
 
 struct MakeProgress: Sendable {
@@ -53,7 +55,7 @@ struct MakeProgress: Sendable {
 }
 
 enum MakeError: LocalizedError {
-    case noText, language, nothing, modelFailed
+    case noText, language, nothing, modelFailed, noQuestions
 
     var errorDescription: String? {
         switch self {
@@ -61,11 +63,22 @@ enum MakeError: LocalizedError {
         case .language: return "Apple Intelligence doesn't support this document's language yet. Try simple cards from definitions instead."
         case .nothing: return "No cards came out of these pages. Try a different page range, or More cards."
         case .modelFailed: return "Apple Intelligence couldn't make cards right now. Try again later, or choose simple cards from definitions."
+        case .noQuestions: return "No numbered questions (“1.”, “2)”) were found in these pages. Try Notes instead, or retake the photo closer and flatter."
         }
     }
 }
 
 let makerLog = Logger(subsystem: "io.github.dynnx.cuedeck", category: "cards")
+
+/// The tag on an assignment card whose answer the model wasn't sure of.
+let checkAnswerTag = "check-answer"
+
+/// What the pages are: notes to learn from, or an assignment whose questions become the cards.
+enum Material: String, CaseIterable, Identifiable {
+    case notes, assignment
+    var id: String { rawValue }
+    var label: String { self == .notes ? "Notes" : "Assignment" }
+}
 
 enum CardMaker {
     /// Cleans the pages in range, then makes cards chunk by chunk (or with the offline rules).
@@ -77,6 +90,14 @@ enum CardMaker {
         guard !clean.isEmpty else { throw MakeError.noText }
         let total = options.pages.count
 
+        if !options.useModel && options.assignment {
+            await progress(MakeProgress(page: total, pageCount: total, cards: 0))
+            // Raw page text: cleaning joins lines, and the question numbers live at line starts.
+            let cards = AssignmentText.cards(inRange)
+            guard !cards.isEmpty else { throw MakeError.noQuestions }
+            return cards
+        }
+
         if !options.useModel {
             await progress(MakeProgress(page: options.pages.upperBound - options.pages.lowerBound + 1, pageCount: total, cards: 0))
             let limit = switch options.amount { case .fewer: 15; case .normal: 40; case .more: 80 }
@@ -87,6 +108,9 @@ enum CardMaker {
 
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
+            if options.assignment {
+                return try await AssignmentCards.make(clean, title: title, options: options, total: total, progress: progress)
+            }
             return try await ModelCards.make(clean, title: title, options: options, total: total, progress: progress)
         }
         #endif
@@ -299,6 +323,161 @@ enum ModelCards {
             }
         }
         return .other
+    }
+}
+
+@available(iOS 26.0, *)
+@Generable(description: "The questions of one part of a homework assignment, each answered")
+struct GeneratedAssignment {
+    @Guide(description: "One entry per question or problem, in the order they appear", .maximumCount(12))
+    var questions: [GeneratedQuestion]
+}
+
+@available(iOS 26.0, *)
+@Generable(description: "One question from an assignment, with its correct answer")
+struct GeneratedQuestion {
+    @Guide(description: "The question, complete and self-contained, without its answer choices")
+    var question: String
+    @Guide(description: "The correct answer, under 15 words. For multiple choice, the text of the correct choice, not its letter")
+    var answer: String
+    @Guide(description: "Multiple choice: the other choices' text, without letters. Otherwise up to 3 plausible wrong answers", .maximumCount(3))
+    var wrong: [String]
+    @Guide(description: "One sentence of explanation, or for a math problem the steps as <ol><li>…</li></ol>; else empty")
+    var extra: String
+    @Guide(description: "The number in the [Page n] marker above the question")
+    var page: Int
+    @Guide(description: "true when you are not sure the answer is right")
+    var unsure: Bool
+}
+
+/// Homework, worksheets and quizzes: a card per question, answered by the on-device model
+/// (or with the answer the student wrote, when it is right).
+@available(iOS 26.0, *)
+enum AssignmentCards {
+    static let rules = """
+    You turn a homework assignment, worksheet or quiz into flashcards that help a student learn what it tests. The text was read from a photo, so it may have small reading mistakes: fix them.
+
+    RULES
+    1. One card per question or problem. Skip instructions, names, dates, point values and headings.
+    2. "question": the question as a student should study it, complete and self-contained. If it depends on a passage, table or diagram, include the needed facts in the question. Leave the answer choices out.
+    3. "answer": the correct answer, short. If an answer is written on the page and it is right, use it; otherwise work it out carefully yourself. For multiple choice, write the correct choice's text, not its letter.
+    4. "wrong": for multiple choice, the other choices' text from the page. Otherwise up to 3 plausible wrong answers a student might give, each about as long as the answer. Never the correct answer.
+    5. "extra": one sentence on why, or for a math problem the steps as <ol><li>…</li></ol> of 2–5 short steps.
+    6. Check every computed answer by doing the calculation again. Set "unsure" to true when you are not certain.
+    7. Formatting: HTML, not markdown. Write ALL math in LaTeX \\( … \\).
+    8. "page": copy the number from the [Page n] marker above the question.
+    Write in the same language as the assignment.
+    """
+
+    static func make(_ pages: [PageText], title: String, options: MakeOptions, total: Int,
+                     progress: @escaping @Sendable (MakeProgress) async -> Void) async throws -> [DraftCard] {
+        let model = SystemLanguageModel.default
+        let size = await ModelCards.chunkChars(model: model, instructions: rules)
+        let chunks = Chunker.chunks(pages, maxChars: size)
+        let first = options.pages.lowerBound
+        var cards: [DraftCard] = []
+        var languageFailures = 0
+        var answered = 0
+        await progress(MakeProgress(page: 1, pageCount: total, cards: 0))
+        for chunk in chunks {
+            try Task.checkCancellation()
+            await progress(MakeProgress(page: chunk.pages.lowerBound - first + 1, pageCount: total, cards: cards.count))
+            do {
+                cards += try await generate(chunk, model: model)
+                answered += 1
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let e as ModelCards.ChunkFailure {
+                if e == .language { languageFailures += 1 }
+            }
+            await progress(MakeProgress(page: chunk.pages.upperBound - first + 1, pageCount: total, cards: cards.count))
+        }
+        cards = CardDedup.unique(cards)
+        if cards.isEmpty {
+            if languageFailures > 0 { throw MakeError.language }
+            // The model found nothing: the numbered-question reader may still.
+            let offline = AssignmentText.cards(pages)
+            if !offline.isEmpty { return offline }
+            throw answered == 0 ? MakeError.modelFailed : MakeError.noQuestions
+        }
+        return cards
+    }
+
+    static func generate(_ chunk: TextChunk, model: SystemLanguageModel) async throws -> [DraftCard] {
+        let session = LanguageModelSession(model: model, instructions: rules)
+        let prompt = """
+        Make one flashcard for each question in this part of the assignment, with the correct answer.
+
+        \(chunk.text)
+        """
+        do {
+            let response = try await session.respond(to: prompt, generating: GeneratedAssignment.self,
+                                                     options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 1700))
+            return response.content.questions.compactMap { g in
+                let page = chunk.pages.contains(g.page) ? g.page : chunk.pages.lowerBound
+                let raw = DraftCard(type: .basic, front: g.question.trimmingCharacters(in: .whitespacesAndNewlines), back: g.answer,
+                                    extra: g.extra, page: page, tags: g.unsure ? [AssignmentCards.checkTag] : [])
+                // Cleanup drops cards that mention "the passage"; on a worksheet those are real questions.
+                guard var c = CardCleanup.tidy(raw) ?? (raw.front.isEmpty ? nil : raw) else { return nil }
+                c.wrong = g.wrong.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                return c
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw ModelCards.classify(error)
+        }
+    }
+
+    static let checkTag = checkAnswerTag
+}
+
+/// Wrong answers for quiz games, written by the on-device model for questions the deck has too
+/// few for.
+@available(iOS 26.0, *)
+@Generable(description: "Wrong answers for multiple-choice questions")
+struct GeneratedDistractors {
+    @Guide(description: "One entry per question, by its number", .maximumCount(8))
+    var items: [GeneratedDistractor]
+}
+
+@available(iOS 26.0, *)
+@Generable(description: "Three wrong answers for one question")
+struct GeneratedDistractor {
+    @Guide(description: "The question's number from the list")
+    var number: Int
+    @Guide(description: "Three plausible but clearly wrong answers, each about as long as the correct one", .maximumCount(3))
+    var wrong: [String]
+}
+
+@available(iOS 26.0, *)
+enum DistractorMaker {
+    static let rules = """
+    You write wrong answers for multiple-choice quiz questions. Each wrong answer must be plausible to a student who hasn't studied, the same kind of thing as the correct answer (a number for a number, a name for a name), about as long, and definitely wrong. Never repeat the correct answer or write "all of the above" or "none of the above". Plain text, no markdown, at most 75 characters each.
+    """
+
+    /// Wrong answers for these items, by item id. Items the model skips are left out.
+    static func make(_ items: [QuizItem], progress: @escaping @Sendable (Int, Int) async -> Void) async throws -> [String: [String]] {
+        let model = SystemLanguageModel.default
+        var out: [String: [String]] = [:]
+        let batches = stride(from: 0, to: items.count, by: 6).map { Array(items[$0..<min($0 + 6, items.count)]) }
+        for (b, batch) in batches.enumerated() {
+            try Task.checkCancellation()
+            await progress(b, batches.count)
+            let list = batch.enumerated().map { "\($0.offset + 1). Q: \($0.element.question)\n   Correct: \($0.element.correct)" }.joined(separator: "\n")
+            let session = LanguageModelSession(model: model, instructions: rules)
+            do {
+                let r = try await session.respond(to: "Write three wrong answers for each question.\n\n" + list, generating: GeneratedDistractors.self,
+                                                  options: GenerationOptions(temperature: 0.5, maximumResponseTokens: 900))
+                for g in r.content.items where (1...batch.count).contains(g.number) {
+                    out[batch[g.number - 1].id] = g.wrong
+                }
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                makerLog.error("distractors: \(String(describing: error), privacy: .public)")
+            }
+        }
+        await progress(batches.count, batches.count)
+        return out
     }
 }
 #endif

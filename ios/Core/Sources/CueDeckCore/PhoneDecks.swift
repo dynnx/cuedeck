@@ -15,9 +15,13 @@ public struct DraftCard: Identifiable, Hashable, Sendable {
     public var extra: String
     public var page: Int?
     public var tags: [String]
+    /// Wrong answers for quiz games (a multiple-choice question's other choices).
+    public var wrong: [String]
 
-    public init(type: CardType, front: String, back: String = "", hint: String = "", extra: String = "", page: Int? = nil, tags: [String] = []) {
+    public init(type: CardType, front: String, back: String = "", hint: String = "", extra: String = "", page: Int? = nil,
+                tags: [String] = [], wrong: [String] = []) {
         self.type = type; self.front = front; self.back = back; self.hint = hint; self.extra = extra; self.page = page; self.tags = tags
+        self.wrong = wrong
     }
 }
 
@@ -41,6 +45,7 @@ public enum PhoneDecks {
             var o: [String: Any] = ["id": "\(id)-\(i + 1)", "type": c.type.rawValue, "front": c.front, "back": c.back,
                                     "hint": c.hint, "extra": c.extra, "context": "", "t": NSNull(), "tags": c.tags]
             if let p = c.page { o["page"] = p }
+            if !c.wrong.isEmpty { o["wrong"] = c.wrong }
             out.append(o)
         }
         return ["id": id, "title": name, "deck": "CueDeck::" + (clean.isEmpty ? "PDF" : clean), "origin": origin,

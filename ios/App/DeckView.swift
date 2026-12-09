@@ -9,6 +9,7 @@ struct DeckView: View {
     @State private var preview: StudyCard?
     @State private var editing: CardEditTarget?
     @State private var deleting: CardEditTarget?
+    @State private var exporting = false
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -48,7 +49,7 @@ struct DeckView: View {
                 Section("Source") {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(deck.source.title.isEmpty ? "PDF" : deck.source.title).lineLimit(2)
-                        Text(deck.isPhoneDeck ? "Made on iPhone from a PDF" : "PDF").font(.footnote).foregroundStyle(.secondary)
+                        Text(deck.isPhoneDeck ? "Made on iPhone" : "PDF").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             } else if let url = CardPage.momentURL(deck.source, t: nil).flatMap(URL.init(string:)) {
@@ -81,6 +82,13 @@ struct DeckView: View {
         .navigationTitle(deck.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search cards")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { exporting = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel("Export to Quizlet, Kahoot and more")
+            }
+        }
+        .sheet(isPresented: $exporting) { ExportView(deck: deck) }
         .sheet(item: $preview) { c in CardPreview(card: c, deck: deck) }
         .sheet(item: $editing) { t in CardEditView(target: t) }
         .deleteCardDialog($deleting)

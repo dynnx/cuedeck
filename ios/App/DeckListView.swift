@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import UniformTypeIdentifiers
 import CueDeckCore
 
@@ -8,6 +9,9 @@ struct DeckListView: View {
     @State private var studying: StudyTarget?
     @State private var importing = false
     @State private var scanning = false
+    @State private var pickingPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var loadingPhotos = false
     @State private var importInput: ImportInput?
     @State private var deleting: Deck?
 
@@ -46,7 +50,7 @@ struct DeckListView: View {
             .refreshable { await model.sync() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if model.syncing { ProgressView() }
+                    if model.syncing || loadingPhotos { ProgressView() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     addMenu
@@ -66,6 +70,21 @@ struct DeckListView: View {
                     if !images.isEmpty { importInput = .scan(images) }
                 }
                 .ignoresSafeArea()
+            }
+            .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: 20,
+                          selectionBehavior: .ordered, matching: .images)
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                loadingPhotos = true
+                Task {
+                    var images: [UIImage] = []
+                    for item in items {
+                        if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) { images.append(img) }
+                    }
+                    photoItems = []
+                    loadingPhotos = false
+                    if !images.isEmpty { importInput = .scan(images) }
+                }
             }
             .sheet(item: $importInput) { input in ImportView(input: input) }
             .confirmationDialog(deleting.map { "Delete “\($0.displayName)”?" } ?? "", isPresented: Binding(
@@ -87,14 +106,28 @@ struct DeckListView: View {
 
     private var addMenu: some View {
         Menu {
-            Button { importing = true } label: { Label("Import PDF", systemImage: "doc") }
             if DocumentScanner.isAvailable {
-                Button { scanning = true } label: { Label("Scan Pages", systemImage: "doc.viewfinder") }
+                Button { scanning = true } label: { Label("Scan Assignment or Notes", systemImage: "doc.viewfinder") }
             }
+            Button { pickingPhotos = true } label: { Label("Choose Photos", systemImage: "photo.on.rectangle") }
+            Button { importing = true } label: { Label("Import PDF", systemImage: "doc") }
         } label: {
             Image(systemName: "plus")
         }
         .accessibilityLabel("New deck")
+    }
+
+    /// Photo of an assignment → cards: the main way in on a phone.
+    @ViewBuilder private var makeButtons: some View {
+        if DocumentScanner.isAvailable {
+            Button { scanning = true } label: { Label("Scan an Assignment", systemImage: "doc.viewfinder") }
+                .buttonStyle(.borderedProminent)
+            Button("Choose Photos") { pickingPhotos = true }
+        } else {
+            Button { pickingPhotos = true } label: { Label("Choose Photos", systemImage: "photo.on.rectangle") }
+                .buttonStyle(.borderedProminent)
+        }
+        Button("Make cards from a PDF") { importing = true }
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -104,8 +137,8 @@ struct DeckListView: View {
             } description: {
                 Text("Cards you make with CueDeck in Chrome come here through a private GitHub gist. Add the same GitHub token you use for Subling.")
             } actions: {
-                Button(SettingsView.canSignIn ? "Connect GitHub" : "Add GitHub token") { showSettings = true }.buttonStyle(.borderedProminent)
-                Button("Make cards from a PDF") { importing = true }
+                makeButtons
+                Button(SettingsView.canSignIn ? "Connect GitHub" : "Add GitHub token") { showSettings = true }
             }
             .listRowBackground(Color.clear)
         } else if model.syncing && model.lastSync == nil {
@@ -118,7 +151,7 @@ struct DeckListView: View {
                      ? "Make cards with CueDeck in Chrome and turn on Phone & sync in its settings, with the same token. Then pull down here."
                      : "Pull down to sync.")
             } actions: {
-                Button("Make cards from a PDF") { importing = true }
+                makeButtons
             }
             .listRowBackground(Color.clear)
         }
@@ -200,7 +233,7 @@ private struct DeckRow: View {
     private var subtitle: String {
         let n = deck.cards.count
         let cards = "\(n) \(n == 1 ? "note" : "notes")"
-        if deck.source.kind == "pdf" { return "PDF · \(cards)" }
+        if deck.source.kind == "pdf" { return deck.isPhoneDeck ? "Made on iPhone · \(cards)" : "PDF · \(cards)" }
         return deck.source.channel.isEmpty ? cards : "\(deck.source.channel) · \(cards)"
     }
 }

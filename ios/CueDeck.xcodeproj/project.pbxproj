@@ -25,6 +25,7 @@
 		C81832A72CA1B00B59524E5E /* Scratchpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0710A93A639F8D99963E2EE5 /* Scratchpad.swift */; };
 		D28FFBE30BE6AD67E5512269 /* CueDeckExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DA4CC902D3A1A35CFDC2A837 /* Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438F399B160BBCE35C91B72F /* Config.swift */; };
+		DA96B3A566E0A47B1439DC44 /* ExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B281854FBB55096789A9EE5 /* ExportView.swift */; };
 		E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA69F1388D72719B1F507695 /* CueDeckCore */; };
 		F60778E802B49C7650946C4A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074086BD2BA90EAD352EE635 /* Keychain.swift */; };
 		F6D2A232E980D2B07695B830 /* CardMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D385CD9B9BAB9A417BE1321A /* CardMaker.swift */; };
@@ -58,6 +59,7 @@
 		0710A93A639F8D99963E2EE5 /* Scratchpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scratchpad.swift; sourceTree = "<group>"; };
 		074086BD2BA90EAD352EE635 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		08D506EDE772F6A554D68F3E /* CardEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardEditView.swift; sourceTree = "<group>"; };
+		2B281854FBB55096789A9EE5 /* ExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportView.swift; sourceTree = "<group>"; };
 		35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		3DF2D0591563D60545FB4CDB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		41F53BBEE4F211465ADAFC5F /* DeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckView.swift; sourceTree = "<group>"; };
@@ -131,6 +133,7 @@
 				C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */,
 				447AC3DCD8708152C7BEB094 /* DeckListView.swift */,
 				41F53BBEE4F211465ADAFC5F /* DeckView.swift */,
+				2B281854FBB55096789A9EE5 /* ExportView.swift */,
 				53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */,
 				4F556C4865EC56454BF0B82A /* ImportView.swift */,
 				3DF2D0591563D60545FB4CDB /* Info.plist */,
@@ -304,6 +307,7 @@
 				6CC5F046BCCD97B3DA37E004 /* CueDeckApp.swift in Sources */,
 				7D1101EEC3969DDFE37E1095 /* DeckListView.swift in Sources */,
 				1B870D7437332644569903EB /* DeckView.swift in Sources */,
+				DA96B3A566E0A47B1439DC44 /* ExportView.swift in Sources */,
 				941B6BD1CB0DB22E562B2FAA /* GitHubSignInView.swift in Sources */,
 				62565D60B17FD08C54A4835C /* ImportView.swift in Sources */,
 				F60778E802B49C7650946C4A /* Keychain.swift in Sources */,

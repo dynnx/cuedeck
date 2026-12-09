@@ -69,7 +69,7 @@ public enum CardEdits {
             let f = { (name: String, old: String) in e[name] is String ? J.str(e[name]) : old }
             cards.append(Card(id: c.id, type: c.type, front: f("front", c.front), back: f("back", c.back),
                               hint: f("hint", c.hint), extra: f("extra", c.extra), context: c.context, t: c.t,
-                              tags: c.tags, diagram: c.diagram, image: c.image, page: c.page))
+                              tags: c.tags, diagram: c.diagram, image: c.image, page: c.page, wrong: c.wrong))
         }
         guard touched else { return deck }
         return Deck(id: deck.id, title: deck.title, deckName: deck.deckName, source: deck.source, updated: deck.updated,

@@ -32,6 +32,10 @@ Close the line to hide it until the next version. Releases are built by `.github
 
 **Phone decks in Chrome.** Decks made on the iPhone appear in the Library under **On your iPhone**, read-only. From there you can export them to Anki or the quiz games, or **Move to library** to make them normal Chrome sets that keep their cards' review progress.
 
+**Assignments to cards.** Tap **+** → **Scan Assignment or Notes** (or **Choose Photos**), then pick **Assignment**: each question on the page becomes a card. With Apple Intelligence the app answers the questions and writes wrong answers for quiz games, marking the answers it isn't sure of. Without it, numbered questions, their A–D choices and any "Answer:" written on the page are read, and you fill in the rest.
+
+**Export from iPhone.** In a deck, tap the share button to export to **Quizlet** (copy and paste into Import), **Kahoot!** (.xlsx), **Blooket** and **Gimkit** (.csv), **Anki** (text import) or a plain CSV. The files use the same templates as the Chrome exports.
+
 **Editing on iPhone.** Long-press a card in the app to edit or delete it. Changes to decks made in Chrome are sent through the sync file and applied by Chrome on its next sync.
 
 ## iPhone and iPad (Safari)

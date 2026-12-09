@@ -21,12 +21,16 @@ public struct Card: Identifiable, Hashable, Sendable {
     public let image: String?
     /// The PDF page the card comes from (decks made on the iPhone), else nil.
     public let page: Int?
+    /// Wrong answers for quiz games (the other choices of a multiple-choice question on a scanned
+    /// assignment). Phone decks only, under `wrong`; empty when there are none.
+    public let wrong: [String]
 
     public init(id: String, type: CardType, front: String, back: String = "", hint: String = "", extra: String = "",
                 context: String = "", t: Double? = nil, tags: [String] = [], diagram: String = "", image: String? = nil,
-                page: Int? = nil) {
+                page: Int? = nil, wrong: [String] = []) {
         self.id = id; self.type = type; self.front = front; self.back = back; self.hint = hint; self.extra = extra
         self.context = context; self.t = t; self.tags = tags; self.diagram = diagram; self.image = image; self.page = page
+        self.wrong = wrong
     }
 
     /// The cards this note makes, as in Anki: basic 1, both ways 2, cloze one per deletion number.
@@ -141,7 +145,8 @@ public extension Card {
         self.init(id: id, type: type, front: front, back: back, hint: J.str(o["hint"]), extra: J.str(o["extra"]),
                   context: J.str(o["context"]), t: J.num(o["t"]), tags: (o["tags"] as? [Any])?.map(J.str).filter { !$0.isEmpty } ?? [],
                   diagram: J.str(o["diagram"]), image: image.hasPrefix("data:image/") ? image : nil,
-                  page: J.num(o["page"]).map { Int($0) }.flatMap { $0 > 0 ? $0 : nil })
+                  page: J.num(o["page"]).map { Int($0) }.flatMap { $0 > 0 ? $0 : nil },
+                  wrong: (o["wrong"] as? [Any])?.map(J.str).filter { !$0.isEmpty } ?? [])
     }
 }
 

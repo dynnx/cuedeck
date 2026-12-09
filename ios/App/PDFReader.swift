@@ -79,6 +79,20 @@ enum PDFReader {
     }
 }
 
+extension UIImage {
+    /// The pixels the way the photo is seen: a portrait iPhone photo is stored sideways with an
+    /// orientation flag, which `cgImage` ignores and text recognition would read rotated.
+    var uprightCGImage: CGImage? {
+        guard imageOrientation != .up else { return cgImage }
+        // Large photos are scaled to at most 3000 px on the long side: plenty for text.
+        let scale = min(1, 3000 / max(size.width, size.height, 1))
+        let target = CGSize(width: size.width * scale, height: size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in draw(in: CGRect(origin: .zero, size: target)) }.cgImage
+    }
+}
+
 enum OCR {
     /// Vision's accurate text recognition, lines top to bottom.
     static func text(_ image: CGImage) async throws -> String {

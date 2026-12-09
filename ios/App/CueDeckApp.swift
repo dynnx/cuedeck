@@ -16,6 +16,7 @@ struct CueDeckApp: App {
                 }
                 .task { await model.sync() }
                 .task { await SelfTest.runIfAsked() }
+                .task { await SelfTest.assignmentIfAsked(model) }
                 // Load Temml once, off the main thread, before the first card needs it.
                 .task { await Task.detached(priority: .utility) { _ = CardMath.renderer }.value }
                 .task {

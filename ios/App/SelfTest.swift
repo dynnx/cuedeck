@@ -1,10 +1,66 @@
 import Foundation
+import UIKit
 import CueDeckCore
 
 /// Developer check, off unless launched with `-CueDeckModelTest <file in Documents>`: makes cards
 /// from that PDF with the on-device model and writes Documents/model-test.json (status, timing,
 /// cards or the error), so a real iPhone run can be read back with devicectl.
 enum SelfTest {
+    /// `-CueDeckAssignmentTest <image in Documents>`: photo → text → assignment cards → every
+    /// export, written to Documents/assignment-test/ with a report.json. With `-CueDeckAddDeck YES`
+    /// the cards are also saved as a deck.
+    @MainActor
+    static func assignmentIfAsked(_ model: AppModel) async {
+        guard let name = UserDefaults.standard.string(forKey: "CueDeckAssignmentTest"), !name.isEmpty else { return }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent("assignment-test", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var report: [String: Any] = ["status": String(describing: ModelStatus.current)]
+        let t0 = Date()
+        do {
+            guard let img = UIImage(contentsOfFile: docs.appendingPathComponent(name).path), let cg = img.uprightCGImage else {
+                throw PDFReadError.unreadable
+            }
+            let text = try await OCR.text(cg)
+            report["ocr"] = text
+            let pages = [PageText(number: 1, text: text)]
+            let useModel = ModelStatus.current == .available
+            let opts = MakeOptions(deckName: "Assignment", pages: 1...1, amount: .normal, useModel: useModel, assignment: true)
+            let drafts = try await CardMaker.make(pages, title: "Assignment", options: opts) { _ in }
+            report["cards"] = drafts.map { ["front": $0.front, "back": $0.back, "wrong": $0.wrong, "extra": $0.extra, "tags": $0.tags] as [String: Any] }
+            let deck = Deck(json: PhoneDecks.entry(id: "ios-selftest", title: "Assignment", cards: drafts, updated: 1))!
+            var (items, skipped) = QuizItems.make(deck.cards, limits: .kahoot)
+            #if canImport(FoundationModels)
+            if #available(iOS 26.0, *), useModel {
+                let todo = items.filter { $0.from != .card }
+                let found = try await DistractorMaker.make(todo) { _, _ in }
+                items = items.map { it in found[it.id].map { QuizItems.adding($0, to: it, max: 75) } ?? it }
+                report["modelWrong"] = found.count
+            }
+            #endif
+            let ready = QuizItems.ready(items)
+            skipped += ready.skipped
+            report["items"] = ready.items.map { ["q": $0.question, "a": $0.correct, "wrong": $0.wrong, "from": $0.from.rawValue] as [String: Any] }
+            report["skipped"] = skipped.map { "\($0.text) — \($0.reason)" }
+            let plainItems = QuizItems.make(deck.cards, distractors: false).items
+            try Data(QuizExport.quizlet(plainItems).utf8).write(to: dir.appendingPathComponent("quizlet.txt"))
+            try QuizExport.kahoot(ready.items).write(to: dir.appendingPathComponent("kahoot.xlsx"))
+            try Data(QuizExport.blooket(ready.items).utf8).write(to: dir.appendingPathComponent("blooket.csv"))
+            try Data(QuizExport.gimkit(ready.items).utf8).write(to: dir.appendingPathComponent("gimkit.csv"))
+            try Data(QuizExport.anki(deck.cards, deckName: "Assignment").utf8).write(to: dir.appendingPathComponent("anki.txt"))
+            if UserDefaults.standard.bool(forKey: "CueDeckAddDeck") {
+                model.addPhoneDeck(title: ImportView.assignmentName(), cards: drafts)
+            }
+        } catch {
+            report["error"] = "\(error)"
+            report["errorText"] = error.localizedDescription
+        }
+        report["seconds"] = Date().timeIntervalSince(t0)
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: dir.appendingPathComponent("report.json"))
+        }
+    }
+
     static func runIfAsked() async {
         guard let name = UserDefaults.standard.string(forKey: "CueDeckModelTest"), !name.isEmpty else { return }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
