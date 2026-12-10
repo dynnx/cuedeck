@@ -23,7 +23,7 @@ struct DeckListView: View {
                 } else {
                     let all = model.counts(model.decks)
                     Section {
-                        TodayRow(counts: all, decks: model.decks.count) { studying = StudyTarget(deckIds: nil) }
+                        TodayRow(counts: all, decks: model.decks.filter { !$0.cards.isEmpty }.count) { studying = StudyTarget(deckIds: nil) }
                     }
                     Section {
                         ForEach(model.decks) { deck in
@@ -232,7 +232,8 @@ private struct DeckRow: View {
 
     private var subtitle: String {
         let n = deck.cards.count
-        let cards = "\(n) \(n == 1 ? "note" : "notes")"
+        // A set whose cards were all deleted stays in Chrome's library, empty; it stays here too.
+        let cards = n == 0 ? "No cards" : "\(n) \(n == 1 ? "note" : "notes")"
         if deck.source.kind == "pdf" { return deck.isPhoneDeck ? "Made on iPhone · \(cards)" : "PDF · \(cards)" }
         return deck.source.channel.isEmpty ? cards : "\(deck.source.channel) · \(cards)"
     }

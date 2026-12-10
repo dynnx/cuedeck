@@ -131,13 +131,38 @@ export function buildLocalDoc(sets, { template, tombstones = {}, design, designU
   return doc;
 }
 
-function pickDeck(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  const ta = a.updated || 0, tb = b.updated || 0;
-  if (ta !== tb) return ta > tb ? a : b;
-  if (!!a.deleted !== !!b.deleted) return a.deleted ? a : b;
-  return a; // a = local
+/** How far ahead of this device's clock an `updated` may be before a merge takes it as now. */
+export const MAX_AHEAD = DAY;
+
+/**
+ * An `updated` as a merge compares it. A stamp more than a day in the future comes from a device
+ * whose clock was wrong; taken as it is, it would beat every real change until that date. It counts
+ * as now instead.
+ */
+export function seenAt(t, now = Date.now()) {
+  t = +t || 0;
+  return t > now + MAX_AHEAD ? now : t;
+}
+const ahead = (t, now) => (+t || 0) > now + MAX_AHEAD;
+
+/**
+ * The winner of a merge as it is written: a stamp from the future is written as now, so the next
+ * real change wins. When the other side is the same entry already brought back to an earlier now
+ * (a library or study store still holding the future stamp), that side is kept and nothing changes.
+ */
+function settle(win, lose, now) {
+  if (!win || typeof win !== 'object' || !ahead(win.updated, now)) return win;
+  if (lose && typeof lose === 'object' && !ahead(lose.updated, now)
+    && stable({ ...win, updated: 0 }) === stable({ ...lose, updated: 0 })) return lose;
+  return { ...win, updated: now };
+}
+
+function pickDeck(a, b, now = Date.now()) {
+  if (!a || !b) return settle(a || b, null, now);
+  const ta = seenAt(a.updated, now), tb = seenAt(b.updated, now);
+  let win = a, lose = b; // a = local: it wins a tie unless only b is a tombstone
+  if (ta !== tb ? tb > ta : (!a.deleted && !!b.deleted)) { win = b; lose = a; }
+  return settle(win, lose, now);
 }
 
 /** JSON with sorted keys, for comparing documents. */
@@ -221,7 +246,7 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   const decks = {};
   const rd = base?.decks || {}, ld = local.decks || {};
   for (const id of new Set([...Object.keys(rd), ...Object.keys(ld)])) {
-    let d = pickDeck(ld[id], rd[id]);
+    let d = pickDeck(ld[id], rd[id], now);
     if (!d || (d.deleted && (d.updated || 0) < cutoff)) continue;
     decks[id] = d;
   }
@@ -230,14 +255,17 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   // A set that never had cards is not sent.
   for (const [id, d] of Object.entries(local.empty || {})) {
     const r = decks[id];
-    if (r && !r.deleted && (d.updated || 0) > (r.updated || 0)) decks[id] = d;
+    if (r && !r.deleted && seenAt(d.updated, now) > seenAt(r.updated, now)) decks[id] = settle(d, r, now);
   }
   doc.decks = decks;
 
-  // Reviews belong to the app: per key the newer entry wins (browsers normally bring none).
-  const reviews = { ...(base?.reviews || {}) };
+  // Reviews belong to the app: per key the newer entry wins (browsers normally bring none). A
+  // stamp more than a day ahead counts, and is written, as now (seenAt).
+  const reviews = {};
+  for (const [k, r] of Object.entries(base?.reviews || {})) reviews[k] = settle(r, null, now);
   for (const [k, r] of Object.entries(local.reviews || {})) {
-    if (!reviews[k] || (r?.updated || 0) > (reviews[k]?.updated || 0)) reviews[k] = r;
+    const cur = reviews[k];
+    if (!cur || seenAt(r?.updated, now) > seenAt(cur?.updated, now)) reviews[k] = settle(r, cur, now);
   }
   doc.reviews = reviews;
 

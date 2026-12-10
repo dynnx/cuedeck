@@ -114,12 +114,42 @@ public struct GistClient: Sendable {
     }
 }
 
+/// A device's clock can be wrong. An `updated` stamp more than a day ahead of this phone's clock
+/// would win every merge until that date, so merges take it as now: they compare it as now and write
+/// it as now, and the next real change wins (docs/SYNC.md, "Merge rules"; `seenAt` in sync.js).
+public enum Stamp {
+    public static let maxAhead = 86_400_000.0
+
+    /// `t` as a merge compares it.
+    public static func seen(_ t: Double, now: Double) -> Double { ahead(t, now: now) ? now : t }
+
+    public static func ahead(_ t: Double, now: Double) -> Bool { t > now + maxAhead }
+}
+
 public enum Merge {
-    /// Per card, the review that changed last wins.
-    public static func reviews(_ a: [String: Review], _ b: [String: Review]) -> [String: Review] {
-        var out = a
-        for (k, v) in b { if let x = out[k], x.updated >= v.updated { continue }; out[k] = v }
+    /// Per card, the review that changed last wins; on a tie `a` is kept. A stamp more than a day
+    /// after `now` counts, and is written, as now (`Stamp`).
+    public static func reviews(_ a: [String: Review], _ b: [String: Review], now: Double) -> [String: Review] {
+        var out = a.mapValues { settle($0, nil, now: now) }
+        for (k, v) in b {
+            if let x = out[k], Stamp.seen(x.updated, now: now) >= Stamp.seen(v.updated, now: now) { continue }
+            out[k] = settle(v, out[k], now: now)
+        }
         return out
+    }
+
+    /// The winner as it is kept: a stamp from the future becomes now. When the other side is the same
+    /// review already brought back to an earlier now (a copy still holding the future stamp), that
+    /// side is kept, so nothing is written again.
+    static func settle(_ win: Review, _ lose: Review?, now: Double) -> Review {
+        guard Stamp.ahead(win.updated, now: now) else { return win }
+        var w = win
+        if let l = lose, !Stamp.ahead(l.updated, now: now) {
+            w.updated = l.updated
+            if w == l { return l }
+        }
+        w.updated = now
+        return w
     }
 }
 
@@ -128,8 +158,8 @@ public enum Merge {
 /// deck made, edited or deleted, a card edit). Nothing done during a sync may be lost.
 public enum SyncReconcile {
     /// Per card the newer review wins, so an answer given while the sync ran stays.
-    public static func reviews(result: [String: Review], current: [String: Review]) -> [String: Review] {
-        Merge.reviews(result, current)
+    public static func reviews(result: [String: Review], current: [String: Review], now: Double) -> [String: Review] {
+        Merge.reviews(result, current, now: now)
     }
 
     /// The merged phone decks, plus each deck made or changed on the phone during the sync (unless
@@ -196,7 +226,7 @@ public enum SyncEngine {
 
         var doc = try data.map { try SyncDoc(data: $0) } ?? SyncDoc.empty()
         let remote = doc.reviews
-        let merged = Merge.reviews(remote, local)
+        let merged = Merge.reviews(remote, local, now: now)
         let remoteDecks = doc.raw["decks"] as? [String: Any] ?? [:]
         let m = PhoneDecks.merge(local: phone, remoteDecks: remoteDecks, now: now)
         var changed = data == nil

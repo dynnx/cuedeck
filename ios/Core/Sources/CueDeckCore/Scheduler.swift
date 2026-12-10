@@ -45,6 +45,15 @@ public struct Review: Equatable, Sendable {
     }
 
     private func round6(_ x: Double) -> Double { (x * 1e6).rounded() / 1e6 }
+
+    /// What an undo puts back: the review from before the answer (a new card if there was none),
+    /// stamped `now`, or just after the answer it takes back if the clock was set back since, so the
+    /// undo also wins over the undone answer on other devices (as `undoLast` in reviews.js).
+    public static func undone(_ before: Review?, current: Review?, now: Double) -> Review {
+        var r = before ?? Review()
+        r.updated = max(now, (current?.updated ?? 0) + 1)
+        return r
+    }
 }
 
 public struct Scheduler: Sendable {
@@ -108,7 +117,10 @@ public struct Scheduler: Sendable {
         let old = r
         r.reps += 1
         r.last = now
-        r.updated = now
+        // Sync keeps the entry with the newer `updated`. After the clock was set back, `now` can be
+        // older than the last answer, and this answer would lose to it on every device; it is the
+        // newest change, so it gets a newer stamp. With a normal clock this is `now` (fsrs.js does the same).
+        r.updated = max(now, old.updated + 1)
 
         switch old.state {
         case .new:

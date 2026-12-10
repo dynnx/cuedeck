@@ -69,13 +69,27 @@ public enum PhoneDecks {
     public static func deleted(_ o: [String: Any]) -> Bool { J.bool(o["deleted"], false) }
 
     /// Same rule as the extension's pickDeck: larger `updated` wins; on a tie the tombstone wins.
-    static func pick(_ a: [String: Any]?, _ b: [String: Any]?) -> [String: Any]? {
-        guard let a else { return b }
-        guard let b else { return a }
-        let ta = updated(a), tb = updated(b)
-        if ta != tb { return ta > tb ? a : b }
-        if deleted(a) != deleted(b) { return deleted(a) ? a : b }
-        return a
+    /// A stamp more than a day after `now` counts, and is written, as now (`Stamp`).
+    static func pick(_ a: [String: Any]?, _ b: [String: Any]?, now: Double) -> [String: Any]? {
+        guard let a else { return b.map { settle($0, nil, now: now) } }
+        guard let b else { return settle(a, nil, now: now) }
+        let ta = Stamp.seen(updated(a), now: now), tb = Stamp.seen(updated(b), now: now)
+        let bWins = ta != tb ? tb > ta : (!deleted(a) && deleted(b))
+        return bWins ? settle(b, a, now: now) : settle(a, b, now: now)
+    }
+
+    /// The winner as it is kept: a stamp from the future becomes now, unless the other side is the
+    /// same entry already brought back to an earlier now (then that side is kept and nothing changes).
+    static func settle(_ win: [String: Any], _ lose: [String: Any]?, now: Double) -> [String: Any] {
+        guard Stamp.ahead(updated(win), now: now) else { return win }
+        if let l = lose, !Stamp.ahead(updated(l), now: now) {
+            var w = win, x = l
+            w["updated"] = 0; x["updated"] = 0
+            if same(w, x) { return l }
+        }
+        var w = win
+        w["updated"] = now
+        return w
     }
 
     /// Merges this phone's decks with the `ios-` decks in the sync file's `decks`.
@@ -87,7 +101,7 @@ public enum PhoneDecks {
         var ids = Set(local.keys.filter(isPhoneId))
         for (k, _) in remoteDecks where isPhoneId(k) { ids.insert(k) }
         for id in ids {
-            guard let d = pick(local[id], remoteDecks[id] as? [String: Any]) else { continue }
+            guard let d = pick(local[id], remoteDecks[id] as? [String: Any], now: now) else { continue }
             if deleted(d) && updated(d) < now - keepTombstones { continue }
             phone[id] = d
         }
@@ -98,14 +112,15 @@ public enum PhoneDecks {
 
     /// The decks to show: the browsers' decks from the file and this phone's own (not deleted),
     /// with the file's `edits` and this phone's unsent edits shown over the browsers' decks.
-    public static func visible(doc: SyncDoc, phone: [String: [String: Any]], pending: [String: [String: Any]] = [:]) -> [Deck] {
+    /// A deck without cards (a set whose last card was deleted stays in Chrome's library, empty, and
+    /// comes as `cards: []`) is shown too, after the decks that have cards.
+    public static func visible(doc: SyncDoc, phone: [String: [String: Any]], pending: [String: [String: Any]] = [:],
+                               now: Double = Date().timeIntervalSince1970 * 1000) -> [Deck] {
         let remote = doc.raw["decks"] as? [String: Any] ?? [:]
-        let merged = merge(local: phone, remoteDecks: remote, now: 0).decks
+        let merged = merge(local: phone, remoteDecks: remote, now: now).decks
         let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending)
-        return merged.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
-            .map { CardEdits.overlay($0, edits) }
-            .filter { !$0.cards.isEmpty }
-            .sorted { $0.updated > $1.updated }
+        return Deck.listOrder(merged.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
+            .map { CardEdits.overlay($0, edits) })
     }
 
     /// Whether two sets of phone decks differ (compared as sorted JSON).

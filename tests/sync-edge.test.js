@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildDeck, buildLocalDoc, mergeDocs, syncNow, readGist, fitFile, applyEdits, editTarget, retryDelay, scheduleSync, gh as ghFetch,
-  FILE, FORMAT, VERSION, KEEP_TOMBSTONES, SyncError,
+  FILE, FORMAT, VERSION, KEEP_TOMBSTONES, SyncError, seenAt, MAX_AHEAD,
 } from '../extension/lib/sync.js';
 import { DEFAULTS } from '../extension/lib/settings.js';
 import { phoneDecksFrom } from '../extension/lib/phone-decks.js';
@@ -196,6 +196,81 @@ test('reviews: a tie keeps the file\'s entry, an entry for a deleted deck is kep
   assert.equal(doc.reviews['x|0'].due, 1);
   assert.ok(doc.reviews['gone|0']);
   assert.deepEqual(doc.reviews['odd|0'], { state: 'weird' });
+});
+
+// ------------------------------------------------------------------ a clock set far ahead
+
+const YEAR = 365 * DAY;
+const rv = (updated, due = 1) => ({ state: 2, step: 0, due, s: 3, d: 5, reps: 1, lapses: 0, last: NOW - DAY, updated });
+
+test('seenAt: a stamp more than a day ahead counts as now; up to a day ahead and the past stay as they are', () => {
+  assert.equal(MAX_AHEAD, DAY);
+  assert.equal(seenAt(NOW + YEAR, NOW), NOW);
+  assert.equal(seenAt(NOW + DAY + 1, NOW), NOW);
+  assert.equal(seenAt(NOW + DAY, NOW), NOW + DAY, 'a clock a few hours off still counts');
+  assert.equal(seenAt(NOW - 5, NOW), NOW - 5);
+  assert.equal(seenAt(undefined, NOW), 0);
+});
+
+test('a deck from a clock a year ahead no longer wins until then: written as now, and the next real change beats it', () => {
+  const future = buildDeck(set('a', [card('old')], { updatedAt: NOW + YEAR }));
+  const remote = fileDoc({ decks: { a: future } });
+  // Another browser (right clock) made the set again a day ago: still loses to "now"...
+  const { doc } = mergeDocs(buildLocalDoc([set('a', [card('new')], { updatedAt: NOW - DAY })], { now: NOW }), remote, NOW);
+  assert.deepEqual(doc.decks.a.cards.map((c) => c.id), ['old']);
+  assert.equal(doc.decks.a.updated, NOW, '...but it is written back as now');
+  // ...and the next change after that wins, as it would against any deck.
+  const later = mergeDocs(buildLocalDoc([set('a', [card('new')], { updatedAt: NOW + 60000 })], { now: NOW + 120000 }), doc, NOW + 120000).doc;
+  assert.deepEqual(later.decks.a.cards.map((c) => c.id), ['new']);
+  // Without the clamp the future deck would have won for a year.
+  assert.ok(future.updated > NOW + 300 * DAY);
+});
+
+test('a tombstone from a clock far ahead counts as now: a set made again later comes back', () => {
+  const remote = fileDoc({ decks: { a: { id: 'a', updated: NOW + YEAR, deleted: true } } });
+  const first = mergeDocs(buildLocalDoc([], { now: NOW }), remote, NOW);
+  assert.ok(first.changed);
+  assert.deepEqual(first.doc.decks.a, { id: 'a', updated: NOW, deleted: true });
+  const again = mergeDocs(buildLocalDoc([set('a', [card('1')], { updatedAt: NOW + 1000 })], { now: NOW + 2000 }), first.doc, NOW + 2000);
+  assert.equal(again.doc.decks.a.deleted, undefined);
+  // The browser's own tombstone with a future stamp is written as now, too.
+  const mine = mergeDocs(buildLocalDoc([], { tombstones: { b: NOW + YEAR }, now: NOW }), fileDoc(), NOW);
+  assert.equal(mine.doc.decks.b.updated, NOW);
+});
+
+test('a library still holding a future stamp doesn\'t rewrite the file on every sync', () => {
+  const s = set('a', [card('1')], { updatedAt: NOW + YEAR }); // saved while this computer's clock was a year ahead
+  const one = mergeDocs(buildLocalDoc([s], { now: NOW }), fileDoc(), NOW);
+  assert.ok(one.changed);
+  assert.equal(one.doc.decks.a.updated, NOW);
+  const two = mergeDocs(buildLocalDoc([s], { now: NOW + 60000 }), one.doc, NOW + 60000);
+  assert.equal(two.changed, false, 'same deck: the file keeps its copy');
+  assert.equal(two.doc.decks.a.updated, NOW);
+  // An emptied set with a future stamp is not sent over and over either.
+  const e = set('a', [], { updatedAt: NOW + YEAR });
+  const three = mergeDocs(buildLocalDoc([e], { now: NOW + 120000 }), two.doc, NOW + 120000);
+  assert.deepEqual(three.doc.decks.a.cards, []);
+  assert.equal(three.doc.decks.a.updated, NOW + 120000);
+  assert.equal(mergeDocs(buildLocalDoc([e], { now: NOW + 180000 }), three.doc, NOW + 180000).changed, false);
+});
+
+test('reviews: an answer from a clock far ahead counts as now; a later answer wins; the same entry is not rewritten', () => {
+  const remote = fileDoc({ reviews: { 'x|0': rv(NOW + YEAR, 1), 'y|0': rv(NOW - DAY, 5) } });
+  const local = { ...buildLocalDoc([], { now: NOW }), reviews: { 'x|0': rv(NOW - 5, 99), 'y|0': rv(NOW + YEAR, 7) } };
+  const { doc, changed } = mergeDocs(local, remote, NOW);
+  assert.ok(changed);
+  assert.equal(doc.reviews['x|0'].due, 1, 'the file\'s future answer still counts, as now');
+  assert.equal(doc.reviews['x|0'].updated, NOW);
+  assert.equal(doc.reviews['y|0'].due, 7, 'a future answer here counts as now and beats an older one');
+  assert.equal(doc.reviews['y|0'].updated, NOW);
+  // The next answer (right clock) wins.
+  const next = { ...buildLocalDoc([], { now: NOW + 60000 }), reviews: { 'x|0': rv(NOW + 30000, 42) } };
+  assert.equal(mergeDocs(next, doc, NOW + 60000).doc.reviews['x|0'].due, 42);
+  // A study store still holding the future copy of the same answer doesn't rewrite the file.
+  const stale = { ...buildLocalDoc([], { now: NOW + 60000 }), reviews: { 'y|0': rv(NOW + YEAR, 7) } };
+  const again = mergeDocs(stale, doc, NOW + 60000);
+  assert.equal(again.changed, false);
+  assert.equal(again.doc.reviews['y|0'].updated, NOW);
 });
 
 // ------------------------------------------------------------------ the file: size, truncation, damage

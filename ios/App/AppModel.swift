@@ -102,7 +102,7 @@ final class AppModel {
         decks = PhoneDecks.visible(doc: doc, phone: phoneDecks, pending: pendingEdits)
         design = doc.design
         // Progress made on another device (or before a reinstall) comes back with the file.
-        reviews = Merge.reviews(doc.reviews, reviews)
+        reviews = Merge.reviews(doc.reviews, reviews, now: nowMs())
     }
 
     // MARK: Studying
@@ -216,10 +216,9 @@ final class AppModel {
     @discardableResult
     func undo() -> String? {
         guard let u = undoStack.popLast() else { return nil }
-        // Keep the newer time so the undo also wins over the synced copy.
-        if var b = u.before { b.updated = nowMs(); reviews[u.key] = b } else {
-            var fresh = Review(); fresh.updated = nowMs(); reviews[u.key] = fresh
-        }
+        // Newer than the answer it takes back (even after the clock was set back), so the undo
+        // also wins over the synced copy.
+        reviews[u.key] = Review.undone(u.before, current: reviews[u.key], now: nowMs())
         log = u.log
         changed()
         return u.key
@@ -285,7 +284,7 @@ final class AppModel {
                 savePendingEdits()
             }
             if let doc = res.doc {
-                reviews = SyncReconcile.reviews(result: res.reviews, current: reviews)
+                reviews = SyncReconcile.reviews(result: res.reviews, current: reviews, now: nowMs())
                 apply(doc)
                 gistHasNoDecks = false
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }
