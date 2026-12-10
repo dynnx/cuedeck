@@ -8,6 +8,11 @@ import Foundation
 // Only changed fields are sent. Per key the newer `updated` wins. A browser applies an entry whose
 // `updated` is newer than its set and then drops the key; until then the phone shows the entry
 // over the browser's deck itself. Decks made on the phone (`ios-`) are edited in place instead.
+//
+// A browser deck renamed on the phone goes into `edits` too, keyed "<deckId>/#title", as
+// { "title", "updated" } (no deck or card fields); the same rules apply. An empty title means
+// "back to the source's title". Chrome saves it as the set's name, and the deck's `title` in the
+// file then carries it.
 
 public enum CardEdits {
     /// The fields an edit may carry.
@@ -17,12 +22,18 @@ public enum CardEdits {
 
     public static func updated(_ o: [String: Any]) -> Double { J.num(o["updated"]) ?? 0 }
 
-    /// Reads a map of edits leniently: entries that aren't objects or lack deck/card are skipped.
+    /// Reads a map of edits leniently: entries that aren't objects or lack deck/card are skipped,
+    /// as are deck renames ("<deckId>/#title") without a text `title`.
     public static func read(_ v: Any?) -> [String: [String: Any]] {
         guard let o = v as? [String: Any] else { return [:] }
         var out: [String: [String: Any]] = [:]
         for (k, e) in o {
-            guard let e = e as? [String: Any], !J.str(e["deck"]).isEmpty, !J.str(e["card"]).isEmpty else { continue }
+            guard let e = e as? [String: Any] else { continue }
+            if titleDeck(k) != nil {
+                if e["title"] is String { out[k] = e }
+                continue
+            }
+            guard !J.str(e["deck"]).isEmpty, !J.str(e["card"]).isEmpty else { continue }
             out[k] = e
         }
         return out
@@ -73,9 +84,16 @@ public enum CardEdits {
 
     /// The deck as it looks with the edits that still apply: those for this deck that are newer
     /// than the deck (an older one lost to the browser's version). Phone decks are left alone.
+    /// A rename newer than the deck shows as its title (an empty one as the source's title).
     public static func overlay(_ deck: Deck, _ edits: [String: [String: Any]]) -> Deck {
         guard !deck.isPhoneDeck, !edits.isEmpty else { return deck }
         var touched = false
+        var title = deck.title
+        if let e = edits[titleKey(deck: deck.id)], e["title"] is String, updated(e) > deck.updated {
+            let t = cleanTitle(J.str(e["title"]))
+            title = t.isEmpty ? deck.source.title : t
+            touched = true
+        }
         var cards: [Card] = []
         for c in deck.cards {
             guard let e = edits[key(deck: deck.id, card: c.id)], J.str(e["deck"]) == deck.id, updated(e) > deck.updated else {
@@ -89,12 +107,72 @@ public enum CardEdits {
                               tags: c.tags, diagram: c.diagram, image: c.image, page: c.page, wrong: c.wrong, imageFront: c.imageFront))
         }
         guard touched else { return deck }
-        return Deck(id: deck.id, title: deck.title, deckName: deck.deckName, source: deck.source, updated: deck.updated,
+        return Deck(id: deck.id, title: title, deckName: deck.deckName, source: deck.source, updated: deck.updated,
                     cards: cards, origin: deck.origin)
     }
 }
 
+// MARK: - Deck names
+
+public extension CardEdits {
+    /// The "card" part of a rename's key.
+    static let titleCard = "#title"
+    /// Longest deck name, in UTF-16 units (as JavaScript counts).
+    static let maxTitle = 200
+
+    static func titleKey(deck: String) -> String { key(deck: deck, card: titleCard) }
+
+    /// The deck a rename key is about ("<deckId>/#title" → deckId), else nil.
+    static func titleDeck(_ key: String) -> String? {
+        let suffix = "/" + titleCard
+        guard key.hasSuffix(suffix), key.count > suffix.count else { return nil }
+        return String(key.dropLast(suffix.count))
+    }
+
+    /// A deck name as plain text: tags and control characters out, "::" (Anki's deck separator)
+    /// out, spaces collapsed, trimmed, at most `maxTitle` UTF-16 units without splitting a character.
+    static func cleanTitle(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: #"</?[A-Za-z!][^<>]*>"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "::", with: " ")
+        t = t.replacingOccurrences(of: #"[\p{Cc}\p{Zl}\p{Zp}\s]+"#, with: " ", options: .regularExpression)
+        t = t.trimmingCharacters(in: .whitespaces)
+        guard t.utf16.count > maxTitle else { return t }
+        var out = ""
+        var n = 0
+        for ch in t {
+            n += ch.utf16.count
+            if n > maxTitle { break }
+            out.append(ch)
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A browser deck's new name, for `edits` under `titleKey`. Empty: back to the source's title.
+    static func rename(title: String, updated: Double) -> [String: Any] {
+        ["title": cleanTitle(title), "updated": updated]
+    }
+
+    /// When a rename is stamped: now, but after the deck and after the rename it replaces (each
+    /// taken as `Stamp` does), so it still shows and wins when another device's clock is a little ahead.
+    static func renameStamp(now: Double, deckUpdated: Double, previous: [[String: Any]] = []) -> Double {
+        ([now, Stamp.seen(deckUpdated, now: now) + 1] + previous.map { Stamp.seen(updated($0), now: now) + 1 }).max() ?? now
+    }
+}
+
 public extension PhoneDecks {
+    /// A phone deck entry renamed: `title` and the Anki `deck` name change, with a newer `updated`.
+    /// An empty name goes back to the source's title; with none, the entry stays as it is.
+    static func rename(_ entry: [String: Any], title: String, updated: Double) -> [String: Any] {
+        let t = CardEdits.cleanTitle(title)
+        let name = t.isEmpty ? CardEdits.cleanTitle(J.str((entry["source"] as? [String: Any])?["title"])) : t
+        guard !name.isEmpty else { return entry }
+        var out = entry
+        out["title"] = name
+        out["deck"] = "CueDeck::" + name
+        out["updated"] = max(updated, Self.updated(entry) + 1)
+        return out
+    }
+
     /// A phone deck entry with one card's fields changed and a newer `updated`.
     static func editCard(_ entry: [String: Any], card: String, front: String, back: String, hint: String, extra: String,
                          updated: Double) -> [String: Any] {
