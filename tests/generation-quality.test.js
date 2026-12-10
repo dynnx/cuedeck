@@ -387,3 +387,26 @@ test('working added afterwards: a new answer is taken only when it is a number t
   assert.match(fixed.back, /^440 /);
   assert.match(fixed.extra, /<ol>/);
 });
+
+test('notes turned off: a calculated answer still gets its working (the prompt and the repair agree)', async () => {
+  const front = 'A spaceship goes from 8,000 m/s to 19,000 m/s in 25 seconds. What is its acceleration?';
+  const working = '<ol><li>\\( a = \\frac{19000 - 8000}{25} \\)</li><li>\\( a = 440\\ \\text{m/s}^2 \\)</li></ol>';
+  const settings = openaiSettings({ includeExtra: false, mode: 'standard' });
+  assert.match(systemPrompt(settings.gen), /Leave "extra" empty, except on a calculated answer: there it holds the working/);
+  let repairUser = '';
+  const m = mockFetch((url, body) => {
+    if (isRepair(body)) {
+      repairUser = userOf(body);
+      return reply([{ type: 'basic', front, back: '440 m/s²', hint: '', extra: working, t: '0:10', tags: [] }]);
+    }
+    return reply([{ type: 'basic', front, back: '440 m/s²', hint: '', extra: '', t: '0:10', tags: [] }]);
+  });
+  try {
+    const segs = [{ start: 0, end: 60, text: 'A spaceship speeds up from 8,000 to 19,000 metres per second in 25 seconds, so its acceleration is 440 metres per second squared.' }];
+    const out = await generateCards({ segs, settings });
+    assert.match(repairUser, /doesn't show how/, 'the missing working goes to the repair call');
+    assert.equal(out.length, 1);
+    assert.match(out[0].extra, /<ol>/);
+    assert.ok(!cardIssues(out[0]).some((i) => i.code === 'steps'));
+  } finally { m.restore(); }
+});

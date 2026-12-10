@@ -412,9 +412,10 @@ const REPAIR_CODES = new Set(['statement', 'video', 'yesno', 'long', 'math', 'st
 const REPAIR_MAX = 8;
 const BUILTIN_REPAIR_MS = 25000;
 
-// steps: also add missing working to calculated answers (off when notes are turned off).
-function issuesToRepair(c, steps = true) {
-  return cardIssues(c).filter((i) => REPAIR_CODES.has(i.code) && (steps || i.code !== 'steps'));
+// Missing working on a calculated answer is always repaired, also with "Add a short explanation
+// or example" turned off: the prompt keeps the working in "extra" then too (prompts.js rule 13).
+function issuesToRepair(c) {
+  return cardIssues(c).filter((i) => REPAIR_CODES.has(i.code));
 }
 
 // ---------- the working for calculated answers ----------
@@ -480,11 +481,11 @@ function localFix(c) {
 // One call that fixes a section's flagged cards (statements, video references, yes/no, long
 // answers, math that fails a numeric check). With Chrome's built-in model the call has a time
 // limit, cards with wrong math are dropped, and statements fall back to local clozes.
-export async function repairCards(cards, { provider, builtin = false, system, schema, signal, chunk, forceType, visuals, timeoutMs, doc = false, steps = true } = {}) {
+export async function repairCards(cards, { provider, builtin = false, system, schema, signal, chunk, forceType, visuals, timeoutMs, doc = false } = {}) {
   const items = [];
   const out = [];
   for (const c of cards) {
-    const issues = issuesToRepair(c, steps);
+    const issues = issuesToRepair(c);
     if (builtin && issues.some((i) => i.code === 'math')) continue; // no wrong math from the small model
     if (issues.length && items.length < REPAIR_MAX) {
       items.push({ card: c, problems: issues.map((i) => i.text), at: out.length });
