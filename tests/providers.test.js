@@ -415,3 +415,45 @@ test('rewriteCard "hint" returns the same card with a new hint; cardsFromText ad
     assert.equal(fromText.hint, 'Two colours');
   } finally { m.restore(); }
 });
+
+test('model JSON with LaTeX in single backslashes: no card lost, no \\frac turned into a form feed', async () => {
+  const { parseCardsJson, repairJson } = await import('../extension/lib/providers.js');
+  const { parseOcr } = await import('../extension/lib/pdf-ocr.js');
+  const card = (front, back = '4', extra = '') => `{"type":"basic","front":"${front}","back":"${back}","hint":"","extra":"${extra}","t":"0:10","tags":[]}`;
+  // "\(" and "\lim" are not JSON escapes: JSON.parse refused the whole reply and the card was lost.
+  const bad = String.raw`{"cards":[${card(String.raw`What is \( \lim_{x \to 2} x^2 \)?`, String.raw`\( 4 \)`)}]}`;
+  assert.deepEqual(parseCardsJson(bad).map((c) => [c.front, c.back]), [[String.raw`What is \( \lim_{x \to 2} x^2 \)?`, String.raw`\( 4 \)`]]);
+  // "\frac", "\times", "\beta", "\rho", "\neq", "\theta" are JSON escapes (form feed, tab, …): read as LaTeX.
+  const tex = String.raw`{"cards":[${card(String.raw`Simplify \\( \frac{1}{2} \times \beta \rho \\)`, String.raw`\\( \theta \neq 0 \\)`, String.raw`<ol><li>\\( \text{m/s} \\)</li></ol>`)}]}`;
+  const [t] = parseCardsJson(tex);
+  assert.equal(t.front, String.raw`Simplify \( \frac{1}{2} \times \beta \rho \)`);
+  assert.equal(t.back, String.raw`\( \theta \neq 0 \)`);
+  assert.equal(t.extra, String.raw`<ol><li>\( \text{m/s} \)</li></ol>`);
+  // The same from an API that hands back an object (Claude's tool call).
+  assert.equal(parseCardsJson({ cards: [{ type: 'basic', front: 'What is \\( \frac{a}{b} \\)?', back: 'x' }] })[0].front, 'What is \\( \\frac{a}{b} \\)?');
+  // Prose keeps its line breaks, accents and quotes; valid JSON is left exactly as it was.
+  const prose = { cards: [{ type: 'basic', front: 'Say "café"?', back: 'Yes', extra: 'Line one\ne.g. two\tthree', hint: '', t: '', tags: [] }] };
+  assert.equal(repairJson(JSON.stringify(prose)), JSON.stringify(prose));
+  assert.deepEqual(parseCardsJson(JSON.stringify(prose)), prose.cards);
+  assert.equal(parseCardsJson(String.raw`{"cards":[${card(String.raw`Caf\u00e9 \"x\"?`)}]}`)[0].front, 'Café "x"?');
+  // A raw line break inside a string (small local models) and a cut-off reply.
+  assert.equal(parseCardsJson(`{"cards":[${card('Two\nlines?')}]}`)[0].front, 'Two\nlines?');
+  const cut = String.raw`{"cards":[${card(String.raw`What is \( \sqrt{9} \)?`, '3')},{"type":"basic","front":"What is \( \sqr`;
+  assert.deepEqual(parseCardsJson(cut).map((c) => c.front), [String.raw`What is \( \sqrt{9} \)?`]);
+  // A page read from a picture: the same.
+  assert.equal(parseOcr(String.raw`{"text":"\( v = \frac{d}{t} \)","figures":[]}`).text, String.raw`\( v = \frac{d}{t} \)`);
+});
+
+test('a local model writing LaTeX with single backslashes still makes its cards', async () => {
+  const replyText = String.raw`{"cards":[{"type":"basic","front":"What is \( \frac{d}{dx} x^2 \)?","back":"\( 2x \)","hint":"","extra":"","t":"0:05","tags":["calculus"]}]}`;
+  const m = mockFetch(() => jsonRes({ choices: [{ message: { content: replyText } }] }));
+  try {
+    const s = mergeSettings(structuredClone(DEFAULTS), {});
+    s.provider = 'openai';
+    s.providers.openai = { preset: 'ollama', model: 'llama3' };
+    const out = await generateCards({ segs: [{ start: 0, end: 30, text: 'The derivative of x squared is 2x, by the power rule.' }], settings: s });
+    assert.equal(out.length, 1);
+    assert.match(out[0].front, /\\frac\{d\}\{dx\}/);
+    assert.ok(!/[\f\t]/.test(out[0].front));
+  } finally { m.restore(); }
+});
