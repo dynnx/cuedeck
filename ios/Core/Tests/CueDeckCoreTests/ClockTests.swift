@@ -113,4 +113,47 @@ final class ClockTests: XCTestCase {
         res = try await SyncEngine.sync(client: client, gistId: "g", local: stale, now: t0 + 2 * minute)
         XCTAssertFalse(res.wrote, "even from a phone that still holds the future copy")
     }
+
+    func testFutureEditCountsAsNowAndTheNextEditWins() {
+        func e(_ updated: Double, _ back: String) -> [String: Any] { ["deck": "d", "card": "1", "updated": updated, "back": back] }
+        // Another phone (clock a year ahead) edited the card; this phone edited it a minute ago.
+        var m = CardEdits.merge(["d/1": e(t0 + year, "future")], ["d/1": e(t0 - minute, "mine")], now: t0)
+        XCTAssertEqual(m["d/1"]?["back"] as? String, "future", "the future edit still counts, as now")
+        XCTAssertEqual(m["d/1"].map(CardEdits.updated), t0, "...and is written as now")
+        // The next edit wins (it lost for a year before).
+        m = CardEdits.merge(m, ["d/1": e(t0 + minute, "next")], now: t0 + 2 * minute)
+        XCTAssertEqual(m["d/1"]?["back"] as? String, "next")
+        // A copy still holding the future stamp of the same edit changes nothing.
+        let fixed = CardEdits.merge(["d/1": e(t0 + year, "future")], [:], now: t0)
+        let again = CardEdits.merge(fixed, ["d/1": e(t0 + year, "future")], now: t0 + minute)
+        XCTAssertEqual(again["d/1"].map(CardEdits.updated), t0)
+        XCTAssertEqual(CardEdits.merge(["d/1": e(t0 + day, "close")], [:], now: t0)["d/1"].map(CardEdits.updated), t0 + day,
+                       "up to a day ahead is kept as it is")
+    }
+
+    func fileIn(_ gh: MockGitHub) throws -> SyncDoc {
+        let f = (gh.gists[0]["files"] as! [String: Any])[GistClient.file] as! [String: Any]
+        return try SyncDoc(data: Data((f["content"] as! String).utf8))
+    }
+
+    func testFutureEditAndFileStampAreWrittenAsNowOnce() async throws {
+        let gh = MockGitHub()
+        let file: [String: Any] = ["format": "cuedeck-sync", "version": 1, "updated": t0 + year, "decks": [String: Any](), "reviews": [String: Any](),
+                                   "edits": ["d/1": ["deck": "d", "card": "1", "updated": t0 + year, "back": "future"]]]
+        gh.gists = [["id": "g", "files": [GistClient.file: ["content": String(decoding: try JSONSerialization.data(withJSONObject: file), as: UTF8.self)]]]]
+        let client = GistClient(token: "t", http: gh)
+        var res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], now: t0)
+        XCTAssertTrue(res.wrote)
+        var out = try fileIn(gh)
+        XCTAssertEqual(out.updated, t0, "the file's own stamp from the future is written as now")
+        XCTAssertEqual(CardEdits.read(out.raw["edits"])["d/1"].map(CardEdits.updated), t0)
+        // This phone's edit made after that wins.
+        let mine = ["d/1": CardEdits.deletion(deck: "d", card: "1", updated: t0 + minute)]
+        res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], edits: mine, now: t0 + 2 * minute)
+        XCTAssertTrue(res.wrote)
+        out = try fileIn(gh)
+        XCTAssertEqual(CardEdits.read(out.raw["edits"])["d/1"]?["deleted"] as? Bool, true)
+        res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], edits: mine, now: t0 + 3 * minute)
+        XCTAssertFalse(res.wrote, "nothing new: no write")
+    }
 }

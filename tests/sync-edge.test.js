@@ -273,6 +273,67 @@ test('reviews: an answer from a clock far ahead counts as now; a later answer wi
   assert.equal(again.doc.reviews['y|0'].updated, NOW);
 });
 
+test('edits: an edit from a clock far ahead counts as now; a set saved with a future stamp still takes later edits', () => {
+  // The phone's clock was a year ahead: its edit still applies (it counts as now, after the set).
+  const lib = [set('a', [card('1')], { updatedAt: NOW - DAY })];
+  const r1 = applyEdits(lib, edit('a', '1', NOW + YEAR, { back: 'future' }), NOW);
+  assert.equal(r1.sets[0].cards[0].back, 'future');
+  assert.equal(r1.sets[0].updatedAt, NOW);
+  // This computer's clock was a year ahead when the set was saved. The file's deck was written as
+  // now by an earlier sync (settle), so an edit made after that applies...
+  const fut = [set('b', [card('1')], { updatedAt: NOW + YEAR })];
+  const decks = { b: { ...buildDeck(fut[0]), updated: NOW - DAY } };
+  const r2 = applyEdits(fut, edit('b', '1', NOW - 3600000, { back: 'phone' }), NOW, decks);
+  assert.equal(r2.applied, 1);
+  assert.equal(r2.sets[0].cards[0].back, 'phone');
+  assert.equal(r2.sets[0].updatedAt, NOW, 'and the set is stamped now, the right time again');
+  // ...one made before it loses, as it would to any newer set.
+  assert.equal(applyEdits(fut, edit('b', '1', NOW - 2 * DAY, { back: 'old' }), NOW, decks).applied, 0);
+  // Without the file's deck the set counts as changed now: an edit from before this sync loses.
+  assert.equal(applyEdits(fut, edit('b', '1', NOW - 3600000, { back: 'phone' }), NOW).applied, 0);
+});
+
+test('sync applies an edit to a set saved with a future stamp, using the file\'s deck time', async () => {
+  const s = set('b', [card('1')], { updatedAt: NOW + YEAR });
+  const remote = fileDoc({ decks: { b: { ...buildDeck(s), updated: NOW - DAY } }, edits: edit('b', '1', NOW - 3600000, { back: 'phone' }) });
+  const gh = fakeGitHub({ gists: [ours(remote)] });
+  const saved = [];
+  const st = await run(gh, { sets: [s], save: async (x) => saved.push(x) });
+  assert.equal(st.lastEdited.n, 1);
+  assert.equal(saved[0].cards[0].back, 'phone');
+  const out = written(gh);
+  assert.equal(out.decks.b.cards[0].back, 'phone');
+  assert.equal(out.decks.b.updated, NOW);
+  assert.deepEqual(out.edits, {});
+});
+
+test('design: a card look from a clock far ahead counts as now; the next real change wins; the same look is not rewritten', () => {
+  const look = (color) => ({ ...DEFAULTS.design, accent: color });
+  const remote = fileDoc({ design: look('red'), designUpdated: NOW + YEAR });
+  const one = mergeDocs(buildLocalDoc([], { design: look('blue'), designUpdated: NOW - DAY, now: NOW }), remote, NOW);
+  assert.equal(one.doc.design.accent, 'red', 'the future look still counts, as now');
+  assert.equal(one.doc.designUpdated, NOW, '...and is written as now');
+  assert.ok(one.changed);
+  const two = mergeDocs(buildLocalDoc([], { design: look('blue'), designUpdated: NOW + 60000, now: NOW + 120000 }), one.doc, NOW + 120000);
+  assert.equal(two.doc.design.accent, 'blue', 'a change after that wins (it lost for a year before)');
+  // A browser that still holds the future stamp for the same look doesn't rewrite the file.
+  const three = mergeDocs(buildLocalDoc([], { design: look('red'), designUpdated: NOW + YEAR, now: NOW + 60000 }), one.doc, NOW + 60000);
+  assert.equal(three.changed, false);
+  assert.equal(three.doc.designUpdated, NOW);
+  // A file without designUpdated (an old browser) is not rewritten for it.
+  const old = fileDoc({ design: look('red') });
+  assert.equal(mergeDocs(buildLocalDoc([], { now: NOW }), old, NOW).changed, false);
+});
+
+test('the file\'s own `updated` from a clock far ahead is written as now', () => {
+  const remote = fileDoc({ updated: NOW + YEAR });
+  const { doc, changed } = mergeDocs(buildLocalDoc([set('a', [card('1')])], { now: NOW }), remote, NOW);
+  assert.ok(changed);
+  assert.equal(doc.updated, NOW);
+  // Up to a day ahead is kept as it is.
+  assert.equal(mergeDocs(buildLocalDoc([set('a', [card('1')])], { now: NOW }), fileDoc({ updated: NOW + 3600000 }), NOW).doc.updated, NOW + 3600000);
+});
+
 // ------------------------------------------------------------------ the file: size, truncation, damage
 
 test('fitFile measures UTF-8 bytes, not characters: a non-Latin library still fits the limit', () => {

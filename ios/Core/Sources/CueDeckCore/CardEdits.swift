@@ -28,14 +28,31 @@ public enum CardEdits {
         return out
     }
 
-    /// Per key the newer `updated` wins; on a tie `a` (the file) is kept.
-    public static func merge(_ a: [String: [String: Any]], _ b: [String: [String: Any]]) -> [String: [String: Any]] {
-        var out = a
+    /// Per key the newer `updated` wins; on a tie `a` (the file) is kept. A stamp more than a day
+    /// after `now` counts, and is written, as now (`Stamp`), so an edit from a clock far ahead
+    /// doesn't beat every later edit of the card until that date.
+    public static func merge(_ a: [String: [String: Any]], _ b: [String: [String: Any]],
+                             now: Double = Date().timeIntervalSince1970 * 1000) -> [String: [String: Any]] {
+        var out = a.mapValues { settle($0, nil, now: now) }
         for (k, v) in b {
-            if let x = out[k], updated(x) >= updated(v) { continue }
-            out[k] = v
+            if let x = out[k], Stamp.seen(updated(x), now: now) >= Stamp.seen(updated(v), now: now) { continue }
+            out[k] = settle(v, out[k], now: now)
         }
         return out
+    }
+
+    /// The winner as it is kept: a stamp from the future becomes now, unless the other side is the
+    /// same edit already brought back to an earlier now (then that side is kept).
+    static func settle(_ win: [String: Any], _ lose: [String: Any]?, now: Double) -> [String: Any] {
+        guard Stamp.ahead(updated(win), now: now) else { return win }
+        if let l = lose, !Stamp.ahead(updated(l), now: now) {
+            var w = win, x = l
+            w["updated"] = 0; x["updated"] = 0
+            if PhoneDecks.same(w, x) { return l }
+        }
+        var w = win
+        w["updated"] = now
+        return w
     }
 
     /// An edit of a browser deck's card: the fields that differ from the browser's own card

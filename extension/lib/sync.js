@@ -198,30 +198,43 @@ export function editTarget(key, e) {
 }
 
 /**
+ * When a set last changed, for comparing with an edit. A stamp more than a day ahead (saved while
+ * this computer's clock was wrong) would beat every edit until that date; the file's copy of the
+ * deck, which a sync wrote as now (settle), says when it last went out instead.
+ */
+function setStamp(set, fileDeck, now) {
+  const t = +(set.updatedAt || set.createdAt) || 0;
+  if (!ahead(t, now)) return t;
+  const f = +fileDeck?.updated || 0;
+  return f && !ahead(f, now) ? f : now;
+}
+
+/**
  * Apply the iPhone's card edits (`edits` in the file, docs/SYNC.md) to the library.
  * An entry counts when its deck is in the library and it is newer than the set; an older one
- * loses to the browser's version. Either way its key is dropped from the file. Entries for decks
+ * loses to the browser's version. A stamp more than a day ahead counts as now (seenAt); for a set
+ * stamped that far ahead, the file's deck (`decks`, the remote file's) gives its time (setStamp). Either way its key is dropped from the file. Entries for decks
  * this browser doesn't have stay for another browser; entries older than 30 days go.
  * Returns { sets, changed, drop, applied, setIds }: `sets` is the library with edited sets
  * replaced (stamped `now`), `changed` the edited sets, `drop` the keys to remove from the file,
  * `applied` how many cards changed.
  */
-export function applyEdits(sets, edits, now = Date.now()) {
+export function applyEdits(sets, edits, now = Date.now(), decks = {}) {
   const list = sets || [];
   const out = { sets: list, changed: [], drop: [], applied: 0, setIds: [] };
   if (!edits || typeof edits !== 'object') return out;
   const byId = new Map(list.filter((s) => s?.id).map((s) => [s.id, s]));
   const work = new Map(); // set id → edited copy
   const entries = Object.entries(edits).filter(([, e]) => e && typeof e === 'object')
-    .sort((a, b) => (a[1].updated || 0) - (b[1].updated || 0));
+    .sort((a, b) => seenAt(a[1].updated, now) - seenAt(b[1].updated, now));
   for (const [key, e] of entries) {
     const { deck, card } = editTarget(key, e);
-    const updated = +e.updated || 0;
+    const updated = seenAt(e.updated, now);
     if (updated && now - updated > KEEP_TOMBSTONES) { out.drop.push(key); continue; }
     const set = byId.get(deck);
     if (!set) continue; // another browser's deck, or one made on the phone
     out.drop.push(key);
-    if (updated <= (set.updatedAt || set.createdAt || 0)) continue; // the browser changed it later
+    if (updated <= setStamp(set, decks?.[deck], now)) continue; // the browser changed it later
     const copy = work.get(deck) || { ...set, cards: [...(set.cards || [])] };
     const i = copy.cards.findIndex((c) => c?.id === card);
     if (i < 0) continue; // already deleted here
@@ -297,14 +310,15 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
     doc.edits = edits;
   }
 
-  if (local.design && (!base?.design || (local.designUpdated || 0) > (base.designUpdated || 0))) {
-    doc.design = local.design;
-    doc.designUpdated = local.designUpdated || 0;
-  }
+  // The card look: the newer `designUpdated` wins, with the same rule for a clock far ahead.
+  const mine = local.design ? { design: local.design, updated: +local.designUpdated || 0 } : null;
+  const theirs = base?.design ? { design: base.design, updated: +base.designUpdated || 0 } : null;
+  const look = mine && (!theirs || seenAt(mine.updated, now) > seenAt(theirs.updated, now)) ? settle(mine, theirs, now) : settle(theirs, null, now);
+  if (look && look !== theirs) { doc.design = look.design; doc.designUpdated = look.updated; }
 
   const strip = (d) => { const { updated, ...rest } = d || {}; return rest; };
   const changed = !base || stable(strip(doc)) !== stable(strip(base));
-  doc.updated = changed ? Math.max(now, base?.updated || 0, local.updated || 0) : (base.updated || 0);
+  doc.updated = changed ? Math.max(now, seenAt(base?.updated, now), seenAt(local.updated, now)) : (base.updated || 0);
   return { doc, changed };
 }
 
@@ -534,12 +548,12 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     }
 
     // Card edits made on the iPhone: applied to the library before it is turned into decks.
-    let ed = applyEdits(sets, remote?.edits, now);
+    let ed = applyEdits(sets, remote?.edits, now, remote?.decks);
     if (ed.changed.length && reload) {
       // The library was read before the gist: a set changed in the meantime (the person editing a
       // card) would be overwritten by the copy read then. Apply the edits to the sets as they are now.
       sets = await reload();
-      ed = applyEdits(sets, remote?.edits, now);
+      ed = applyEdits(sets, remote?.edits, now, remote?.decks);
     }
     for (const s of ed.changed) await save(s);
     sets = ed.sets;

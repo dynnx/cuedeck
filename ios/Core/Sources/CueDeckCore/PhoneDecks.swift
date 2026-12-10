@@ -155,7 +155,7 @@ public enum PhoneDecks {
         let m = merge(local: phone, remoteDecks: remote, now: now)
         var merged = m.decks
         for (k, v) in m.phone { merged[k] = v } // the phone's own copy keeps pictures the file left out
-        let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending)
+        let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending, now: now)
         return Deck.listOrder(merged.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
             .map { CardEdits.overlay($0, edits) })
     }

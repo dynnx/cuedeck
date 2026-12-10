@@ -232,11 +232,12 @@ public enum SyncEngine {
         var changed = data == nil
         if merged != remote { doc.reviews = merged; changed = true }
         if !PhoneDecks.same(m.decks, remoteDecks) { doc.raw["decks"] = m.decks; changed = true }
-        // Card edits for browser decks: per key the newer one wins. Every other top-level key
-        // (including ones this app doesn't know) rides along in doc.raw untouched.
+        // Card edits for browser decks: per key the newer one wins (a stamp from a clock far ahead
+        // is written as now). Every other top-level key (including ones this app doesn't know)
+        // rides along in doc.raw untouched.
         let remoteEdits = CardEdits.read(doc.raw["edits"])
-        let newer = CardEdits.merge(remoteEdits, edits).filter { k, v in
-            remoteEdits[k].map { CardEdits.updated($0) < CardEdits.updated(v) } ?? true
+        let newer = CardEdits.merge(remoteEdits, edits, now: now).filter { k, v in
+            remoteEdits[k].map { CardEdits.updated($0) != CardEdits.updated(v) } ?? true
         }
         if !newer.isEmpty {
             var out = doc.raw["edits"] as? [String: Any] ?? [:]
@@ -246,7 +247,7 @@ public enum SyncEngine {
         }
         var wrote = false
         if changed {
-            doc.raw["updated"] = max(doc.updated, now)
+            doc.raw["updated"] = max(Stamp.seen(doc.updated, now: now), now)
             if let id { try await client.write(id, try doc.data()) } else { id = try await client.create(try doc.data()) }
             wrote = true
         }
