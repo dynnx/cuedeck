@@ -1,5 +1,5 @@
 // Messages to the service worker: a content script runs inside a web page, so it may only open
-// the panel. Regression test for a hole that was fixed.
+// the panel. And what the manifest lets web pages reach. Regression tests for holes that were fixed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -48,4 +48,18 @@ test('service worker: a content script (a web page) can only open the panel', as
   assert.ok(!calls.includes('storage.session.set'));
   // Another extension's messages are ignored.
   assert.equal(await send({ type: 'capture-visible', windowId: 1 }, { id: 'other', url: 'chrome-extension://other/x.html' }), undefined);
+});
+
+test('manifest: no page can reach the extension, and extension pages load pictures and media only from themselves', () => {
+  const m = JSON.parse(readFileSync(new URL('../extension/manifest.json', import.meta.url), 'utf8'));
+  assert.equal(m.externally_connectable, undefined, 'web pages and other extensions can\'t message the extension');
+  assert.equal(m.web_accessible_resources, undefined, 'no extension file can be loaded or framed by a web page');
+  const csp = m.content_security_policy.extension_pages;
+  assert.match(csp, /script-src 'self' 'wasm-unsafe-eval';/);
+  assert.match(csp, /img-src 'self' data: blob:;/);
+  assert.match(csp, /media-src 'self' data: blob:;/);
+  assert.doesNotMatch(csp, /'unsafe-inline'|'unsafe-eval'|https?:|\*/);
+  // The hook in every page's own world has no extension APIs: it only keeps caption files.
+  const hook = readFileSync(new URL('../extension/content/hook.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(hook, /chrome\.|postMessage|dispatchEvent/);
 });
