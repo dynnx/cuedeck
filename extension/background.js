@@ -20,6 +20,11 @@ async function installLocalAiRule() {
   }
 }
 
+// API keys, the GitHub token and the library's settings live in chrome.storage.local. Content
+// scripts run inside web pages and never need it, so only the extension's own pages may read it.
+// (Each start of the worker; Safari and older Chrome may not have it.)
+try { chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch { /* not supported */ }
+
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   await installLocalAiRule();
@@ -85,10 +90,10 @@ async function ensureOffscreen() {
 }
 
 const handlers = {
+  // The one message a content script sends (the YouTube button). It opens the panel and nothing
+  // else: no request is stored for the panel to act on.
   'open-panel': async (msg, sender) => {
-    const saving = msg.pending ? setPending({ ...msg.pending, tabId: sender.tab?.id }) : null;
     const ok = await openPanel(sender.tab?.id, sender.tab?.windowId); // called before any await: keeps the click's gesture
-    await saving;
     return { ok };
   },
   'ensure-offscreen': async () => {
@@ -108,10 +113,24 @@ const handlers = {
   },
 };
 
+// Messages a content script may send. Content scripts run inside web pages (a page that takes
+// over its renderer can send anything they can), so they get no screenshots, tab audio or badge.
+const FROM_PAGES = new Set(['open-panel']);
+
+/** True for messages from this extension's own pages (side panel, options, offscreen, study). */
+function fromExtensionPage(sender) {
+  return !!sender && sender.id === chrome.runtime.id && !sender.tab && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
+}
+
 // Messages for the offscreen document or the panel, and types this worker doesn't know, are left
 // to their own listeners (returning false), so the worker never answers for them.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target || !Object.hasOwn(handlers, msg?.type)) return false;
+  if (sender?.id !== chrome.runtime.id) return false;
+  if (!FROM_PAGES.has(msg.type) && !fromExtensionPage(sender)) {
+    sendResponse({ error: 'Not allowed from a web page.' });
+    return false;
+  }
   handlers[msg.type](msg, sender).then(sendResponse, (e) => sendResponse({ error: e?.message || String(e) }));
   return true;
 });

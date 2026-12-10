@@ -100,7 +100,7 @@ Card types: **Mixed** (lets the AI choose), **Q & A**, **Cloze** and **Both ways
 - **Math with built-in AI.** On a math video with Chrome's built-in AI, **Make cards** first offers a free Gemini key, which writes much better math cards, or continuing with built-in AI. It asks once per set.
 - **Quiz while you watch.** With live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
 - **Study notes.** Export a printable page of the video's cards, by section, with key terms, diagrams and links back to each moment. **Test yourself** hides the answers until you click them.
-- **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.
+- **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON; API keys and the GitHub sign-in are never in a backup or settings file.
 - **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Knowt or RemNote, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
 - **Right-click menu.** Make flashcards from selected text on any web page, or from the video under the cursor.
 - **Switching tabs is safe.** A run keeps putting its cards on the video it started from.

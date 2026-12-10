@@ -17,7 +17,10 @@ export function phoneDecksFrom(doc) {
     .sort((a, b) => (b.updated || 0) - (a.updated || 0));
 }
 
+import { sanitizeHtml, isDataUrl } from './util.js';
+
 const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'image', 'imageSide', 'wrong'];
+const HTML_KEYS = ['front', 'back', 'hint', 'extra'];
 
 /**
  * A phone deck as a library set. The set id is `mv-<old id>`; the cards keep their ids, so the
@@ -32,6 +35,14 @@ export function deckToSet(deck, now = Date.now()) {
   const cards = (deck.cards || []).filter((c) => c && c.id).map((c) => {
     const out = {};
     for (const k of CARD_KEYS) if (c[k] !== undefined && c[k] !== null && c[k] !== '') out[k] = c[k];
+    // The sync file is written by other devices: card text keeps only the allowed formatting,
+    // a picture must be a data URL, and the rest have the types the library expects.
+    for (const k of HTML_KEYS) if (k in out) out[k] = sanitizeHtml(typeof out[k] === 'string' ? out[k] : '');
+    if ('context' in out && typeof out.context !== 'string') delete out.context;
+    if ('image' in out && !isDataUrl(out.image, 'image')) delete out.image;
+    if ('tags' in out) out.tags = Array.isArray(out.tags) ? out.tags.filter((t) => typeof t === 'string') : [];
+    if ('wrong' in out) out.wrong = Array.isArray(out.wrong) ? out.wrong.filter((w) => typeof w === 'string') : [];
+    if (!['basic', 'cloze', 'reversed'].includes(out.type)) out.type = 'basic';
     out.type = out.type || 'basic';
     if (out.t === undefined) out.t = null;
     return out;

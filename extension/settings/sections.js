@@ -8,7 +8,7 @@ import { h, icon, segmented, errorText } from '../sidepanel/ui.js';
 import { PROVIDERS, OPENAI_PRESETS, BuiltinProvider, makeProvider, GEMINI_DEFAULT_MODEL } from '../lib/providers.js';
 import { status as ankiStatus, ANKICONNECT_CODE } from '../lib/anki-connect.js';
 import { MODES, CARD_TYPES } from '../lib/prompts.js';
-import { DEFAULTS } from '../lib/settings.js';
+import { DEFAULTS, switchOpenAIPreset } from '../lib/settings.js';
 import { syncNow, TOKEN_URL } from '../lib/sync.js';
 import { GITHUB_CLIENT_ID } from '../lib/config.js';
 import { signInWithCode, VERIFY_URL } from '../lib/github-auth.js';
@@ -151,7 +151,8 @@ function providerConfig(ctx) {
     const preset = OPENAI_PRESETS[o.preset] || OPENAI_PRESETS.custom;
     sec.append(
       row(ctx, 'Service', selectEl(Object.entries(OPENAI_PRESETS).map(([k, v]) => [k, v.label]), o.preset, (v) => ctx.save((x) => {
-        x.providers.openai.preset = v; x.providers.openai.baseUrl = OPENAI_PRESETS[v].baseUrl; x.providers.openai.model = '';
+        // The key stays with the service it was entered for (lib/settings.js).
+        x.providers.openai = switchOpenAIPreset(x.providers.openai, v, OPENAI_PRESETS[v].baseUrl);
       }, { rerender: true }), { 'aria-label': 'Service' })),
       row(ctx, 'Base URL', textInput(ctx, o.baseUrl || preset.baseUrl, (v) => ctx.save((x) => { x.providers.openai.baseUrl = v; }), { type: 'url', 'aria-label': 'Base URL' }), { wide: true }),
       preset.local ? null : row(ctx, 'API key', secret(ctx, o.apiKey, (v) => ctx.save((x) => { x.providers.openai.apiKey = v; })),

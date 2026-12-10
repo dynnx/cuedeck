@@ -168,6 +168,17 @@ the one exception to "browsers own `decks`": the phone owns these entries, and o
   the deck from its own `phone-decks.json` too. Otherwise a browser never writes a tombstone for an
   id that isn't in its library.
 
+## Trust
+
+Anyone with the token can write the file, so every app treats what it reads as untrusted.
+Card HTML (`front`, `back`, `hint`, `extra`, in decks and in `edits`) is cut down to simple
+formatting before it is shown, stored or exported: the tags `sanitizeHtml` in
+`extension/lib/util.js` allows (the iPhone's `CardHTML.sanitize` is the same), no attributes but
+an http(s) `href` and a `data:image/…;base64` or `cuedeck-…` `src`, and any other `<` as text.
+`image` must be a data URL. Chrome never shows a deck's `diagram` markup (it draws `visual`
+itself); the iPhone keeps only the SVG elements and attributes `visuals.js` draws. The iPhone's
+card page loads nothing from the network and navigates nowhere but the card itself.
+
 ## Limits
 
 - Never sync audio. Images: only data URLs up to 150 000 characters each, and at most 3 000 000

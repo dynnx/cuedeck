@@ -68,14 +68,83 @@ export const DEFAULTS = {
   },
 };
 
+// Keys a settings file may not set: "__proto__" in parsed JSON is an own key, and copying it
+// would swap the settings object's prototype.
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 // A new object all the way down: editing the result never changes `base` (DEFAULTS) or `over`
 // (the stored settings).
 function merge(base, over) {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) return structuredClone(over === undefined ? base : over);
   const out = {};
-  for (const k of Object.keys(base)) out[k] = merge(base[k], over?.[k]);
-  for (const k of Object.keys(over || {})) if (!(k in base)) out[k] = structuredClone(over[k]);
+  const o = over && typeof over === 'object' && !Array.isArray(over) ? over : undefined;
+  for (const k of Object.keys(base)) out[k] = merge(base[k], o?.[k]);
+  for (const k of Object.keys(o || {})) if (!UNSAFE_KEYS.has(k) && !Object.hasOwn(base, k)) out[k] = structuredClone(o[k]);
   return out;
+}
+
+// ---------------------------------------------------------------- secrets
+// Every key and token in the settings, with the address it is sent to ('' for a fixed host).
+// They never go into a file (backup, settings export), and an imported file can't point a key that
+// is already here at another server.
+const get = (o, path) => path.split('.').reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), o);
+const put = (o, path, v) => { const ks = path.split('.'); const last = ks.pop(); const t = ks.reduce((x, k) => (x[k] && typeof x[k] === 'object' ? x[k] : (x[k] = {})), o); t[last] = v; };
+export const SECRETS = [
+  { key: 'providers.gemini.apiKey' },
+  { key: 'providers.anthropic.apiKey' },
+  { key: 'providers.openai.apiKey', server: ['providers.openai.preset', 'providers.openai.baseUrl'] },
+  { key: 'providers.openai.savedKeys', empty: {} },
+  { key: 'stt.openaiKey', server: ['stt.openaiBaseUrl'] },
+  { key: 'anki.key', server: ['anki.url'] },
+  // Never taken from a file: someone else's token would sync this library into their gist.
+  { key: 'sync.token', fromFile: false },
+];
+
+const filled = (v) => (v && typeof v === 'object' ? Object.keys(v).length > 0 : typeof v === 'string' && v.trim() !== '');
+
+/** A copy of the settings with every key and token emptied, for files. */
+export function withoutSecrets(settings) {
+  const out = structuredClone(settings || {});
+  for (const { key, empty = '' } of SECRETS) if (get(out, key) !== undefined) put(out, key, structuredClone(empty));
+  return out;
+}
+
+/**
+ * The settings after importing a file (settings export or backup). Keys the file doesn't carry
+ * stay as they are, unless the file changes where that key is sent: then the key is put aside
+ * (OpenAI-compatible) or emptied, so a file can never send this computer's key to its own server.
+ * The GitHub token is never taken from a file.
+ */
+export function importSettings(current, incoming) {
+  current = merge(DEFAULTS, current || {});
+  const next = merge(current, incoming);
+  for (const { key, server, empty = '', fromFile = true } of SECRETS) {
+    if (fromFile && filled(get(incoming, key))) continue;
+    const moved = (server || []).some((p) => String(get(next, p) ?? '').trim() !== String(get(current, p) ?? '').trim());
+    put(next, key, moved ? structuredClone(empty) : structuredClone(get(current, key) ?? empty));
+  }
+  // A service switched by the file: this computer's key for the old one is kept aside, as when
+  // switching by hand, unless the file brought its own saved keys.
+  const o = current.providers.openai, n = next.providers.openai;
+  if (o.apiKey && !n.apiKey && !filled(get(incoming, 'providers.openai.savedKeys')) && (o.preset || 'custom') !== (n.preset || 'custom')) {
+    n.savedKeys = { ...(n.savedKeys || {}), [o.preset || 'custom']: o.apiKey };
+  }
+  return next;
+}
+
+/**
+ * The OpenAI-compatible settings after picking another service. A key belongs to the service it
+ * was entered for: it is put aside, and the new service gets the key entered for it before
+ * (or none), so switching from OpenAI to Groq never sends the OpenAI key to Groq.
+ */
+export function switchOpenAIPreset(cfg, preset, baseUrl) {
+  const saved = { ...(cfg?.savedKeys || {}) };
+  const from = cfg?.preset || 'custom';
+  if (cfg?.apiKey) saved[from] = cfg.apiKey;
+  else delete saved[from];
+  const apiKey = Object.hasOwn(saved, preset) ? saved[preset] : '';
+  delete saved[preset];
+  return { ...cfg, preset, baseUrl, model: '', apiKey, savedKeys: saved };
 }
 
 export async function loadSettings() {

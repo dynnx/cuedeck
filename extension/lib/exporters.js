@@ -3,7 +3,7 @@
 import { cardToNote, sourceUrl, FIELDS } from './anki-notes.js';
 import * as visuals from './visuals.js';
 import { renderMath } from './math.js';
-import { stripHtml, fmtTime, cleanDeckName, escapeHtml, sanitizeHtml } from './util.js';
+import { stripHtml, fmtTime, cleanDeckName, escapeHtml, sanitizeHtml, isDataUrl } from './util.js';
 import { arrange } from './quiz.js';
 
 const { visualText, renderVisual } = visuals;
@@ -99,13 +99,16 @@ export function toStudyNotes(cards, { title, source } = {}) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(c);
   }
-  const link = (t) => (source?.url && t != null ? `<a class="t" href="${esc(sourceUrl(source, t))}">${fmtTime(t)}</a>` : t != null ? `<span class="t">${fmtTime(t)}</span>` : '');
+  // Links only to http(s) pages (sourceUrl), pictures only as data URLs: the page is a file the
+  // person opens in a browser, and a set can come from an imported file or the sync file.
+  const link = (t) => (t != null && sourceUrl(source, t) ? `<a class="t" href="${esc(sourceUrl(source, t))}">${fmtTime(t)}</a>` : t != null ? `<span class="t">${fmtTime(t)}</span>` : '');
+  const pageUrl = sourceUrl(source, null);
   const item = (c) => {
     const q = c.type === 'cloze' ? `<p class="q">${cloze(c.front, true)}</p>` : `<p class="q">${clean(c.front)}</p><div class="a">${clean(c.back)}</div>`;
     const extra = c.type === 'cloze' ? [c.back, c.extra].filter(Boolean).map(clean).join('<br>') : clean(c.extra);
     const vis = cardVisual(c);
     const fig = vis ? renderVisual(vis) : '';
-    const img = c.image ? `<img class="pic" src="${esc(c.image)}" alt="">` : '';
+    const img = isDataUrl(c.image, 'image') ? `<img class="pic" src="${esc(c.image)}" alt="">` : '';
     return `<li class="item">${link(c.t)}<div class="body">${q}${extra ? `<p class="x">${extra}</p>` : ''}${fig}${img}</div></li>`;
   };
   const sections = [...groups.entries()].map(([k, list]) => {
@@ -160,7 +163,7 @@ body.test .a.shown * { visibility: visible; }
 @media print { .controls { display: none; } main { padding: 0; } .item, dl.terms > div, .cd-fig { break-inside: avoid; } a { color: inherit; } }
 </style></head><body><main>
 <header><h1>${name}</h1>
-<div class="meta">${source?.url ? `<a href="${esc(source.url)}">${esc(source.title || source.url)}</a> · ` : ''}${cards.length} card${cards.length === 1 ? '' : 's'}</div>
+<div class="meta">${pageUrl ? `<a href="${esc(pageUrl)}">${esc(source.title || pageUrl)}</a> · ` : ''}${cards.length} card${cards.length === 1 ? '' : 's'}</div>
 <label class="controls"><input type="checkbox" id="test"> Test yourself: hide the answers, click one to show it</label></header>
 ${termsHtml}${sections}
 </main>

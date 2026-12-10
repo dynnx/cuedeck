@@ -7,7 +7,7 @@ import {
 } from '../settings/sections.js';
 import * as AnkiConnect from '../lib/anki-connect.js';
 import { ANKICONNECT_CODE } from '../lib/anki-connect.js';
-import { loadSettings, saveSettings, mergeSettings, DEFAULTS } from '../lib/settings.js';
+import { loadSettings, saveSettings, mergeSettings, DEFAULTS, withoutSecrets, importSettings } from '../lib/settings.js';
 import { listSets, getSet, putSet, clearAll, changeListeners } from '../lib/db.js';
 import { scheduleSync } from '../lib/sync.js';
 import { fillTemplate, cleanDeckName, stripHtml, uid } from '../lib/util.js';
@@ -372,33 +372,28 @@ function libraryPage() {
     const list = await listSets();
     const sets = [];
     for (const s of list) { const full = await getSet(s.id); if (full) sets.push(full); }
-    download(`cuedeck-backup-${stamp()}.json`, JSON.stringify({ app: 'CueDeck', kind: 'backup', version: chrome.runtime.getManifest().version, savedAt: new Date().toISOString(), settings, sets }), 'application/json');
-    toast(`Backup saved: ${sets.length} videos, ${sets.reduce((n, x) => n + (x.cards?.length || 0), 0)} cards.`);
+    // API keys and the GitHub token stay on this computer (lib/settings.js withoutSecrets).
+    download(`cuedeck-backup-${stamp()}.json`, JSON.stringify({ app: 'CueDeck', kind: 'backup', version: chrome.runtime.getManifest().version, savedAt: new Date().toISOString(), settings: withoutSecrets(settings), sets }), 'application/json');
+    toast(`Backup saved: ${sets.length} videos, ${sets.reduce((n, x) => n + (x.cards?.length || 0), 0)} cards. Keys are not in it.`);
   };
   const restoreBackup = () => pickFile('.json,application/json', async (data) => {
     if (data?.app !== 'CueDeck' || !Array.isArray(data.sets)) throw new Error('This isn\'t a CueDeck backup file.');
     if (!(await confirmDialog(`Restore ${data.sets.length} videos and the saved settings? Videos already in your library with the same id are replaced; others are kept.`, { ok: 'Restore' }))) return;
     for (const set of data.sets) if (Array.isArray(set?.cards)) await putSet({ ...set, id: set.id || uid(), key: set.key || 'import:' + uid() });
-    if (data.settings) { settings = mergeSettings(DEFAULTS, data.settings); await saveSettings(settings); applyTheme(); }
+    if (data.settings && typeof data.settings === 'object') { settings = importSettings(settings, data.settings); await saveSettings(settings); applyTheme(); }
     render();
     toast(`Restored ${data.sets.length} videos.`);
   });
   const exportSettings = () => {
-    const { providers, ...rest } = settings;
-    const stt = { ...rest.stt, openaiKey: '' }, anki = { ...rest.anki, key: '' };
-    download(`cuedeck-settings-${stamp()}.json`, JSON.stringify({ app: 'CueDeck', kind: 'settings', settings: { ...rest, stt, anki } }, null, 2), 'application/json');
+    const { providers, ...rest } = withoutSecrets(settings);
+    download(`cuedeck-settings-${stamp()}.json`, JSON.stringify({ app: 'CueDeck', kind: 'settings', settings: rest }, null, 2), 'application/json');
     toast('Settings exported, without keys.');
   };
-  const importSettings = () => pickFile('.json,application/json', async (data) => {
+  const importSettingsFile = () => pickFile('.json,application/json', async (data) => {
     const incoming = data?.app === 'CueDeck' && data.settings ? data.settings : data;
     if (!incoming || typeof incoming !== 'object' || !('gen' in incoming || 'anki' in incoming || 'design' in incoming)) throw new Error('This isn\'t a CueDeck settings file.');
-    // Keys that aren't in the file are kept.
-    const keepKeys = { providers: settings.providers, sttKey: settings.stt.openaiKey, ankiKey: settings.anki.key };
-    const next = mergeSettings(settings, incoming);
-    if (!incoming.providers) next.providers = keepKeys.providers;
-    if (!incoming.stt?.openaiKey) next.stt.openaiKey = keepKeys.sttKey;
-    if (!incoming.anki?.key) next.anki.key = keepKeys.ankiKey;
-    settings = next;
+    // Keys that aren't in the file are kept, unless the file sends them to another server.
+    settings = importSettings(settings, incoming);
     await saveSettings(settings);
     applyTheme();
     render();
@@ -432,7 +427,7 @@ function libraryPage() {
         h('div', { class: 'stat' }, nCards, h('span', {}, 'Cards')),
         h('div', { class: 'stat' }, nSent, h('span', {}, 'Sent to Anki')))),
       card(h('h3', { class: 'ch' }, 'Backup'),
-        h('p', { class: 'hint' }, 'One file with your settings (including keys) and your whole library, images and audio included. Keep it private.'),
+        h('p', { class: 'hint' }, 'One file with your settings and your whole library, images and audio included. API keys and the GitHub sign-in stay on this computer.'),
         h('div', { class: 'actions' },
           h('button', { class: 'btn primary', type: 'button', onclick: () => saveBackup().catch((e) => toast(errorText(e))) }, icon('download'), 'Save backup'),
           h('button', { class: 'btn', type: 'button', onclick: restoreBackup }, icon('upload'), 'Restore backup'))),
@@ -440,7 +435,7 @@ function libraryPage() {
         h('p', { class: 'hint' }, 'Just the settings, without API keys. Handy for sharing a setup.'),
         h('div', { class: 'actions' },
           h('button', { class: 'btn', type: 'button', onclick: exportSettings }, 'Export settings'),
-          h('button', { class: 'btn', type: 'button', onclick: importSettings }, 'Import settings'))),
+          h('button', { class: 'btn', type: 'button', onclick: importSettingsFile }, 'Import settings'))),
       card(
         h('div', { class: 'danger-row' }, h('div', {}, h('div', {}, 'Clear library'), h('div', { class: 'small muted' }, 'Deletes every saved video and its cards from CueDeck. Anki isn\'t affected.')),
           h('button', { class: 'btn danger', type: 'button', onclick: clearLibrary }, 'Clear library')),

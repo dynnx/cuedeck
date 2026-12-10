@@ -469,7 +469,9 @@ export class OpenAIProvider {
   }
   headers() {
     const h = { 'content-type': 'application/json' };
-    if (this.cfg.apiKey) h.authorization = `Bearer ${this.cfg.apiKey.trim()}`;
+    // Local servers (Ollama, LM Studio) have no key field: a key left from another service is
+    // never sent to whatever listens on that port.
+    if (this.cfg.apiKey && !OPENAI_PRESETS[this.cfg.preset]?.local) h.authorization = `Bearer ${this.cfg.apiKey.trim()}`;
     if (/openrouter\.ai/.test(this.base)) { h['X-Title'] = 'CueDeck'; }
     return h;
   }

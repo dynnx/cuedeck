@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CueDeckCore
 
 extension DynamicTypeSize {
     /// Body text at this size relative to the default (Large): card pages scale their fonts by it
@@ -77,14 +78,16 @@ struct CardWebView: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
+        // Only the card page itself loads: a <meta http-equiv="refresh"> in card text from the sync
+        // file must not replace it with another site (CardPage.navigation).
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            if action.navigationType == .linkActivated, let url = action.request.url {
-                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    await MainActor.run { UIApplication.shared.open(url) }
-                }
+            switch CardPage.navigation(to: action.request.url, linkActivated: action.navigationType == .linkActivated) {
+            case .load: return .allow
+            case .openOutside(let url):
+                await MainActor.run { UIApplication.shared.open(url) }
                 return .cancel
+            case .cancel: return .cancel
             }
-            return action.request.url?.scheme == "about" || action.navigationType == .other ? .allow : .cancel
         }
     }
 }

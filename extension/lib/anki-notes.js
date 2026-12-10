@@ -6,7 +6,7 @@
 // So every part works without JavaScript: hint and context are <details>, the script only
 // adds to them. The script is ES2017, runs once per render and is safe to run twice (the back
 // side includes the front through {{FrontSide}}).
-import { escapeHtml, fmtTime, hash, cleanTag, dataUrlMime, extForMime } from './util.js';
+import { escapeHtml, fmtTime, hash, cleanTag, dataUrlMime, extForMime, sanitizeHtml, isDataUrl } from './util.js';
 import { DEFAULTS } from './settings.js';
 import { renderVisual, cardVisual } from './visuals.js';
 
@@ -777,10 +777,13 @@ export const MODELS = buildModels(DEFAULTS.design);
 export const CSS = MODELS.basic.css;
 
 // ---------------------------------------------------------------- notes
+// Only http(s) links: a set's url can come from an imported file or the sync file, and a
+// javascript: link would run in Anki or in an exported page when clicked.
 export function sourceUrl(source, t) {
   if (!source?.url) return '';
-  if (source.videoId) return `https://www.youtube.com/watch?v=${source.videoId}${t != null ? `&t=${Math.floor(t)}s` : ''}`;
-  if (t == null) return source.url;
+  if (source.videoId) return `https://www.youtube.com/watch?v=${encodeURIComponent(source.videoId)}${t != null && isFinite(t) ? `&t=${Math.floor(t)}s` : ''}`;
+  if (!/^https?:\/\//i.test(String(source.url))) return '';
+  if (t == null || !isFinite(t)) return source.url;
   // Media fragments work for direct video files and many players; harmless elsewhere.
   return source.url.replace(/#.*$/, '') + `#t=${Math.floor(t)}`;
 }
@@ -806,6 +809,11 @@ export function clipValue(source, t) {
 // opts: { source, includeSource, includeMedia, baseTags[], design }
 export function cardToNote(card, opts = {}) {
   const { source, includeSource = true, includeMedia = true } = opts;
+  // Anki runs card JavaScript, and a card's text can come from an imported file or the sync file:
+  // only the allowed formatting goes into a field, and media only as real data URLs.
+  card = { ...card, front: sanitizeHtml(card.front || ''), back: sanitizeHtml(card.back || ''), hint: sanitizeHtml(card.hint || ''), extra: sanitizeHtml(card.extra || '') };
+  if (card.image && !isDataUrl(card.image, 'image')) delete card.image;
+  if (card.audio && !isDataUrl(card.audio, 'audio')) delete card.audio;
   const media = [];
   let mediaHtml = '';
   let frontPicture = '';

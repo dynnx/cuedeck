@@ -170,26 +170,35 @@ export function bytesToBase64(bytes) {
 // Whitelist sanitiser for card HTML (model output and pasted text end up inside Anki,
 // which runs card JavaScript, so only simple formatting survives).
 // Tables (for small comparisons) are allowed, but like every other tag they lose all attributes.
+// Every "<" that doesn't start a complete, allowed tag becomes "&lt;": a tag left open at the end
+// ("<img src=x onerror=…") would otherwise swallow whatever HTML is put after the field (a cloze
+// gap, a closing </p>) and come back to life with its attributes. The output is safe to join.
 const ALLOWED = new Set(['b', 'strong', 'i', 'em', 'u', 'code', 'br', 'sub', 'sup', 'span', 'div', 'p', 'ul', 'ol', 'li', 'a', 'img', 'mark', 's', 'small', 'pre',
   'table', 'thead', 'tbody', 'tr', 'th', 'td']);
 export function sanitizeHtml(html) {
   return String(html ?? '')
     .replace(/<(script|style|iframe|object|embed|svg|math|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/?([a-z][a-z0-9]*)\b([^>]*)>/gi, (m, tag, attrs) => {
+    .replace(/<\/?([a-z][a-z0-9]*)\b([^>]*)>|</gi, (m, tag, attrs) => {
+      if (!tag) return '&lt;';
       const t = tag.toLowerCase();
       if (!ALLOWED.has(t)) return '';
       if (m.startsWith('</')) return `</${t}>`;
       if (t === 'a') {
-        const href = /\bhref\s*=\s*"(https?:[^"]*)"/i.exec(attrs)?.[1];
+        const href = /\bhref\s*=\s*"(https?:[^"<>]*)"/i.exec(attrs)?.[1];
         return href ? `<a href="${href}">` : '<a>';
       }
       if (t === 'img') {
-        const src = /\bsrc\s*=\s*"((?:data:image\/[a-z+]+;base64,|cuedeck-)[^"]*)"/i.exec(attrs)?.[1];
+        const src = /\bsrc\s*=\s*"((?:data:image\/[a-z+]+;base64,|cuedeck-)[^"<>]*)"/i.exec(attrs)?.[1];
         return src ? `<img src="${src}">` : '';
       }
       return `<${t}>`;
     });
+}
+
+/** A data: URL of the given kind ('image' or 'audio') that can't break out of a quoted attribute. */
+export function isDataUrl(s, kind = 'image') {
+  return typeof s === 'string' && new RegExp(`^data:${kind}/[\\w.+-]+(?:;[\\w.+-]+(?:=[\\w.+-]+)?)*,[^"<>]*$`, 'i').test(s);
 }
 
 // The answer text(s) of a card: the cloze deletions for cloze cards, else the back.
