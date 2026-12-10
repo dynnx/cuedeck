@@ -41,9 +41,25 @@ public enum Cloze {
 }
 
 /// The HTML page for one side of a card. The web view shows it with JavaScript off, so a card
-/// can only be text, pictures and the pre-drawn diagram SVG.
+/// can only be text, pictures and the pre-drawn diagram SVG. Card text and the diagram come from
+/// the sync file (other devices write it) or on-device AI, so both go through CardHTML's
+/// allow-lists, and the page's CSP loads nothing from the network.
 public enum CardPage {
     public enum Side { case front, back }
+
+    /// What the card web view does with a navigation: a tapped http(s) link opens in Safari;
+    /// the page itself (about:blank from loadHTMLString) loads; anything else (a meta refresh,
+    /// a form, another scheme) is cancelled.
+    public enum Navigation: Equatable { case load, openOutside(URL), cancel }
+
+    public static func navigation(to url: URL?, linkActivated: Bool) -> Navigation {
+        let scheme = url?.scheme?.lowercased() ?? ""
+        if linkActivated {
+            if let url, scheme == "http" || scheme == "https" { return .openOutside(url) }
+            return .cancel
+        }
+        return scheme == "about" && url?.absoluteString.lowercased().hasPrefix("about:blank") == true ? .load : .cancel
+    }
 
     /// `hint`: show the hint on the front (the app has a Hint button; with the button off it always shows).
     /// `math`: turns the card's text fields into display HTML (the app passes `MathRenderer.transform`,
@@ -53,7 +69,9 @@ public enum CardPage {
     public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false,
                             math: ((String) -> String)? = nil, textScale: Double = 1) -> String {
         let c = sc.card
-        let m = math ?? { $0 }
+        let math = math ?? { $0 }
+        let m = { math(CardHTML.sanitize($0)) }
+        let clean = CardHTML.sanitize
         var body = ""
         let reversed = c.type == .reversed && sc.ord == 1
         let question: String
@@ -61,8 +79,8 @@ public enum CardPage {
         switch c.type {
         case .cloze:
             let n = sc.ord + 1
-            question = m(Cloze.render(c.front, n: n, reveal: false, spoken: true))
-            answer = m(Cloze.render(c.front, n: n, reveal: true))
+            question = math(Cloze.render(clean(c.front), n: n, reveal: false, spoken: true))
+            answer = math(Cloze.render(clean(c.front), n: n, reveal: true))
         case .basic, .reversed:
             question = m(reversed ? c.back : c.front)
             answer = m(reversed ? c.front : c.back)
@@ -90,7 +108,8 @@ public enum CardPage {
             if !c.extra.isEmpty { body += "<div class=\"extra\">\(m(c.extra))</div>" }
         }
         if side == .back {
-            if !c.diagram.isEmpty { body += "<div class=\"diagram\">\(c.diagram)</div>" }
+            let diagram = CardHTML.sanitizeDiagram(c.diagram)
+            if !diagram.isEmpty { body += "<div class=\"diagram\">\(diagram)</div>" }
             if let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"Picture\"></div>" }
             if design.context && !c.context.isEmpty {
                 body += "<blockquote class=\"context\"><div class=\"label\">From the video</div>\(esc(c.context))</blockquote>"
@@ -163,7 +182,7 @@ public enum CardPage {
         return """
         <!DOCTYPE html><html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
         <style>
         :root { color-scheme: light dark; --accent: \(accent); --text: #1d1d1f; --text2: #6e6e73; --line: rgba(0,0,0,.1); --soft: color-mix(in srgb, var(--accent) 12%, transparent); }
         @media (prefers-color-scheme: dark) { :root { --text: #f5f5f7; --text2: #a1a1a6; --line: rgba(255,255,255,.14); --soft: color-mix(in srgb, var(--accent) 22%, transparent); } }
