@@ -503,7 +503,14 @@ public enum QuizExport {
             .replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
 
+    /// A cell starting with = + - or @ runs as a formula when the file is opened in Excel, Numbers
+    /// or Google Sheets, and card text comes from the sync file and AI (a HYPERLINK or DDE call
+    /// would run too). A leading ' keeps it text, as in the extension (exporters.js csvCell).
+    /// Plain numbers ("-3", "+2.5") stay as they are.
     static func csvCell(_ s: String) -> String {
+        var s = s
+        if let c = s.first, "=+-@\t\r".contains(c),
+           s.range(of: #"^[+-]?\d[\d,]*(\.\d+)?%?$"#, options: .regularExpression) == nil { s = "'" + s }
         let needs = s.unicodeScalars.contains { $0 == "\"" || $0 == "," || $0 == "\r" || $0 == "\n" }
             || s.first?.isWhitespace == true || s.last?.isWhitespace == true
         return needs ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
