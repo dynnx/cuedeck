@@ -882,9 +882,13 @@ async function watchForCaptions() {
 setInterval(poll, 1000);
 
 // ---------- pending requests from context menu / keyboard ----------
+// Boot and the storage listener can both call this for the same request: the first to read it
+// claims it (before any other await), so it runs once.
+let pendingTaken = 0;
 async function handlePending() {
   const { pending } = await chrome.storage.session.get('pending');
-  if (!pending || Date.now() - pending.at > 60000) return;
+  if (!pending || Date.now() - pending.at > 60000 || pending.at === pendingTaken) return;
+  pendingTaken = pending.at;
   await chrome.storage.session.remove('pending');
   await app.detect();
   if (pending.type === 'selection' && pending.text) {
@@ -908,6 +912,7 @@ function waitFor(cond, ms) {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.pending?.newValue) handlePending();
 });
+app.handlePending = handlePending; // for the e2e suite
 
 // ---------- drop a PDF on the panel ----------
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
@@ -1084,6 +1089,18 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     if (fresh && app.set?.id === fresh.id) app.set = fresh;
   }
   toast(`${now.n} card${now.n === 1 ? '' : 's'} edited on your iPhone.`, { kind: 'ok' });
+  app.render();
+});
+
+// A card edited, deleted or put back on the study page (study/edit.js): the same change to the
+// set open here, so the panel shows it and never saves its older copy over it. Cards made since
+// (a run still going) are kept.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  const ch = area === 'local' && changes['study.edited']?.newValue;
+  if (!ch || !app.set || app.set.id !== ch.set) return;
+  const { applyChange } = await import('../study/edit.js');
+  app.set.cards = applyChange(app.set.cards, ch);
+  updateBadge();
   app.render();
 });
 

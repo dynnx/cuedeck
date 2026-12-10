@@ -221,7 +221,7 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   const decks = {};
   const rd = base?.decks || {}, ld = local.decks || {};
   for (const id of new Set([...Object.keys(rd), ...Object.keys(ld)])) {
-    const d = pickDeck(ld[id], rd[id]);
+    let d = pickDeck(ld[id], rd[id]);
     if (!d || (d.deleted && (d.updated || 0) < cutoff)) continue;
     decks[id] = d;
   }
