@@ -882,9 +882,13 @@ async function watchForCaptions() {
 setInterval(poll, 1000);
 
 // ---------- pending requests from context menu / keyboard ----------
+// Boot and the storage listener can both call this for the same request: the first to read it
+// claims it (before any other await), so it runs once.
+let pendingTaken = 0;
 async function handlePending() {
   const { pending } = await chrome.storage.session.get('pending');
-  if (!pending || Date.now() - pending.at > 60000) return;
+  if (!pending || Date.now() - pending.at > 60000 || pending.at === pendingTaken) return;
+  pendingTaken = pending.at;
   await chrome.storage.session.remove('pending');
   await app.detect();
   if (pending.type === 'selection' && pending.text) {
@@ -908,6 +912,7 @@ function waitFor(cond, ms) {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.pending?.newValue) handlePending();
 });
+app.handlePending = handlePending; // for the e2e suite
 
 // ---------- drop a PDF on the panel ----------
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');

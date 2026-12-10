@@ -663,6 +663,20 @@ try {
     const listed = await st.locator('.deck-name', { hasText: 'Cells, studied' }).count();
     check('T10 deleting the last card ends the session and drops the deck from the list', listed === 0 && (await ids()).length === 0 && (await panelIds()).length === 0, `listed ${listed}`);
     check('T11 study page: no console errors', errs.length === 0, errs.slice(0, 3).join(' | '));
+    // A request from the right-click menu, read by two callers at once (panel boot and the
+    // storage listener), is handled once.
+    const runs = await panel.evaluate(async () => {
+      const app = window.cuedeck;
+      let n = 0;
+      const real = app.cardsFromText;
+      app.cardsFromText = () => { n++; };
+      await chrome.storage.session.set({ pending: { type: 'selection', text: 'Ribosomes make proteins.', title: 'x', at: Date.now() } });
+      await Promise.all([app.handlePending(), app.handlePending(), app.handlePending()]);
+      await new Promise((r) => setTimeout(r, 500)); // the storage listener's call too
+      app.cardsFromText = real;
+      return { n, left: (await chrome.storage.session.get('pending')).pending || null };
+    });
+    check('T12 a right-click request is handled once, even when read twice at the same time', runs.n === 1 && !runs.left, JSON.stringify(runs));
     await st.close(); await page.close(); await panel.close();
   }
 
