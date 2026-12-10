@@ -10,6 +10,7 @@ struct DeckView: View {
     @State private var editing: CardEditTarget?
     @State private var deleting: CardEditTarget?
     @State private var exporting = false
+    @State private var renaming: Deck?
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -43,6 +44,10 @@ struct DeckView: View {
         }
         .navigationTitle(deck.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        // Tapping the title opens this menu.
+        .toolbarTitleMenu {
+            Button { renaming = deck } label: { Label("Rename", systemImage: "pencil") }
+        }
         .searchable(text: $search, prompt: "Search cards")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -52,6 +57,7 @@ struct DeckView: View {
             }
         }
         .sheet(isPresented: $exporting) { ExportView(deck: deck) }
+        .renameDeckSheet($renaming)
         .sheet(item: $preview) { c in CardPreview(card: c, deck: deck) }
         .sheet(item: $editing) { t in CardEditView(target: t) }
         .deleteCardDialog($deleting)

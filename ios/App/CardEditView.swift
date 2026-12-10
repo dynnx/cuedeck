@@ -118,3 +118,78 @@ extension View {
         modifier(DeleteCardDialog(target: target, deleted: deleted))
     }
 }
+
+// MARK: - Renaming a deck
+
+/// Rename a deck (deck list: long press or the VoiceOver action; deck screen: the title menu).
+/// A phone deck changes in place; a Chrome deck's new name shows here now and is sent through the
+/// gist, and Chrome saves it into the set on its next sync. Empty: back to the source's title.
+struct RenameDeckView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let deck: Deck
+    @State private var title: String
+    @FocusState private var focused: Bool
+
+    init(deck: Deck) {
+        self.deck = deck
+        _title = State(initialValue: deck.displayName)
+    }
+
+    private var cleaned: String { CardEdits.cleanTitle(title) }
+    private var sourceTitle: String { CardEdits.cleanTitle(deck.source.title) }
+    /// The name the deck will have: an empty field means the source's title.
+    private var newName: String { cleaned.isEmpty ? sourceTitle : cleaned }
+    private var canSave: Bool { !newName.isEmpty && newName != deck.displayName }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Deck name", text: $title, prompt: Text(sourceTitle.isEmpty ? "Deck name" : sourceTitle))
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { if canSave { save() } }
+                        .onChange(of: title) { _, new in
+                            // Names are kept to 200 characters (cleanTitle trims the rest on save).
+                            if new.count > CardEdits.maxTitle { title = String(new.prefix(CardEdits.maxTitle)) }
+                        }
+                        .accessibilityLabel("Deck name")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !sourceTitle.isEmpty && sourceTitle != deck.displayName {
+                            Text("Leave it empty to use “\(sourceTitle)”.")
+                        }
+                        if !deck.isPhoneDeck {
+                            Label("This deck comes from CueDeck in Chrome. The new name shows here now, and changes in Chrome on its next sync.",
+                                  systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Rename Deck")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.disabled(!canSave)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(cleaned != CardEdits.cleanTitle(deck.displayName))
+    }
+
+    private func save() {
+        model.renameDeck(deck.id, to: cleaned)
+        dismiss()
+    }
+}
+
+extension View {
+    /// The rename sheet for the deck in `deck`, shared by the deck list and the deck screen.
+    func renameDeckSheet(_ deck: Binding<Deck?>) -> some View {
+        sheet(item: deck) { RenameDeckView(deck: $0) }
+    }
+}

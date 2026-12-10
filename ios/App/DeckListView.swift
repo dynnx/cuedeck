@@ -14,6 +14,7 @@ struct DeckListView: View {
     @State private var loadingPhotos = false
     @State private var importInput: ImportInput?
     @State private var deleting: Deck?
+    @State private var renaming: Deck?
 
     var body: some View {
         NavigationStack {
@@ -34,6 +35,14 @@ struct DeckListView: View {
                                             .tint(.red)
                                     }
                                 }
+                                // Long press; Rename is also in VoiceOver's Actions rotor.
+                                .contextMenu {
+                                    Button { renaming = deck } label: { Label("Rename", systemImage: "pencil") }
+                                    if deck.isPhoneDeck {
+                                        Button(role: .destructive) { deleting = deck } label: { Label("Delete", systemImage: "trash") }
+                                    }
+                                }
+                                .accessibilityAction(named: "Rename") { renaming = deck }
                         }
                     } header: {
                         Text("Decks")
@@ -87,6 +96,7 @@ struct DeckListView: View {
                 }
             }
             .sheet(item: $importInput) { input in ImportView(input: input) }
+            .renameDeckSheet($renaming)
             .confirmationDialog(deleting.map { "Delete “\($0.displayName)”?" } ?? "", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { deck in
                 Button("Delete Deck", role: .destructive) { model.deletePhoneDeck(deck.id) }
