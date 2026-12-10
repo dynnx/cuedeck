@@ -71,7 +71,6 @@ struct LearnView: View {
     @ViewBuilder private func asking(_ q: Question) -> some View {
         let showBack = q.type == .recall && revealed || (outcome != nil && q.type != .recall)
         PracticeCard(item: q.item, deck: deck, back: showBack)
-            .id(q.item.id + (showBack ? "/b" : "/f") + "\(session.total)")
             .frame(maxHeight: .infinity)
         AnswerPanel {
             Text(caption(q)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -291,7 +290,6 @@ struct WriteView: View {
 
     @ViewBuilder private func asking(_ item: PracticeItem) -> some View {
         PracticeCard(item: item, deck: deck, back: outcome != nil && outcome?.grade?.result != .check)
-            .id(item.id + "/\(answered)" + (outcome == nil ? "f" : "b"))
             .frame(maxHeight: .infinity)
         AnswerPanel {
             if let o = outcome {

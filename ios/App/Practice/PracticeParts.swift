@@ -25,7 +25,7 @@ struct ChoiceButtons: View {
     var body: some View {
         VStack(spacing: 8) {
             ForEach(Array(options.enumerated()), id: \.offset) { i, text in
-                Button { pick(i) } label: {
+                Button { if picked == nil { pick(i) } } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(i + 1)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
                             .accessibilityHidden(true)
@@ -39,7 +39,6 @@ struct ChoiceButtons: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(picked != nil)
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [])
                 .accessibilityLabel(text)
                 .accessibilityValue(accessibilityValue(i))
@@ -92,14 +91,13 @@ struct TrueFalseButtons: View {
         let title = value ? "True" : "False"
         let isRight = picked != nil && value == truth
         let isWrongPick = picked == value && value != truth
-        return Button { pick(value) } label: {
+        return Button { if picked == nil { pick(value) } } label: {
             Label(title, systemImage: isRight ? "checkmark.circle.fill" : isWrongPick ? "xmark.circle.fill" : (value ? "checkmark" : "xmark"))
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.bordered)
         .tint(isRight ? .green : isWrongPick ? .red : .accentColor)
-        .disabled(picked != nil)
         .keyboardShortcut(KeyEquivalent(value ? "t" : "f"), modifiers: [])
         .accessibilityValue(isRight ? "Correct answer" : isWrongPick ? "Your answer, wrong" : "")
     }
@@ -137,8 +135,8 @@ struct TypedAnswerField: View {
     }
 }
 
-/// How a typed answer went, and what can be done about it: "I was right" after a wrong or almost
-/// answer (as Quizlet has), or the person's own verdict on a long answer the app can't grade.
+/// How a typed answer went, and what can be done about it: "I was right" after a wrong answer
+/// (as Quizlet has; an almost answer already counts), or the person's own verdict on a long answer the app can't grade.
 struct TypedFeedback: View {
     let grade: PracticeGrade?
     let typed: String

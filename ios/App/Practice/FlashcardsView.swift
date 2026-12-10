@@ -60,7 +60,6 @@ struct FlashcardsView: View {
 
     private func card(_ item: PracticeItem) -> some View {
         PracticeCard(item: item, deck: deck, back: back)
-            .id(item.id + (back ? "/b" : "/f"))
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if store.isStarred(deck.id, item.id) {

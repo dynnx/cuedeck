@@ -90,13 +90,18 @@ struct TestView: View {
             let picked: Bool? = { if case .truth(let b)? = responses[i] { return b }; return nil }()
             HStack(spacing: 10) {
                 ForEach([true, false], id: \.self) { b in
-                    Button { responses[i] = .truth(b) } label: {
-                        Text(b ? "True" : "False").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    Button { if !done { responses[i] = .truth(b) } } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: symbol(selected: picked == b, right: done ? b == q.truth : nil))
+                                .foregroundStyle(color(selected: picked == b, right: done ? b == q.truth : nil))
+                            Text(b ? "True" : "False").foregroundStyle(.primary)
+                        }
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .tint(tint(selected: picked == b, right: done ? b == q.truth : nil))
-                    .disabled(done)
                     .accessibilityAddTraits(picked == b ? .isSelected : [])
+                    .accessibilityValue(done && b == q.truth ? "Correct answer" : "")
                 }
             }
             .buttonStyle(.borderless)
@@ -104,7 +109,7 @@ struct TestView: View {
             Text(q.item.prompt).font(.body.weight(.semibold))
             let picked: Int? = { if case .choice(let c)? = responses[i] { return c }; return nil }()
             ForEach(Array(q.options.enumerated()), id: \.offset) { j, option in
-                Button { responses[i] = .choice(j) } label: {
+                Button { if !done { responses[i] = .choice(j) } } label: {
                     HStack {
                         Image(systemName: symbol(selected: picked == j, right: done ? j == q.correct : nil))
                             .foregroundStyle(color(selected: picked == j, right: done ? j == q.correct : nil))
@@ -112,7 +117,6 @@ struct TestView: View {
                         Text(option).foregroundStyle(.primary)
                     }
                 }
-                .disabled(done)
                 .accessibilityAddTraits(picked == j ? .isSelected : [])
                 .accessibilityValue(done && j == q.correct ? "Correct answer" : "")
             }
@@ -201,8 +205,8 @@ struct TestView: View {
     // MARK: Helpers
 
     private func tint(selected: Bool, right: Bool?) -> Color {
-        if let right { return right ? .green : (selected ? .red : .secondary) }
-        return selected ? .accentColor : .secondary
+        if let right { return right ? .green : (selected ? .red : .gray) }
+        return .accentColor
     }
 
     private func symbol(selected: Bool, right: Bool?) -> String {
