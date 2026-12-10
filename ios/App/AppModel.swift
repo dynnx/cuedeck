@@ -35,6 +35,10 @@ final class AppModel {
 
     private var undoStack: [(key: String, before: Review?, log: DayLog)] = []
     private var dirty = false
+    /// Bumped on every change made on the phone, so a sync knows whether anything changed while it ran.
+    private var changes = 0
+    /// A sync was asked for while one was running: run another when it ends.
+    private var syncAgain = false
     private let defaults = UserDefaults.standard
     private let dir: URL
 
@@ -114,8 +118,7 @@ final class AppModel {
         phoneDecks[id] = PhoneDecks.entry(id: id, title: title, cards: cards, updated: nowMs())
         savePhoneDecks()
         apply(doc)
-        dirty = true
-        saveProgress()
+        changed()
         Task { await sync() }
         return id
     }
@@ -127,8 +130,7 @@ final class AppModel {
         phoneDecks[id] = PhoneDecks.tombstone(id: id, updated: nowMs())
         savePhoneDecks()
         apply(doc)
-        dirty = true
-        saveProgress()
+        changed()
         Task { await sync() }
     }
 
@@ -180,9 +182,15 @@ final class AppModel {
 
     private func changedCards() {
         apply(doc)
-        dirty = true
-        saveProgress()
+        changed()
         Task { await sync() }
+    }
+
+    /// Something on the phone changed that the gist doesn't have yet.
+    private func changed() {
+        dirty = true
+        changes += 1
+        saveProgress()
     }
 
     func plan(_ subset: [Deck]) -> StudyQueue.Plan {
@@ -199,8 +207,7 @@ final class AppModel {
         if undoStack.count > 50 { undoStack.removeFirst() }
         reviews[card.id] = scheduler.answer(before, rating, now: now)
         log.record(card, before: before, now: now)
-        dirty = true
-        saveProgress()
+        changed()
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -214,8 +221,7 @@ final class AppModel {
             var fresh = Review(); fresh.updated = nowMs(); reviews[u.key] = fresh
         }
         log = u.log
-        dirty = true
-        saveProgress()
+        changed()
         return u.key
     }
 
@@ -249,44 +255,45 @@ final class AppModel {
     }
 
     func sync() async {
-        guard !syncing else { return }
+        guard !syncing else { syncAgain = true; return }
         guard let token = Keychain.token else { syncError = nil; return }
         // Testing: `-CueDeckNoSync YES` at launch keeps a simulator off the real gist.
         if defaults.bool(forKey: "CueDeckNoSync") { return }
         syncing = true
-        defer { syncing = false }
+        await syncOnce(token: token)
+        syncing = false
+        // A deck or card changed while that sync was out: send it now rather than at the next launch.
+        if syncAgain {
+            syncAgain = false
+            await sync()
+        }
+    }
+
+    private func syncOnce(token: String) async {
         do {
             let sentPhone = phoneDecks
             let sentEdits = pendingEdits
+            let startChanges = changes
             let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews,
                                                 phone: sentPhone, edits: sentEdits, now: nowMs())
             gistId = res.gistId
-            // Keep any deck made or changed while the sync was running. (Only those: a deck the
-            // merge dropped, such as one Chrome moved to its library, stays gone.)
-            var phone = res.phone
-            for (k, v) in phoneDecks where sentPhone[k] == nil || PhoneDecks.updated(v) > PhoneDecks.updated(sentPhone[k]!) {
-                if let m = phone[k], PhoneDecks.updated(m) >= PhoneDecks.updated(v) { continue }
-                phone[k] = v
-            }
-            phoneDecks = phone
+            // Anything changed while the request was out (answers, decks, edits) is kept.
+            phoneDecks = SyncReconcile.phone(result: res.phone, sent: sentPhone, current: phoneDecks)
             savePhoneDecks()
-            // Edits that reached the gist are no longer kept here; newer ones made meanwhile stay.
             if res.editsSent {
-                for (k, v) in sentEdits where pendingEdits[k].map({ CardEdits.updated($0) == CardEdits.updated(v) }) == true {
-                    pendingEdits[k] = nil
-                }
+                pendingEdits = SyncReconcile.pendingEdits(sent: sentEdits, current: pendingEdits, editsSent: true)
                 savePendingEdits()
             }
             if let doc = res.doc {
+                reviews = SyncReconcile.reviews(result: res.reviews, current: reviews)
                 apply(doc)
-                reviews = res.reviews
                 gistHasNoDecks = false
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }
             } else {
                 gistHasNoDecks = true
                 apply(doc)
             }
-            dirty = false
+            dirty = changes != startChanges
             lastSync = Date()
             syncError = nil
         } catch {

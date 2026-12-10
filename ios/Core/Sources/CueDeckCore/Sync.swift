@@ -123,6 +123,41 @@ public enum Merge {
     }
 }
 
+/// What the phone keeps after a sync that started from snapshots of its reviews, decks and edits:
+/// the sync's result, plus whatever changed on the phone while the request was out (an answer, a
+/// deck made, edited or deleted, a card edit). Nothing done during a sync may be lost.
+public enum SyncReconcile {
+    /// Per card the newer review wins, so an answer given while the sync ran stays.
+    public static func reviews(result: [String: Review], current: [String: Review]) -> [String: Review] {
+        Merge.reviews(result, current)
+    }
+
+    /// The merged phone decks, plus each deck made or changed on the phone during the sync (unless
+    /// the merge has a newer entry for it). A deck the merge dropped, such as one Chrome moved to
+    /// its library, stays gone.
+    public static func phone(result: [String: [String: Any]], sent: [String: [String: Any]],
+                             current: [String: [String: Any]]) -> [String: [String: Any]] {
+        var out = result
+        for (k, v) in current {
+            if let s = sent[k], PhoneDecks.updated(v) <= PhoneDecks.updated(s) { continue }
+            if let m = out[k], PhoneDecks.updated(m) >= PhoneDecks.updated(v) { continue }
+            out[k] = v
+        }
+        return out
+    }
+
+    /// Unsent card edits: those that reached the file are forgotten, ones made or changed while the
+    /// sync ran stay until the next one.
+    public static func pendingEdits(sent: [String: [String: Any]], current: [String: [String: Any]],
+                                    editsSent: Bool) -> [String: [String: Any]] {
+        guard editsSent else { return current }
+        return current.filter { k, v in
+            guard let s = sent[k] else { return true }
+            return CardEdits.updated(s) != CardEdits.updated(v)
+        }
+    }
+}
+
 public struct SyncResult: @unchecked Sendable {
     public var gistId: String?
     public var doc: SyncDoc?
