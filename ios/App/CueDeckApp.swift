@@ -4,6 +4,7 @@ import CueDeckCore
 @main
 struct CueDeckApp: App {
     @State private var model = AppModel()
+    @State private var practice = PracticeStore()
     @Environment(\.scenePhase) private var phase
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
 
@@ -11,6 +12,7 @@ struct CueDeckApp: App {
         WindowGroup {
             DeckListView()
                 .environment(model)
+                .environment(practice)
                 // "Open in CueDeck" from Files, Safari or Mail: the PDF arrives as a file URL.
                 .onOpenURL { url in
                     if url.isFileURL && url.pathExtension.lowercased() == "pdf" { model.openedPDF = url }

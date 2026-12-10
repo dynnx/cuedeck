@@ -421,6 +421,17 @@ public struct PracticeItem: Identifiable, Hashable, Sendable {
     public var flipped: Bool
     /// The study card, for showing the card's own HTML.
     public let studyCard: StudyCard
+
+    /// The card to draw for this item: the study card, or for an item asked the other way round a
+    /// basic card with its sides swapped (the answer side is the question).
+    public var displayCard: StudyCard {
+        guard flipped else { return studyCard }
+        let c = studyCard.card
+        let rev = c.type == .reversed && studyCard.ord == 1
+        let card = Card(id: c.id, type: .basic, front: rev ? c.front : c.back, back: rev ? c.back : c.front,
+                        extra: c.extra, context: c.context, t: c.t, tags: c.tags, diagram: c.diagram, image: c.image, page: c.page)
+        return StudyCard(card: card, ord: 0, deckId: studyCard.deckId)
+    }
 }
 
 public struct PracticeGrade: Hashable, Sendable {

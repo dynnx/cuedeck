@@ -40,6 +40,10 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(f.answer, "Capital of France?")
         XCTAssertTrue(f.flipped)
         XCTAssertEqual(Practice.flipped(byId("f|0")), byId("f|0"))
+        // Drawn with its sides swapped; a two-way card's second side flips back to the first.
+        XCTAssertEqual(f.displayCard.card.front, "Paris")
+        XCTAssertEqual(Practice.flipped(byId("e|1")).displayCard.card.front, "mitochondria")
+        XCTAssertEqual(byId("a|0").displayCard, byId("a|0").studyCard)
     }
 
     func testMultipleChoiceHasTheAnswerOnceAndNoRepeats() {
