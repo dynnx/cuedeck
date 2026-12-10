@@ -5,7 +5,7 @@ import CueDeckCore
 // FSRS reviews; what they keep (Learn mastery, stars, best scores) lives in PracticeStore.
 
 enum PracticeMode: String, CaseIterable, Identifiable {
-    case flashcards, learn, write, test, match, sprint
+    case flashcards, learn, write, test, match, sprint, lesson
     var id: String { rawValue }
 
     var title: String {
@@ -16,6 +16,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
         case .test: "Test"
         case .match: "Match"
         case .sprint: "Sprint"
+        case .lesson: "Lesson"
         }
     }
 
@@ -27,6 +28,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
         case .test: "checklist"
         case .match: "square.grid.3x3"
         case .sprint: "bolt"
+        case .lesson: "play.rectangle.on.rectangle"
         }
     }
 }
@@ -98,6 +100,10 @@ struct PracticeSection: View {
         case .test: return "A practice test, graded"
         case .match: return record.bestMatch.map { "Best " + PracticeFormat.time(ms: $0) } ?? "No best time yet"
         case .sprint: return record.bestSprint.map { "Best \($0.formatted())" } ?? "No best score yet"
+        case .lesson:
+            let cards = Set(items.map(\.cardId)).count
+            let ready = deck.cards.filter { LessonStore.shared.has($0) }.count
+            return ready > 0 ? "\(ready) of \(cards) lessons ready" : "A narrated lesson for each card"
         }
     }
 }
@@ -207,6 +213,7 @@ struct PracticeView: View {
         case .test: TestView(deck: deck, items: items, settings: s)
         case .match: MatchView(deck: deck, items: items)
         case .sprint: SprintView(deck: deck, items: items, pool: pool, settings: s)
+        case .lesson: LessonSequenceView(deck: deck, items: items)
         }
     }
 

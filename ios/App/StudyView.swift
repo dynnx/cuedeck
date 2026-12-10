@@ -19,6 +19,7 @@ struct StudyView: View {
     @State private var cardActions = false
     @State private var editing: CardEditTarget?
     @State private var deleting: CardEditTarget?
+    @State private var teaching: LessonTarget?
 
     private var decks: [Deck] {
         guard let ids = deckIds else { return model.decks }
@@ -91,6 +92,8 @@ struct StudyView: View {
                 }
             }
             .sheet(item: $editing, onDismiss: refreshCurrent) { t in CardEditView(target: t) }
+            // A lesson never changes the schedule: the card is still waiting for its rating.
+            .fullScreenCover(item: $teaching) { t in LessonSheet(target: t) }
             .deleteCardDialog($deleting) { t in
                 if current?.card.id == t.card.id { current = nil; advance() }
             }
@@ -105,15 +108,25 @@ struct StudyView: View {
             Group {
                 if revealed {
                     let p = model.scheduler.preview(model.review(for: card), now: nowMs())
-                    if typeSize.isAccessibilitySize {
-                        // Four buttons in a row don't fit large text: two rows of two.
-                        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                            GridRow { ratingButton(card, .again, p); ratingButton(card, .hard, p) }
-                            GridRow { ratingButton(card, .good, p); ratingButton(card, .easy, p) }
+                    VStack(spacing: 8) {
+                        Button { teaching = LessonTarget(card: card.card, deckId: card.deckId) } label: {
+                            Label("Teach Me", systemImage: "play.rectangle").font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 36)
                         }
-                    } else {
-                        HStack(spacing: 8) {
-                            ForEach(Rating.allCases) { r in ratingButton(card, r, p) }
+                        .buttonStyle(.bordered)
+                        .keyboardShortcut("t", modifiers: [])
+                        .accessibilityLabel("Teach me")
+                        .accessibilityHint("Plays a short narrated lesson about this card")
+                        if typeSize.isAccessibilitySize {
+                            // Four buttons in a row don't fit large text: two rows of two.
+                            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                                GridRow { ratingButton(card, .again, p); ratingButton(card, .hard, p) }
+                                GridRow { ratingButton(card, .good, p); ratingButton(card, .easy, p) }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                ForEach(Rating.allCases) { r in ratingButton(card, r, p) }
+                            }
                         }
                     }
                 } else {

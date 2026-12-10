@@ -202,6 +202,20 @@ struct TypedFeedback: View {
     }
 }
 
+/// "Teach me this" after a wrong answer: a short narrated lesson about the card (LessonSheet).
+struct TeachThisButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label("Teach Me This", systemImage: "play.rectangle").font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 40)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel("Teach me this")
+        .accessibilityHint("Plays a short narrated lesson about this card")
+    }
+}
+
 /// The bar at the bottom of a question: the answer area, then Continue once answered.
 struct ContinueButton: View {
     let action: () -> Void

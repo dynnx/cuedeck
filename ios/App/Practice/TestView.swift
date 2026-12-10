@@ -16,6 +16,7 @@ struct TestView: View {
     @State private var overrides: Set<Int> = []
     @State private var confirmSubmit = false
     @State private var submitted = 0
+    @State private var teaching: LessonTarget?
     @FocusState private var focus: Int?
 
     var body: some View {
@@ -28,6 +29,7 @@ struct TestView: View {
         }
         .onAppear { if test == nil { newTest() } }
         .sensoryFeedback(.success, trigger: submitted)
+        .fullScreenCover(item: $teaching) { t in LessonSheet(target: t) }
     }
 
     private func form(_ test: PracticeTest) -> some View {
@@ -165,6 +167,10 @@ struct TestView: View {
         }
         if done, q.kind == .tf || q.kind == .mc, graded?.results[i].right == 0 {
             Text("Answer: \(q.item.answer)").font(.subheadline).foregroundStyle(.secondary)
+        }
+        if done, q.kind != .match, let r = graded?.results[i], r.right < r.points {
+            TeachThisButton { teaching = LessonTarget(card: q.item.studyCard.card, deckId: deck.id) }
+                .buttonStyle(.borderless)
         }
     }
 
