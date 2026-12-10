@@ -312,6 +312,13 @@ test('rewriteCard "hint" returns the same card with a new hint; cardsFromText ad
     const [simpler] = await rewriteCard({ card: { ...card, hint: 'Three letters' }, how: 'simpler', settings: s });
     assert.equal(simpler.hint, 'Three letters');
     assert.equal(simpler.context, 'ctx');
+    // A picture question keeps its picture on the question side.
+    const pic = { ...card, front: 'In the diagram, what is the part labeled A?', back: 'The nucleus', t: null, page: 3, image: 'data:image/jpeg;base64,AAAA', imageSide: 'front' };
+    reply = { type: 'basic', front: 'What is part A in the diagram?', back: 'Nucleus', hint: '', extra: '', t: '3', tags: [] };
+    const [pictured] = await rewriteCard({ card: pic, how: 'simpler', settings: s });
+    assert.equal(pictured.image, pic.image);
+    assert.equal(pictured.imageSide, 'front');
+    assert.equal(pictured.page, 3);
     reply = { type: 'basic', front: 'What does chlorophyll absorb?', back: 'red and blue light', hint: 'Two colours', extra: '', t: '', tags: [] };
     const [fromText] = await cardsFromText({ text: 'Plants are green. Chlorophyll absorbs red and blue light. It reflects green.', settings: s });
     assert.equal(fromText.context, 'Chlorophyll absorbs red and blue light.');

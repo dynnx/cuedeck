@@ -799,6 +799,8 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
       let hint = c.hint;
       if (!hint && card.hint && out.length === 1 && !hintRevealsAnswer(card.hint, cardAnswers(c.type, c.front, c.back))) hint = card.hint;
       const keep = { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+      // A picture the question needs stays with the question.
+      if (card.image && card.imageSide && c.type !== 'cloze') keep.imageSide = card.imageSide;
       if (doc) keep.page = card.page; else delete keep.page;
       if (!keep.visual && card.visual && out.length === 1) keep.visual = card.visual;
       return keep;
