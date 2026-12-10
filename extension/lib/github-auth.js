@@ -48,7 +48,7 @@ async function post(fetchFn, url, params, signal) {
   }
   let body = null;
   try { body = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok && !body?.error) throw new AuthError(`GitHub answered ${res.status}. Try again in a minute.`, 'github');
+  if (!res.ok && !body?.error) throw Object.assign(new AuthError(`GitHub answered ${res.status}. Try again in a minute.`, 'github'), { status: res.status });
   return body || {};
 }
 
@@ -79,6 +79,7 @@ export async function requestDeviceCode({ clientId, scope = SCOPE, fetch: fetchF
  *   slow_down              GitHub wants a longer interval: use the one it sends, or add 5 s
  *   expired_token          AuthError code 'expired'
  *   access_denied          AuthError code 'denied'
+ * A network error or a 5xx answer keeps polling, 5 s slower each time.
  * Stops with code 'expired' once expiresIn has passed, and with 'cancelled' when signal aborts.
  */
 export async function pollForToken({
@@ -92,7 +93,15 @@ export async function pollForToken({
     if (signal?.aborted) throw new AuthError('Sign-in cancelled.', 'cancelled');
     if (now() > deadline) throw new AuthError('The code expired. Start again for a new one.', 'expired');
     onPoll?.();
-    const b = await post(fetchFn, ACCESS_TOKEN_URL, { client_id: clientId, device_code: deviceCode, grant_type: GRANT_TYPE }, signal);
+    let b;
+    try {
+      b = await post(fetchFn, ACCESS_TOKEN_URL, { client_id: clientId, device_code: deviceCode, grant_type: GRANT_TYPE }, signal);
+    } catch (e) {
+      // The person may be approving on their phone while the laptop's Wi-Fi drops, or GitHub
+      // hiccups: keep polling (5 s slower each time) until the code expires.
+      if (e.code === 'network' || (e.code === 'github' && e.status >= 500)) { wait += 5000; continue; }
+      throw e;
+    }
     if (b.access_token) return b.access_token;
     switch (b.error) {
       case 'authorization_pending': break;
