@@ -98,7 +98,7 @@ public struct GitHubDeviceFlow: Sendable {
 
     /// Polls with the returned interval until there is a token. `slow_down` adds 5 s (or takes
     /// GitHub's new interval); expiry and denial throw. `sleep` is injectable for tests.
-    public func waitForToken(_ code: DeviceCode, now: @Sendable () -> Date = Date.init,
+    public func waitForToken(_ code: DeviceCode, now: @Sendable () -> Date = { Date() },
                              sleep: @Sendable (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
         async throws -> String {
         var interval = code.interval
