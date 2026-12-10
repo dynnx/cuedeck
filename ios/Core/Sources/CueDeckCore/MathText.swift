@@ -10,11 +10,36 @@ public enum MathText {
 
     /// Plain-text math such as `x^4`, `x^(-1/2)`, `x²`, `4√x`, `sqrt(x)` or `(x² + 2x - 1)` becomes
     /// `\( … \)`. Only runs that parse as an expression and contain a power or a root change, so
-    /// prose, times (12:05), URLs, code and existing LaTeX stay as they are. Idempotent.
-    public static func tidy(_ html: String) -> String {
+    /// prose, times (12:05), URLs, code and existing LaTeX stay as they are. Single-dollar TeX
+    /// (`$x^2$`) becomes `\( … \)` as well (`singleDollars`). Idempotent.
+    public static func tidy(_ html: String) -> String { tidy(html, plainText: true) }
+
+    /// `$ … $` that clearly is TeX becomes `\( … \)`, exactly as tidyMath in extension/lib/math.js
+    /// does: no space just inside either dollar, no line break, no digit or dollar after the
+    /// closing one (but see `dollarsInText`), and a `\ ^ _ { }` inside, so prices ("$5 and $10"),
+    /// `\$`, `$$ … $$`, code and tags stay. An escaped `&lt;` inside is fine (`$x^2&lt;4$`).
+    /// Nothing else changes. The cases both sides pass: Tests/CueDeckCoreTests/Fixtures/single-dollar.json.
+    public static func singleDollars(_ html: String) -> String { tidy(html, plainText: false) }
+
+    static func tidy(_ html: String, plainText: Bool) -> String {
         var out = ""
         for (isText, chunk) in textChunks(html) {
-            out += isText ? tidyText(chunk) : chunk
+            guard isText else {
+                // A protected `$ … $` (protectedRe) is TeX: give it the delimiters Anki and the renderer read.
+                let ns = chunk as NSString
+                out += ns.hasPrefix("$") && !ns.hasPrefix("$$")
+                    ? "\\(" + ns.substring(with: NSRange(location: 1, length: ns.length - 2)) + "\\)" : chunk
+                continue
+            }
+            let t = dollarsInText(chunk)
+            if !plainText {
+                out += t
+            } else if (t as NSString).contains("\\(") {
+                // Split again so the new \( … \) stays out of the plain-text pass.
+                for (isText, part) in textChunks(t) { out += isText ? tidyText(part) : part }
+            } else {
+                out += tidyText(t)
+            }
         }
         return out
     }
@@ -34,9 +59,47 @@ public enum MathText {
         return parts
     }
 
-    static let protectedRe = try! NSRegularExpression(pattern:
-        #"<(code|pre|svg|math|script|style)\b[\s\S]*?</\1\s*>|<[^>]*>|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|&[#\w]+;|(?:https?://|www\.)[^\s<]+"#,
-        options: [.caseInsensitive])
+    /// What JavaScript's `\s` matches (NSRegularExpression's differs at U+0085 and U+FEFF), for
+    /// use inside a character class.
+    static let jsSpace = #"\t\n\x{0B}\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}"#
+
+    static let protectedRe = try! NSRegularExpression(pattern: [
+        #"<(code|pre|svg|math|script|style)\b[\s\S]*?</\1\s*>"#, // whole code/pre/svg/math elements
+        #"<[^>]*>"#, // any other tag
+        #"\\\([\s\S]*?\\\)"#, // \( … \)
+        #"\\\[[\s\S]*?\\\]"#, // \[ … \]
+        #"\$\$[\s\S]*?\$\$"#, // $$ … $$
+        // $ … $ that clearly is TeX (tidy makes it \( … \)), kept whole even with an &lt; inside.
+        #"(?<![$\\])\$(?=[^$\n<]{0,199}?[\\^_{}])[^"# + jsSpace + #"$<][^$\n<]{0,199}?(?<=[^"# + jsSpace + #"\\])\$(?![$0-9])"#,
+        #"&[#\w]+;"#, // entities
+        #"(?:https?://|www\.)[^\s<]+"#, // URLs
+    ].joined(separator: "|"), options: [.caseInsensitive])
+
+    /// `$ … $` left in plain text (the closing dollar before a digit, or a bare "<" inside) whose
+    /// inside is TeX with no space at either end: `\( … \)` (tidyText in extension/lib/math.js).
+    static func dollarsInText(_ s: String) -> String {
+        guard (s as NSString).contains("$"), s.range(of: "[a-zA-Z0-9√∫π]", options: .regularExpression) != nil else { return s }
+        let ns = s as NSString
+        var out = ""
+        var last = 0
+        for m in looseDollarRe.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            let body = ns.substring(with: m.range(at: 2))
+            let b = body as NSString
+            guard body.range(of: #"[\\^_{}]"#, options: .regularExpression) != nil,
+                  !isJSSpace(b.character(at: 0)), !isJSSpace(b.character(at: b.length - 1)) else { continue }
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            out += ns.substring(with: m.range(at: 1)) + "\\(" + body + "\\)"
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    static let looseDollarRe = try! NSRegularExpression(pattern: #"(^|[^$\\])\$([^$\n]{1,200}?)\$(?!\$)"#)
+
+    static func isJSSpace(_ c: unichar) -> Bool {
+        (0x09...0x0D).contains(c) || c == 0x20 || c == 0xA0 || c == 0x1680 || (0x2000...0x200A).contains(c)
+            || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+    }
 
     static func tidyText(_ s: String) -> String {
         let chars = Array(s)
@@ -44,13 +107,15 @@ public enum MathText {
         var i = 0
         while i < chars.count {
             let prev: Character? = i > 0 ? chars[i - 1] : nil
-            let boundary = prev.map { !($0.isLetter || $0.isNumber || "_^√.-−/\\".contains($0)) } ?? true
+            // Not next to LaTeX written without delimiters ("\$x^2$", "{x^2}"), as tidyMath does.
+            let boundary = prev.map { !($0.isLetter || $0.isNumber || "_^√.-−/\\{}$".contains($0)) } ?? true
             if boundary, startsExpr(chars[i]) {
                 var p = Parser(chars: chars, i: i)
                 if let tex = p.expr(top: true), p.signal, p.atEnd {
                     // Keep the spaces that ended the run outside the math.
                     var end = p.i
                     while end > i && chars[end - 1] == " " { end -= 1 }
+                    if end < chars.count, "\\{}_$".contains(chars[end]) { out.append(chars[i]); i += 1; continue }
                     out += "\\(" + tex.trimmingCharacters(in: .whitespaces) + "\\)"
                     out += String(chars[end..<p.i])
                     i = p.i

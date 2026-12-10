@@ -397,6 +397,51 @@ final class MathTests: XCTestCase {
         XCTAssertEqual(r.transform("<code>\\(x\\)</code>"), "<code>\\(x\\)</code>")
     }
 
+    /// The cases extension/lib/math.js tidyMath passes too (tests/math-dollar.test.js): "$x^2$"
+    /// becomes \( \) on both, prices and "\$" stay. No plain-text math outside the dollars there.
+    func testSharedSingleDollarCases() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "single-dollar", withExtension: "json", subdirectory: "Fixtures"))
+        let cases = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: String]])
+        XCTAssertGreaterThanOrEqual(cases.count, 30)
+        let r = try XCTUnwrap(Self.renderer)
+        for c in cases {
+            let input = try XCTUnwrap(c["input"]), output = try XCTUnwrap(c["output"])
+            XCTAssertEqual(MathText.tidy(input), output, input)
+            XCTAssertEqual(MathText.singleDollars(input), output, input)
+            XCTAssertEqual(MathText.tidy(output), output, "idempotent: \(input)")
+            // What changed is drawn (the noted cases are tidyMath's own quirks, kept equal only).
+            if input != output && c["note"] == nil { XCTAssertTrue(r.transform(input).contains("<math"), input) }
+        }
+    }
+
+    func testSingleDollarMathOnTheCardPageAndInExports() throws {
+        let r = try XCTUnwrap(Self.renderer)
+        let drawn = r.transform(CardHTML.sanitize("Solve $x^2<4$ now"))
+        XCTAssertTrue(drawn.hasPrefix("Solve <math"), drawn)
+        XCTAssertTrue(drawn.contains("<mo>&lt;</mo><mn>4</mn>"), drawn)
+        XCTAssertTrue(drawn.hasSuffix("</math> now"), drawn)
+        XCTAssertEqual(r.transform("Costs $5 and $10"), "Costs $5 and $10")
+        XCTAssertEqual(r.transform("\\$x^2$ stays"), "\\$x^2$ stays")
+        let card = Card(id: "d", type: .basic, front: "Solve $x^2<4$ for $5", back: "$\\frac{a}{b}$")
+        let sc = StudyCard(card: card, ord: 0, deckId: "d")
+        let back = CardPage.html(sc, side: .back, deck: nil, design: Design(), math: r.transform)
+        XCTAssertFalse(back.contains("$x^2"), back)
+        XCTAssertTrue(back.contains("<mfrac>"), back)
+        XCTAssertTrue(back.contains("</math> for $5"), back)
+        let cloze = Card(id: "c", type: .cloze, front: "{{c1::$x^2$}} is the area")
+        let answer = CardPage.html(StudyCard(card: cloze, ord: 0, deckId: "d"), side: .back, deck: nil, design: Design(), math: r.transform)
+        XCTAssertTrue(answer.contains("<math"), answer)
+        // Anki's text import keeps the card text as written, as Chrome's exports do (extension/lib/anki-notes.js).
+        XCTAssertTrue(QuizExport.anki([card], deckName: "D").contains("Solve $x^2&lt;4$ for $5\t$\\frac{a}{b}$"))
+        // Quiz text reads the math, as plainText in extension/lib/quiz.js.
+        XCTAssertEqual(QuizItems.plain(CardHTML.sanitize("Solve $x^2<4$ for $5")), "Solve x²<4 for $5")
+        XCTAssertEqual(QuizItems.plain("$\\frac{a}{b}$"), "a/b")
+        // Cards from the on-device model are stored with \\( \\), as Chrome's generator stores them.
+        let made = try XCTUnwrap(CardCleanup.tidy(DraftCard(type: .basic, front: "What is $\\frac{d}{dx} x^n$?", back: "$n x^{n-1}$, not $5")))
+        XCTAssertEqual(made.front, "What is \\(\\frac{d}{dx} x^n\\)?")
+        XCTAssertEqual(made.back, "\\(n x^{n-1}\\), not $5")
+    }
+
     func testCardPageUsesMath() throws {
         let r = try XCTUnwrap(Self.renderer)
         let c = Card(id: "m", type: .basic, front: "Derivative of \\(x^4\\)?", back: "\\(4x^3\\)",

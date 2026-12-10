@@ -1,0 +1,137 @@
+[
+ {
+  "input": "Use $x^2$ here",
+  "output": "Use \\(x^2\\) here"
+ },
+ {
+  "input": "Solve $x^2&lt;4$ now",
+  "output": "Solve \\(x^2&lt;4\\) now"
+ },
+ {
+  "input": "$\\frac{a}{b}&lt;1$",
+  "output": "\\(\\frac{a}{b}&lt;1\\)"
+ },
+ {
+  "input": "$x^2&gt;0$ for all $x\\ne 0$",
+  "output": "\\(x^2&gt;0\\) for all \\(x\\ne 0\\)"
+ },
+ {
+  "input": "Solve $x^2&lt;4$: the answer is $-2&lt;x&lt;2$.",
+  "output": "Solve \\(x^2&lt;4\\): the answer is $-2&lt;x&lt;2$."
+ },
+ {
+  "input": "$\\sqrt{2}$ is irrational and $e^{i\\pi}+1=0$",
+  "output": "\\(\\sqrt{2}\\) is irrational and \\(e^{i\\pi}+1=0\\)"
+ },
+ {
+  "input": "<b>$x^2$</b> and <i>$y_1$</i>",
+  "output": "<b>\\(x^2\\)</b> and <i>\\(y_1\\)</i>"
+ },
+ {
+  "input": "{{c1::$x^2$}} is the area",
+  "output": "{{c1::\\(x^2\\)}} is the area"
+ },
+ {
+  "input": "Write $z_{ij}$, then $y^2$.",
+  "output": "Write \\(z_{ij}\\), then \\(y^2\\)."
+ },
+ {
+  "input": "f is $f(x)=x^2$; yes",
+  "output": "f is \\(f(x)=x^2\\); yes"
+ },
+ {
+  "input": "Line one $x^2$<br>line two $y_2$",
+  "output": "Line one \\(x^2\\)<br>line two \\(y_2\\)"
+ },
+ {
+  "input": "It costs $4, or $x^2$ in general",
+  "output": "It costs $4, or \\(x^2\\) in general"
+ },
+ {
+  "input": "$5 and $10 for $x_1$",
+  "output": "$5 and $10 for \\(x_1\\)"
+ },
+ {
+  "input": "$$a$$$x^2$",
+  "output": "$$a$$\\(x^2\\)"
+ },
+ {
+  "input": "Costs $5 and $10",
+  "output": "Costs $5 and $10"
+ },
+ {
+  "input": "It costs $5 or $10.",
+  "output": "It costs $5 or $10."
+ },
+ {
+  "input": "Costs $5 and <b>more</b>, $10 for two",
+  "output": "Costs $5 and <b>more</b>, $10 for two"
+ },
+ {
+  "input": "$3^2 is not math and $9 is cheap",
+  "output": "$3^2 is not math and $9 is cheap"
+ },
+ {
+  "input": "\\$x^2$ stays",
+  "output": "\\$x^2$ stays"
+ },
+ {
+  "input": "Escaped \\$x^2\\$ too",
+  "output": "Escaped \\$x^2\\$ too"
+ },
+ {
+  "input": "$$x^2$$ and $$a_1$$",
+  "output": "$$x^2$$ and $$a_1$$"
+ },
+ {
+  "input": "$$0&lt;x&lt;1$$ and $$|x|&lt;\\epsilon$$",
+  "output": "$$0&lt;x&lt;1$$ and $$|x|&lt;\\epsilon$$"
+ },
+ {
+  "input": "$x^2 $ and $ y^2$",
+  "output": "$x^2 $ and $ y^2$"
+ },
+ {
+  "input": "$x$ alone, $a&lt;b&gt;c$ too",
+  "output": "$x$ alone, $a&lt;b&gt;c$ too"
+ },
+ {
+  "input": "$x^2\nx$",
+  "output": "$x^2\nx$"
+ },
+ {
+  "input": "<code>$x^2$</code> and <pre>$a_1$</pre>",
+  "output": "<code>$x^2$</code> and <pre>$a_1$</pre>"
+ },
+ {
+  "input": "a $x^2$$y^2$ b",
+  "output": "a $x^2$$y^2$ b"
+ },
+ {
+  "input": "$x^2$$",
+  "output": "$x^2$$"
+ },
+ {
+  "input": "$\\$",
+  "output": "$\\$"
+ },
+ {
+  "input": "See https://example.com/$x^2$ now",
+  "output": "See https://example.com/$x^2$ now"
+ },
+ {
+  "input": "$x^2$5",
+  "output": "\\(x^2\\)5",
+  "note": "As tidyMath does today; Pandoc would read it differently."
+ },
+ {
+  "input": "$a\\$ b",
+  "output": "\\(a\\\\) b",
+  "note": "As tidyMath does today; Pandoc would read it differently."
+ },
+ {
+  "input": "$a<b^2$ before any sanitizing",
+  "output": "\\(a<b^2\\) before any sanitizing",
+  "note": "As tidyMath does today; Pandoc would read it differently."
+ }
+]

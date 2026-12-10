@@ -139,9 +139,11 @@ public enum QuizItems {
 
     // MARK: Plain text
 
-    /// Card HTML with \( \), \[ \] or $$ $$ math → one line of plain text with Unicode math.
+    /// Card HTML with \( \), \[ \], $$ $$ or $ $ math → one line of plain text with Unicode math.
     public static func plain(_ html: String) -> String {
         let re = try! NSRegularExpression(pattern: #"\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$"#)
+        // "$x^2$" reads as math, "$5" as money (plainText in extension/lib/quiz.js tidies first too).
+        let html = MathText.singleDollars(html)
         let ns = html as NSString
         var out = ""
         var last = 0

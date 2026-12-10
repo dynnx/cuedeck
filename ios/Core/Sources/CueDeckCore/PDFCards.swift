@@ -330,6 +330,9 @@ public enum CardCleanup {
         // it renders as math; a cloze ending in a brace ("{{c1::x^{n-1}}}") gets the space Anki needs.
         c.front = SpokenMath.symbols(c.front).replacingOccurrences(of: "}}}", with: "} }}")
         c.back = SpokenMath.symbols(c.back); c.extra = SpokenMath.symbols(c.extra); c.hint = SpokenMath.symbols(c.hint)
+        // "$x^2$" from the model becomes \( \), as Chrome stores it (tidyMath), so Anki draws it too.
+        c.front = MathText.singleDollars(c.front); c.back = MathText.singleDollars(c.back)
+        c.extra = MathText.singleDollars(c.extra); c.hint = MathText.singleDollars(c.hint)
         c.tags = Array(c.tags.map { $0.lowercased().replacingOccurrences(of: " ", with: "-") }.filter { !$0.isEmpty && $0.count <= 30 }.prefix(3))
         guard !c.front.isEmpty else { return nil }
         let lowered = CardPage.plain(c.front + " " + c.back).lowercased()
