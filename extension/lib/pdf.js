@@ -108,9 +108,12 @@ export async function readPdf(data, { onProgress, signal, fileName = '' } = {}) 
 
 /**
  * Draws pages `ns` of a PDF, one at a time, and hands each canvas to `each(n, canvas)` (awaited;
- * the canvas is freed after). The long side is about `maxSide` pixels.
+ * the canvas is freed after). The long side is about `maxSide` pixels. A page that can't be
+ * drawn is skipped (as in readPdf, one broken page doesn't stop the rest); cancelling throws
+ * an AbortError, not whatever pdf.js says when its worker is stopped.
  */
 export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each } = {}) {
+  if (signal?.aborted) throw abortErr();
   const pdfjs = await loadPdfjs();
   const bytes = new Uint8Array(data instanceof ArrayBuffer ? data.slice(0) : data);
   const inBrowser = !!globalThis.chrome?.runtime?.getURL;
@@ -121,20 +124,29 @@ export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each } 
     const doc = await task.promise;
     for (const n of ns) {
       if (signal?.aborted) throw abortErr();
-      const page = await doc.getPage(n);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(4, maxSide / Math.max(base.width, base.height, 1)) });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport, background: 'white' }).promise;
-      page.cleanup();
+      let canvas = null;
+      try {
+        const page = await doc.getPage(n);
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(4, maxSide / Math.max(base.width, base.height, 1)) });
+        canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport, background: 'white' }).promise;
+        page.cleanup();
+      } catch {
+        if (signal?.aborted) throw abortErr();
+        if (canvas) canvas.width = canvas.height = 0;
+        continue;
+      }
       await each(n, canvas);
       canvas.width = canvas.height = 0;
     }
+  } catch (e) {
+    throw signal?.aborted ? abortErr() : e;
   } finally {
     signal?.removeEventListener?.('abort', stop);
     task.destroy().catch(() => {});
