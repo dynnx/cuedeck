@@ -48,7 +48,8 @@ export function escapeHtml(s) {
 
 export function stripHtml(s) {
   // Line breaks and the ends of cells, items and blocks become spaces so words don't run together.
-  return decodeEntities(String(s ?? '').replace(/<br\s*\/?>|<\/(?:td|th|li|tr|p|div)>/gi, ' ').replace(/<[^>]*>/g, ''))
+  // Sanitized first, so a "<" in text ("a<b and c>d", "\(a<b\)") is kept, not read as a tag.
+  return decodeEntities(sanitizeHtml(s).replace(/<br\s*\/?>|<\/(?:td|th|li|tr|p|div)>/gi, ' ').replace(/<[^>]*>/g, ''))
     .replace(/ {2,}/g, ' ').trim();
 }
 
@@ -170,30 +171,104 @@ export function bytesToBase64(bytes) {
 // Whitelist sanitiser for card HTML (model output and pasted text end up inside Anki,
 // which runs card JavaScript, so only simple formatting survives).
 // Tables (for small comparisons) are allowed, but like every other tag they lose all attributes.
-// Every "<" that doesn't start a complete, allowed tag becomes "&lt;": a tag left open at the end
-// ("<img src=x onerror=…") would otherwise swallow whatever HTML is put after the field (a cloze
-// gap, a closing </p>) and come back to life with its attributes. The output is safe to join.
+// Every "<" and ">" that isn't part of a tag kept becomes "&lt;" / "&gt;": a tag left open at the
+// end ("<img src=x onerror=…") would otherwise swallow whatever HTML is put after the field (a
+// cloze gap, a closing </p>) and come back to life with its attributes. The output is safe to join.
+//
+// Math cards are full of "<": "\(a<b\) … x>y", "$$0<x<1$$", "a<b and c>d". So:
+// - Inside LaTeX (\( \), \[ \], $$ $$, and $ $ as Pandoc reads it) a "<" is never a tag, except the
+//   line break an editor puts there (<br>, <div>).
+// - Elsewhere a tag is one only in its exact shape: a known HTML name, then only name=value
+//   attributes, then ">" or "/>". "<b and c>" or "<y>" is text. Allowed tags keep no attributes
+//   (a link its http(s) href, a picture its data-URL src); other HTML is dropped, its text kept.
+// The iPhone has the same rules (ios/Core/Sources/CueDeckCore/CardHTML.swift sanitize); the cases
+// both must pass are in ios/Core/Tests/CueDeckCoreTests/Fixtures/card-text.json.
 const ALLOWED = new Set(['b', 'strong', 'i', 'em', 'u', 'code', 'br', 'sub', 'sup', 'span', 'div', 'p', 'ul', 'ol', 'li', 'a', 'img', 'mark', 's', 'small', 'pre',
   'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+// Other HTML element names: the tag goes, its text stays. (No one-letter names: "p<q>r" is text.)
+const DROPPED = new Set(('html head body title meta link base style script noscript template iframe frame frameset object embed param applet ' +
+  'svg math canvas video audio source track picture image form input button select option optgroup textarea label fieldset legend ' +
+  'datalist output progress meter details summary dialog menu nav header footer main section article aside address hgroup search ' +
+  'h1 h2 h3 h4 h5 h6 hr blockquote figure figcaption dl dt dd abbr cite dfn kbd samp var time data ruby rt rp bdi bdo wbr ins del ' +
+  'caption colgroup col tfoot area map center font big strike tt marquee blink xmp listing plaintext foreignobject slot portal ' +
+  'nobr noembed noframes basefont bgsound keygen spacer acronym').split(' '));
+const DROP_WHOLE = /<(script|style|iframe|object|embed|svg|math|template|noscript)\b[\s\S]*?<\/\1\s*>/gi;
+const COMMENT = /<!--[\s\S]*?-->/g;
+const TAG_AT = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:(?:\s+|(?<=["']))[^\s"'<>/=]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))*)\s*\/?>/y;
+const MATH_BREAK_AT = /<br\s*\/?>|<\/?div>/iy;
+const HREF = /\bhref\s*=\s*"(https?:[^"<>]*)"/i;
+const SRC = /\bsrc\s*=\s*"((?:data:image\/[a-z+]+;base64,|cuedeck-)[^"<>]*)"/i;
+const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v' || c === '\u00a0';
+const isDigit = (c) => c >= '0' && c <= '9';
+
+/**
+ * Where LaTeX math ends when it starts at s[i], or -1: \( … \), \[ … \], $$ … $$, or $ … $ with no
+ * space inside either dollar, no digit after the closing one and no line break ("$5 and $10" is
+ * money). Shared by sanitizeHtml and the Markdown export.
+ */
+export function mathEnd(s, i) {
+  if (s[i] === '\\' && (s[i + 1] === '(' || s[i + 1] === '[')) {
+    const j = s.indexOf(s[i + 1] === '(' ? '\\)' : '\\]', i + 2);
+    return j < 0 ? -1 : j + 2;
+  }
+  if (s[i] !== '$' || s[i - 1] === '\\') return -1;
+  if (s[i + 1] === '$') {
+    const j = s.indexOf('$$', i + 2);
+    return j < 0 ? -1 : j + 2;
+  }
+  if (s[i - 1] === '$' || i + 1 >= s.length || isSpace(s[i + 1])) return -1;
+  for (let j = i + 1; j < s.length && j - i <= 201; j++) {
+    if (s[j] === '\n') return -1;
+    if (s[j] !== '$' || s[j - 1] === '\\') continue;
+    return j > i + 1 && !isSpace(s[j - 1]) && s[j + 1] !== '$' && !isDigit(s[j + 1] || '') ? j + 1 : -1;
+  }
+  return -1;
+}
+
+function keptTag(m) {
+  const t = m[2].toLowerCase();
+  if (!ALLOWED.has(t)) return DROPPED.has(t) ? '' : null;
+  if (m[1]) return `</${t}>`;
+  if (t === 'a') {
+    const href = HREF.exec(m[3])?.[1];
+    return href ? `<a href="${href}">` : '<a>';
+  }
+  if (t === 'img') {
+    const src = SRC.exec(m[3])?.[1];
+    return src ? `<img src="${src}">` : '';
+  }
+  return `<${t}>`;
+}
+
 export function sanitizeHtml(html) {
-  return String(html ?? '')
-    .replace(/<(script|style|iframe|object|embed|svg|math|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/?([a-z][a-z0-9]*)\b([^>]*)>|</gi, (m, tag, attrs) => {
-      if (!tag) return '&lt;';
-      const t = tag.toLowerCase();
-      if (!ALLOWED.has(t)) return '';
-      if (m.startsWith('</')) return `</${t}>`;
-      if (t === 'a') {
-        const href = /\bhref\s*=\s*"(https?:[^"<>]*)"/i.exec(attrs)?.[1];
-        return href ? `<a href="${href}">` : '<a>';
+  const s = String(html ?? '').replace(DROP_WHOLE, '').replace(COMMENT, '');
+  let out = '';
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === '\\' && s[i + 1] === '$') { out += '\\$'; i += 2; continue; }
+    const end = c === '\\' || c === '$' ? mathEnd(s, i) : -1;
+    if (end > 0) {
+      // LaTeX: every "<" and ">" is text, but for the line breaks an editor makes.
+      for (let j = i; j < end;) {
+        MATH_BREAK_AT.lastIndex = j;
+        const m = s[j] === '<' && MATH_BREAK_AT.exec(s);
+        if (m && j + m[0].length <= end) { out += /^<br/i.test(m[0]) ? '<br>' : m[0].toLowerCase(); j += m[0].length; continue; }
+        out += s[j] === '<' ? '&lt;' : s[j] === '>' ? '&gt;' : s[j];
+        j++;
       }
-      if (t === 'img') {
-        const src = /\bsrc\s*=\s*"((?:data:image\/[a-z+]+;base64,|cuedeck-)[^"<>]*)"/i.exec(attrs)?.[1];
-        return src ? `<img src="${src}">` : '';
-      }
-      return `<${t}>`;
-    });
+      i = end;
+      continue;
+    }
+    if (c === '<') {
+      TAG_AT.lastIndex = i;
+      const m = TAG_AT.exec(s);
+      const tag = m && keptTag(m);
+      if (tag != null) { out += tag; i += m[0].length; continue; }
+      out += '&lt;';
+    } else out += c === '>' ? '&gt;' : c;
+    i++;
+  }
+  return out;
 }
 
 /** A data: URL of the given kind ('image' or 'audio') that can't break out of a quoted attribute. */

@@ -3,7 +3,7 @@
 import { cardToNote, sourceUrl, FIELDS } from './anki-notes.js';
 import * as visuals from './visuals.js';
 import { renderMath } from './math.js';
-import { stripHtml, fmtTime, cleanDeckName, escapeHtml, sanitizeHtml, isDataUrl } from './util.js';
+import { stripHtml, fmtTime, cleanDeckName, escapeHtml, sanitizeHtml, isDataUrl, mathEnd } from './util.js';
 import { arrange } from './quiz.js';
 
 const { visualText, renderVisual } = visuals;
@@ -51,21 +51,40 @@ export function toTwoColumn(cards) {
   }).join('\n') + '\n';
 }
 
+// Text for a Markdown file. Markdown viewers show raw HTML, and stripHtml turns &lt;b&gt; back into
+// <b>: a "<" that could start a tag ("<b", "</", "<!", "<?") is written &lt;, and an "&" that
+// starts an entity &amp;, so the text reads as written. Inside LaTeX a space goes after the "<"
+// instead (TeX ignores it; &lt; would show as is in a Markdown math block).
+export function mdText(s) {
+  s = String(s ?? '');
+  const text = (t) => t.replace(/&(?=#?[a-z0-9]+;)/gi, '&amp;').replace(/<(?=[a-z/!?])/gi, '&lt;');
+  let out = '', last = 0;
+  for (let i = 0; i < s.length; i++) {
+    const end = s[i] === '\\' || s[i] === '$' ? mathEnd(s, i) : -1;
+    if (end < 0) continue;
+    out += text(s.slice(last, i)) + s.slice(i, end).replace(/<(?=[a-z/!?])/gi, '< ');
+    last = end;
+    i = end - 1;
+  }
+  return out + text(s.slice(last));
+}
+
 export function toMarkdown(cards, { title, source }) {
-  const out = [`# ${title || 'Flashcards'}`, ''];
-  if (source?.url) out.push(`Source: ${sourceUrl(source, null)}`, '');
+  const md = (s) => mdText(stripHtml(s));
+  const out = [`# ${mdText(title || 'Flashcards')}`, ''];
+  if (source?.url) out.push(`Source: ${mdText(sourceUrl(source, null))}`, '');
   cards.forEach((c, i) => {
     const t = c.t != null ? ` (${fmtTime(c.t)})` : '';
     if (c.type === 'cloze') {
-      out.push(`${i + 1}. ${stripHtml(c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '**$1**'))}${t}`);
+      out.push(`${i + 1}. ${md(c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '**$1**'))}${t}`);
     } else {
-      out.push(`${i + 1}. **Q:** ${stripHtml(c.front)}${t}`, `   **A:** ${stripHtml(c.back)}`);
+      out.push(`${i + 1}. **Q:** ${md(c.front)}${t}`, `   **A:** ${md(c.back)}`);
     }
-    if (c.hint) out.push(`   Hint: ${stripHtml(c.hint)}`);
-    if (c.extra) out.push(`   _${stripHtml(c.extra)}_`);
+    if (c.hint) out.push(`   Hint: ${md(c.hint)}`);
+    if (c.extra) out.push(`   _${md(c.extra)}_`);
     const vis = cardVisual(c);
-    if (vis) { const v = visualText(vis); if (v) out.push(`   Diagram: ${v}`); }
-    if (c.context) out.push(`   > ${String(c.context).replace(/\s+/g, ' ').trim()}`);
+    if (vis) { const v = visualText(vis); if (v) out.push(`   Diagram: ${mdText(v)}`); }
+    if (c.context) out.push(`   > ${mdText(String(c.context).replace(/\s+/g, ' ').trim())}`);
     out.push('');
   });
   return out.join('\n');

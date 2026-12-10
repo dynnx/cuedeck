@@ -64,6 +64,63 @@ final class CardHTMLTests: XCTestCase {
         XCTAssertTrue(front.contains("&lt;img src=x onerror=alert(1) "))
     }
 
+    /// The cases extension/lib/util.js sanitizeHtml passes too (tests/card-text.test.js): both
+    /// sanitizers give the same HTML for the same card text.
+    func testSharedCardTextCases() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "card-text", withExtension: "json", subdirectory: "Fixtures"))
+        let cases = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: String]])
+        XCTAssertGreaterThanOrEqual(cases.count, 50)
+        for c in cases {
+            let input = try XCTUnwrap(c["input"]), output = try XCTUnwrap(c["output"])
+            let out = CardHTML.sanitize(input)
+            XCTAssertEqual(out, output, input)
+            XCTAssertEqual(CardHTML.sanitize(out), out, "idempotent: \(input)")
+            assertInert(out + "</span></div>", input)
+        }
+    }
+
+    static let mathText = [
+        "If \\(a<b\\) and \\(b<c\\), then \\(a<c\\). So for every x>y the claim holds.",
+        "The interval $$0<x<1$$ is open; $$|x-a|<\\delta \\implies |f(x)-L|<\\varepsilon$$",
+        "\\[ \\sum_{i<n} a_i < \\sum_{i<n} b_i \\] whenever a<b termwise",
+        "Solve $x^2<4$: the answer is $-2<x<2$.",
+        "a<b and c>d",
+        "x<y>z",
+        "if n<i then n-i<0, and i>n",
+        "p<q and q>r, so p<r",
+        "For 0<b<1 the series converges; for b>1 it does not.",
+        "Is 2<3? Yes, and 3>2. <b is not bold> here",
+    ]
+
+    func testMathCardTextSurvivesExactly() {
+        for s in Self.mathText {
+            let out = CardHTML.sanitize(s)
+            XCTAssertFalse(out.contains("<") || out.contains(">"), "no tag made from: \(s) → \(out)")
+            XCTAssertEqual(out.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">"), s)
+        }
+        XCTAssertEqual(CardHTML.sanitize("<b>bold</b> and 2<3"), "<b>bold</b> and 2&lt;3")
+    }
+
+    func testMathGetsItsTeXAfterSanitizing() {
+        var seen: [(String, Bool)] = []
+        let tex: (String, Bool) -> String? = { t, d in seen.append((t, d)); return "<math>M</math>" }
+        let html = MathText.render(CardHTML.sanitize("If \\(a<b\\) then x>y, and $$0<x<1$$ <b>always</b>"), tex: tex)
+        XCTAssertEqual(html, "If <math>M</math> then x&gt;y, and <math>M</math> <b>always</b>")
+        XCTAssertEqual(seen.map(\.0), ["a<b", "0<x<1"])
+        XCTAssertEqual(seen.map(\.1), [false, true])
+        // The card page: question and answer keep the LaTeX for the renderer.
+        let card = Card(id: "m", type: .basic, front: "When is \\(a<b\\) and x>y?", back: "\\[0<i<n\\] for <i>each</i> i")
+        let back = CardPage.html(StudyCard(card: card, ord: 0, deckId: "d"), side: .back, deck: nil, design: Design())
+        XCTAssertTrue(back.contains("When is \\(a&lt;b\\) and x&gt;y?"), back)
+        XCTAssertTrue(back.contains("\\[0&lt;i&lt;n\\] for <i>each</i> i"), back)
+        let cloze = Card(id: "c", type: .cloze, front: "For {{c1::\\(0<x<1\\)}} it converges")
+        let answer = CardPage.html(StudyCard(card: cloze, ord: 0, deckId: "d"), side: .back, deck: nil, design: Design())
+        XCTAssertTrue(answer.contains("\\(0&lt;x&lt;1\\)"), answer)
+        // Anki's text import keeps the LaTeX as written (Anki's MathJax reads &lt; as <).
+        let tsv = QuizExport.anki([card], deckName: "D")
+        XCTAssertTrue(tsv.contains("When is \\(a&lt;b\\) and x&gt;y?\t\\[0&lt;i&lt;n\\] for <i>each</i> i"), tsv)
+    }
+
     func testRealDiagramsAreKeptAsDrawn() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "diagrams", withExtension: "json", subdirectory: "Fixtures"))
         let list = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String])
