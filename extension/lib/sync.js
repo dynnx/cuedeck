@@ -77,6 +77,10 @@ export function buildDeck(set, { template, budget } = {}) {
     for (const k of CARD_KEYS) if (c[k] !== undefined && c[k] !== null && c[k] !== '') out[k] = c[k];
     if (!out.type) out.type = 'basic';
     if (out.t === undefined) out.t = null;
+    // A multiple-choice question's other choices (cards made from an assignment on the iPhone and
+    // moved to the library): the phone's quiz exports use them.
+    const wrong = Array.isArray(c.wrong) ? c.wrong.filter((w) => typeof w === 'string' && w.trim()) : [];
+    if (wrong.length) out.wrong = wrong;
     // The card's own diagram, or a graph drawn from its text (cardVisual). Only a diagram the
     // card carries goes out as `visual`; a drawn one travels as `diagram` alone.
     delete out.visual;

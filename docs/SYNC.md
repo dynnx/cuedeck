@@ -41,6 +41,7 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
           "diagram": "<figure class=\"cd-fig\">…<svg>…</svg></figure>",   // renderVisual(visual), pre-drawn so apps need no JS
           "image": "data:image/jpeg;base64,…",  // optional, see limits
           "imageSide": "front"                  // optional: the question needs the picture ("the diagram"); shown with it
+          "wrong": ["…"]                        // optional: a multiple-choice question's other choices (iPhone assignments; kept by Move to library)
         }
       ]
     },
