@@ -195,6 +195,14 @@ export class BuiltinProvider {
     }
   }
   /**
+   * Gets the model onto the computer (Settings' "Download model now"), with the same progress
+   * messages as a run. The session that takes is closed at once, so the model isn't left loaded.
+   */
+  async download(signal) {
+    const s = await this.session('You are helpful.', signal);
+    try { s.destroy?.(); } catch { /* already gone */ }
+  }
+  /**
    * The base session for these instructions: kept warm between runs (loading the model takes
    * Chrome several seconds), and cloned for each section. Destroyed after a few idle minutes.
    */

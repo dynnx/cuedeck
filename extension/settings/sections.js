@@ -115,8 +115,7 @@ function providerConfig(ctx) {
       dl.disabled = true;
       try {
         const prov = new BuiltinProvider(ctx.settings, (m) => { st.textContent = m; });
-        await prov.session('You are helpful.');
-        prov.dispose?.();
+        await prov.download();
         st.textContent = 'Ready on this computer.';
         dot.className = 'dot ok';
         dl.hidden = true;

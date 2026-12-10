@@ -205,6 +205,17 @@ function fakeNano({ state = 'available', progress = [0, 1] } = {}) {
 const nanoSettings = () => { const s = mergeSettings(structuredClone(DEFAULTS), {}); s.provider = 'builtin'; return s; };
 const SEGS = [{ start: 0, end: 30, text: 'ATP is the energy currency of the cell and powers most of its work.' }];
 
+test('Chrome built-in: "Download model now" shows the progress and closes the session it made', async () => {
+  const log = fakeNano({ state: 'downloadable', progress: [0, 0.5, 1] });
+  const status = [];
+  try {
+    await new BuiltinProvider(nanoSettings(), (m) => status.push(m)).download();
+    assert.equal(log.created, 1);
+    assert.equal(log.destroyed, 1, 'the model is not left loaded in memory');
+    assert.ok(status.includes("Downloading Chrome's on-device model… 50% (one time)"), JSON.stringify(status));
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: a model already on the computer never says "Downloading"', async () => {
   const log = fakeNano({ state: 'available' });
   const status = [];
