@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Scheduler, Rating, State, readReview, reviewJSON, newReview, RATINGS, DAY } from '../extension/lib/fsrs.js';
-import { mergeReviews, cleanReviews } from '../extension/lib/reviews.js';
+import { mergeReviews, cleanReviews, useStorage, commitAnswer, undoLast, getReviews } from '../extension/lib/reviews.js';
 
 const s = new Scheduler();
 const t0 = 1_765_000_000_000;
@@ -107,4 +107,22 @@ test('mergeReviews: newer wins per card, a tie keeps the remote one, damaged ent
   assert.deepEqual([merged.a.due, merged.b.due, merged.c.due, merged.bad.due], [1, 2, 2, 2]);
   assert.ok(changedLocal && changedRemote);
   assert.deepEqual(mergeReviews(remote, remote), { merged: cleanReviews(remote), changedLocal: false, changedRemote: false });
+});
+
+test('undo after the clock was set back still wins over the answer it takes back', async () => {
+  const data = {};
+  useStorage({ get: async (k) => ({ [k]: data[k] }), set: async (o) => { Object.assign(data, o); } });
+  try {
+    const card = { id: 'x|0', deckId: 'd', card: { id: 'x' }, ord: 0 };
+    const a = s.answer(null, Rating.good, t0);
+    await commitAnswer(card, null, a, t0);
+    await undoLast(t0 - DAY); // the clock went back a day between answering and undoing
+    const undone = (await getReviews())['x|0'];
+    assert.equal(undone.state, State.new);
+    assert.ok(undone.updated > a.updated);
+    // The device that synced the answer takes the undo.
+    assert.equal(mergeReviews({ 'x|0': undone }, { 'x|0': a }).merged['x|0'].state, State.new);
+  } finally {
+    useStorage(null);
+  }
 });
