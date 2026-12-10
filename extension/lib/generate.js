@@ -7,7 +7,7 @@ import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, sel
 import { normalizeVisual } from './visuals.js';
 import { makeProvider, providerLimits, parseCardsJson, ProviderError, BuiltinProvider } from './providers.js';
 import { heuristicCards, statementToCloze } from './heuristic.js';
-import { cardIssues, isStatement, mathProblem } from './quality.js';
+import { cardIssues, isStatement, mathProblem, numericAnswer } from './quality.js';
 
 // Plain-text math from weak models (x^4, 4√x, x^(-1/2)) becomes LaTeX \( … \).
 import { tidyMath } from './math.js';
@@ -441,8 +441,9 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
       const r = parseCardsJson(raw).map((x) => normalizeCard(x, null, { doc })).filter(Boolean)[0];
       if (!r?.extra) return;
       const next = { ...c, extra: r.extra };
-      // The model worked it out to a different answer: take that answer only if its working ends there.
-      if (r.back && c.type !== 'cloze' && normalizeForCompare(r.back) !== normalizeForCompare(c.back)) next.back = r.back;
+      // The model worked it out to a different answer: take that answer only if its working ends
+      // there, which can be checked only when the new answer is a number ("700 m/s²", not a sentence).
+      if (r.back && c.type !== 'cloze' && normalizeForCompare(r.back) !== normalizeForCompare(c.back) && numericAnswer({ ...c, back: r.back }) != null) next.back = r.back;
       if (needsWorking(next) || cardIssues(next).some((i) => i.code === 'math')) {
         if (next.back === c.back) return;
         const kept = { ...c, extra: r.extra }; // the new answer didn't check out: try the working with the old one

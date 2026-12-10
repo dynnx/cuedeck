@@ -367,3 +367,23 @@ test('working in the note: scientific notation, percents and mixed units are rea
   assert.equal(missingWorking(card('1944', '', 'Which year between 1939 and 1945 saw D-Day?')), false);
   assert.equal(missingWorking(card('2045', '', 'A town of 2000 people in 2020 doubles every 25 years. In which year does it reach 4000?')), true);
 });
+
+test('working added afterwards: a new answer is taken only when it is a number the working ends at', async () => {
+  const { addWorking } = await import('../extension/lib/generate.js');
+  const front = 'A spaceship goes from 8,000 m/s to 19,000 m/s in 25 seconds. What is its acceleration?';
+  const card = { id: 'a', type: 'basic', front, back: '440 m/s²', hint: '', extra: 'Acceleration is how fast velocity changes.', t: 10, tags: [] };
+  const steps = (r) => `<ol><li>\\( a = \\frac{19000 - 8000}{25} \\)</li><li>\\( a = ${r}\\ \\text{m/s}^2 \\)</li></ol>`;
+  const withReply = async (back, extra, from = card) => {
+    const provider = { generate: async () => JSON.stringify({ cards: [{ type: 'basic', front, back, hint: '', extra, t: '0:10', tags: [] }] }) };
+    return (await addWorking([from], { provider, system: 'S' }))[0];
+  };
+  // The working, with the answer kept.
+  assert.match((await withReply('440 m/s²', steps(440))).extra, /<ol>/);
+  // A sentence in place of the answer can't be checked against the working: the card stays as it was.
+  const prose = await withReply('The acceleration works out at 700 m/s², as the steps show.', steps(700));
+  assert.deepEqual([prose.back, prose.extra], [card.back, card.extra]);
+  // A corrected number whose working ends there is taken.
+  const fixed = await withReply('440 m/s²', steps(440), { ...card, back: '700 m/s²' });
+  assert.match(fixed.back, /^440 /);
+  assert.match(fixed.extra, /<ol>/);
+});

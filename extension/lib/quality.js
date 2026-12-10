@@ -196,6 +196,11 @@ export function arithmeticProblem(c) {
   return '';
 }
 
+/** The card's answer as a number (a unit after it is allowed), or null when it isn't one. */
+export function numericAnswer(c) {
+  return c ? backValue(c)?.v ?? null : null;
+}
+
 const isYear = (v) => Number.isInteger(v) && v >= 1000 && v <= 2100;
 
 /** A calculated answer (numbers in the question, a number on the back) with no working in "extra". */
