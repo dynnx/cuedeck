@@ -87,6 +87,25 @@ test('local doc: tombstones for deleted sets, old ones forgotten, empty sets lef
   assert.equal(doc.designUpdated, 5);
 });
 
+test('a set whose last card was deleted: the deck other devices have becomes a tombstone', () => {
+  const live = (id, updated) => ({ id, title: id, updated, cards: [{ id: id + '-1', type: 'basic', front: 'Q', back: 'A' }] });
+  const remote = { format: FORMAT, version: 1, updated: NOW - DAY, decks: { 'set-1': live('set-1', NOW - DAY), older: live('older', NOW - DAY), 'ios-x': live('ios-x', NOW - DAY) } };
+  const local = buildLocalDoc([
+    sampleSet({ cards: [], updatedAt: NOW - 10 }), // emptied after the deck was sent
+    sampleSet({ id: 'older', cards: [], updatedAt: NOW - 2 * DAY }), // the file has a newer deck
+    sampleSet({ id: 'never-sent', cards: [], updatedAt: NOW - 10 }),
+  ], { now: NOW });
+  assert.deepEqual(Object.keys(local.decks), [], 'empty sets still send no deck');
+  const { doc, changed } = mergeDocs(local, remote, NOW);
+  assert.equal(changed, true);
+  assert.deepEqual(doc.decks['set-1'], { id: 'set-1', updated: NOW - 10, deleted: true });
+  assert.equal(doc.decks.older.cards.length, 1);
+  assert.equal(doc.decks['never-sent'], undefined, 'no tombstone for a deck the file never had');
+  assert.equal(doc.decks['ios-x'].cards.length, 1);
+  assert.equal(doc.emptied, undefined, 'not written to the file');
+  assert.equal(JSON.stringify(doc).includes('emptied'), false);
+});
+
 test('merge: newer deck wins, a tombstone wins a tie, old tombstones go, reviews pass through', () => {
   const review = { state: 2, step: 0, due: NOW + DAY, s: 3.1, d: 5, reps: 4, lapses: 0, last: NOW - DAY, updated: NOW - DAY };
   const remote = {

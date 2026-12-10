@@ -83,7 +83,9 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
 ## Merge rules
 
 - `decks`: per id, the entry with the larger `updated` wins; on a tie a tombstone wins. Tombstones
-  older than 30 days are dropped. A browser writes a tombstone when a set is deleted from its library.
+  older than 30 days are dropped. A browser writes a tombstone when a set is deleted from its library,
+  and when a set's last card is deleted (the set stays in its library, empty) and the file still has
+  the older deck.
 - A browser's own library is the source for the decks it has; decks only on the remote (made in
   another browser) are kept as they are.
 - `reviews`: per key, the larger `updated` wins. Entries whose deck is gone may be dropped.

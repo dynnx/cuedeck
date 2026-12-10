@@ -110,6 +110,11 @@ export function buildLocalDoc(sets, { template, tombstones = {}, design, designU
     if (doc.decks[id] || now - ts > KEEP_TOMBSTONES) continue;
     doc.decks[id] = { id, updated: ts, deleted: true };
   }
+  // Sets whose last card was deleted (on the study page or in the panel) have no deck entry; the
+  // merge turns the deck other devices still have into a tombstone (mergeDocs). Not written out.
+  const emptied = {};
+  for (const s of sets || []) if (s && s.id && !(s.cards || []).length && !doc.decks[s.id]) emptied[s.id] = s.updatedAt || s.createdAt || 0;
+  if (Object.keys(emptied).length) doc.emptied = emptied;
   if (design) { doc.design = design; doc.designUpdated = designUpdated; }
   doc.updated = Math.max(0, ...Object.values(doc.decks).map((d) => d.updated || 0));
   delete doc.reviews; // runSync adds this browser's study progress (reviews.js), if any
@@ -206,7 +211,10 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   const decks = {};
   const rd = base?.decks || {}, ld = local.decks || {};
   for (const id of new Set([...Object.keys(rd), ...Object.keys(ld)])) {
-    const d = pickDeck(ld[id], rd[id]);
+    let d = pickDeck(ld[id], rd[id]);
+    // This browser's set lost its last card after the deck was last sent: the deck goes.
+    const emptiedAt = local.emptied?.[id];
+    if (d && !ld[id] && !d.deleted && emptiedAt > (d.updated || 0)) d = { id, updated: emptiedAt, deleted: true };
     if (!d || (d.deleted && (d.updated || 0) < cutoff)) continue;
     decks[id] = d;
   }
