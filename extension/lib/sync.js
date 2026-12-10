@@ -291,9 +291,12 @@ function friendlyNetError(e) {
 
 /** fetch for GitHub's API with friendly errors. Returns { res, data }. */
 export async function gh(fetchFn, token, method, path, body) {
+  // The token goes to GitHub's API and nowhere else, whatever the path.
+  const url = new URL(String(path).startsWith('/') ? GH + path : path);
+  if (url.origin !== GH) throw new SyncError('Only GitHub\'s API gets the GitHub token.', { status: 0 });
   let res;
   try {
-    res = await fetchFn(path.startsWith('http') ? path : GH + path, {
+    res = await fetchFn(url.href, {
       method,
       cache: 'no-store',
       credentials: 'omit',

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mergeImport } from '../extension/lib/import-merge.js';
 import { DEFAULTS, mergeSettings, withoutSecrets, importSettings, switchOpenAIPreset } from '../extension/lib/settings.js';
 import { OpenAIProvider } from '../extension/lib/providers.js';
+import { gh } from '../extension/lib/sync.js';
 
 test('imports: "__proto__" in a file never changes an object\'s prototype', () => {
   const file = JSON.parse('{"id":"a","cards":[],"__proto__":{"polluted":1}}');
@@ -79,4 +80,15 @@ test('OpenAI-compatible: switching service puts the key aside; local servers nev
   assert.equal(local.headers().authorization, undefined);
   const remote = new OpenAIProvider({ preset: 'openai', apiKey: 'sk-openai' });
   assert.equal(remote.headers().authorization, 'Bearer sk-openai');
+});
+
+test('the GitHub token only ever goes to GitHub\'s API', async () => {
+  const sent = [];
+  const fetchFn = async (url, init) => { sent.push([url, init.headers.Authorization]); return { ok: true, text: async () => '{}' }; };
+  await gh(fetchFn, 'ghp-token', 'GET', '/gists/abc');
+  assert.deepEqual(sent, [['https://api.github.com/gists/abc', 'Bearer ghp-token']]);
+  for (const path of ['https://evil.example/gists', 'https://api.github.com.evil.example/x', 'http://api.github.com/gists']) {
+    await assert.rejects(gh(fetchFn, 'ghp-token', 'GET', path), /Only GitHub/);
+  }
+  assert.equal(sent.length, 1);
 });
