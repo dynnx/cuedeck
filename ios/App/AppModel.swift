@@ -216,10 +216,9 @@ final class AppModel {
     @discardableResult
     func undo() -> String? {
         guard let u = undoStack.popLast() else { return nil }
-        // Keep the newer time so the undo also wins over the synced copy.
-        if var b = u.before { b.updated = nowMs(); reviews[u.key] = b } else {
-            var fresh = Review(); fresh.updated = nowMs(); reviews[u.key] = fresh
-        }
+        // Newer than the answer it takes back (even after the clock was set back), so the undo
+        // also wins over the synced copy.
+        reviews[u.key] = Review.undone(u.before, current: reviews[u.key], now: nowMs())
         log = u.log
         changed()
         return u.key
