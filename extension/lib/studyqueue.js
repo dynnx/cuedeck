@@ -3,6 +3,7 @@
 // and the iPhone app agree on what is due. Pure: no browser APIs. Times are ms since 1970; the
 // study day starts at 4 am local time, as in Anki.
 import { State } from './fsrs.js';
+import { shownName } from './deck-name.js';
 
 const HOUR = 3_600_000;
 
@@ -63,7 +64,7 @@ export function deckFromSet(set) {
   const cards = (set?.cards || []).filter((c) => c && c.id && c.selected !== false && (c.front || c.back));
   return {
     id: set.id,
-    title: src.title || set.title || 'Untitled',
+    title: shownName({ name: set?.name, source: { title: src.title || set?.title } }),
     deckName: set.deckName || '',
     source: { title: src.title || '', url: src.url || '', videoId: src.videoId || '', channel: src.channel || src.site || '' },
     updated: set.updatedAt || set.createdAt || 0,

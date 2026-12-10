@@ -11,6 +11,7 @@ import { loadSettings, saveSettings, mergeSettings, DEFAULTS, withoutSecrets, im
 import { listSets, getSet, putSet, clearAll, changeListeners } from '../lib/db.js';
 import { scheduleSync } from '../lib/sync.js';
 import { fillTemplate, cleanDeckName, stripHtml, uid } from '../lib/util.js';
+import { mergeImport } from '../lib/import-merge.js';
 
 const ROUTES = ['welcome', 'ai', 'cards', 'design', 'anki', 'sync', 'stt', 'live', 'library', 'about'];
 const TITLES = { welcome: 'Get started', ai: 'How cards are written', cards: 'Cards', design: 'Card design', anki: 'Anki', sync: 'Phone & sync', stt: 'Videos without captions', live: 'Live mode & shortcuts', library: 'Library & backup', about: 'About' };
@@ -379,7 +380,8 @@ function libraryPage() {
   const restoreBackup = () => pickFile('.json,application/json', async (data) => {
     if (data?.app !== 'CueDeck' || !Array.isArray(data.sets)) throw new Error('This isn\'t a CueDeck backup file.');
     if (!(await confirmDialog(`Restore ${data.sets.length} videos and the saved settings? Videos already in your library with the same id are replaced; others are kept.`, { ok: 'Restore' }))) return;
-    for (const set of data.sets) if (Array.isArray(set?.cards)) await putSet({ ...set, id: set.id || uid(), key: set.key || 'import:' + uid() });
+    // As one set's import (lib/import-merge.js): card ids, the deck's own name.
+    for (const set of data.sets) if (Array.isArray(set?.cards)) await putSet(mergeImport(null, set, { uid }));
     if (data.settings && typeof data.settings === 'object') { settings = importSettings(settings, data.settings); await saveSettings(settings); applyTheme(); }
     render();
     toast(`Restored ${data.sets.length} videos.`);

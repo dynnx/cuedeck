@@ -28,7 +28,7 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
   "decks": {
     "<setId>": {
       "id": "<setId>",               // the library set's id
-      "title": "Photosynthesis, explained",
+      "title": "Photosynthesis, explained",   // the deck's shown name (see Deck names)
       "deck": "CueDeck::Photosynthesis, explained",   // the Anki deck name
       "source": { "title": "…", "url": "https://…", "videoId": "…", "channel": "…" },
       "updated": 1765100000000,      // ms, when a browser last changed this deck
@@ -51,7 +51,8 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
   "edits": {                         // card changes made on the iPhone to browser decks (see below)
     "<deckId>/<cardId>": { "deck": "<deckId>", "card": "<cardId>", "updated": 1765100000000,
                            "front": "html", "back": "html", "hint": "html", "extra": "html",   // only the fields changed
-                           "deleted": true }                                                  // or a delete
+                           "deleted": true },                                                 // or a delete
+    "<deckId>/#title":   { "title": "New name", "updated": 1765100000000 }                    // a rename (see Deck names)
   },
   "reviews": {
     "<cardId>|<ord>": {
@@ -133,6 +134,36 @@ A browser, on each sync (`applyEdits` in `extension/lib/sync.js`), before it bui
 - Entries for decks it doesn't have (another browser's) stay. Entries older than 30 days are dropped.
 - When any card changed, the side panel shows "N cards edited on your iPhone"
   (`syncState.lastEdited = { n, at, sets }`).
+- **A rename** is the key `"<deckId>/#title"` with `{ "title": "New name", "updated": <ms> }` and no
+  card fields. Same rule: newer than the set, it is applied by setting the set's `name` (cleaned as
+  in Deck names; an empty title clears it), counted as an applied edit (`lastEdited.renamed` says
+  how many were renames; the panel shows "1 deck renamed on your iPhone"), and the key is dropped
+  either way. Card ids never start with `#` (`uid()` is letters and digits; an imported backup's
+  `#…` card ids get new ones), so a browser from before renames looks for a card `#title`, doesn't
+  find it and drops the key, as for a card that is already gone. The phone stamps a rename's
+  `updated` at least 1 ms after the deck's `updated`.
+
+## Deck names
+
+- A set may have its own `name`. Everywhere a deck is shown (Library, Cards view, study page, the
+  iPhone) its name is `name || source.title || "Untitled"`. Clearing the name (empty) goes back to
+  the source's title; a name equal to the source's title is not stored.
+- A name is plain text, cleaned the same way on both sides (`cleanName` in
+  `extension/lib/deck-name.js`): tags and control characters taken out, `::` turned into a space
+  (Anki reads it as a sub-deck), whitespace collapsed, trimmed, at most 200 UTF-16 units without
+  splitting a surrogate pair.
+- A browser deck's `title` in the file is its shown name; `source.title` stays the video's (PDF's)
+  title. A rename in Chrome saves the set with a new `updatedAt`, so it reaches the phone as a
+  normal deck update. The phone renames a browser deck with an `edits` entry (`"<deckId>/#title"`,
+  above) and its own `ios-` decks in place (a new deck entry with a newer `updated`).
+- **Move to library** keeps a phone deck's `title` as the set's `name` when it differs from its
+  `source.title` (`deckToSet` in `extension/lib/phone-decks.js`).
+- **Anki deck name.** A set without a `deckName` of its own uses the template
+  (`settings.anki.deck`, `CueDeck::{title}`), and `{title}` is the shown name, so the default Anki
+  deck follows a rename, as does the `deck` written to the file. When some of the set's cards were
+  already sent to Anki (`exported`) and the rename would change that deck name, the current one is
+  first stored as the set's `deckName`, so the cards already in Anki and the ones sent later stay in
+  one deck. A rename applied from the phone follows the same rule.
 
 ## Decks made on the iPhone
 

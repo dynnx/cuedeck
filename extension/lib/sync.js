@@ -12,9 +12,10 @@
 // The pure parts (buildDeck, buildLocalDoc, mergeDocs) have no browser dependencies and are
 // unit-tested; the gist client takes an injectable fetch.
 import { renderVisual, cardVisual } from './visuals.js';
-import { fillTemplate, cleanDeckName, sanitizeHtml } from './util.js';
+import { sanitizeHtml } from './util.js';
 import { DEFAULTS } from './settings.js';
 import { phoneDecksFrom, PHONE_DECKS_KEY } from './phone-decks.js';
+import { shownName, templateDeckName, renameSet } from './deck-name.js';
 
 export const FORMAT = 'cuedeck-sync';
 export const VERSION = 1;
@@ -49,14 +50,9 @@ export function emptyDoc() {
   return { format: FORMAT, version: VERSION, updated: 0, decks: {}, reviews: {} };
 }
 
-/** The Anki deck name a set gets when it has none of its own (same rule as the panel's). */
+/** The Anki deck name a set gets when it has none of its own (same rule as the panel's; `{title}` is the shown name). */
 export function defaultDeckName(set, template = DEFAULTS.anki.deck) {
-  const s = set?.source || {};
-  const date = new Date(set?.createdAt || Date.now()).toISOString().slice(0, 10);
-  return cleanDeckName(fillTemplate(template, {
-    title: (s.title || 'Untitled').replace(/::/g, ' '), channel: (s.channel || s.site || '').replace(/::/g, ' '),
-    site: s.site || '', date,
-  }));
+  return templateDeckName(set, template, set?.createdAt || Date.now());
 }
 
 const isImage = (v) => typeof v === 'string' && /^data:image\/[\w.+-]+;base64,/.test(v);
@@ -98,7 +94,7 @@ export function buildDeck(set, { template, budget } = {}) {
   }
   return {
     id: set.id,
-    title: src.title || 'Untitled',
+    title: shownName(set), // the set's own name if it has one (docs/SYNC.md, Deck names)
     deck: set.deckName || defaultDeckName(set, template),
     source,
     updated: set.updatedAt || set.createdAt || 0,
@@ -190,6 +186,12 @@ export function stable(v) {
 }
 
 const EDIT_FIELDS = ['front', 'back', 'hint', 'extra'];
+/**
+ * The card part of an `edits` key that renames the deck ("<deckId>/#title"). Card ids never start
+ * with "#" (uid() is letters and digits; imported files are given new ids, import-merge.js), so an
+ * older browser looks for a card "#title", doesn't find it and drops the key.
+ */
+export const TITLE_EDIT = '#title';
 
 /** The deck and card an `edits` entry is about (its own fields, else the "<deckId>/<cardId>" key). */
 export function editTarget(key, e) {
@@ -215,13 +217,15 @@ function setStamp(set, fileDeck, now) {
  * loses to the browser's version. A stamp more than a day ahead counts as now (seenAt); for a set
  * stamped that far ahead, the file's deck (`decks`, the remote file's) gives its time (setStamp). Either way its key is dropped from the file. Entries for decks
  * this browser doesn't have stay for another browser; entries older than 30 days go.
- * Returns { sets, changed, drop, applied, setIds }: `sets` is the library with edited sets
+ * An entry keyed "<deckId>/#title" renames the deck ({ title, updated }; docs/SYNC.md, Deck names):
+ * same rule, and `template` (settings.anki.deck) tells whether its Anki deck name must be kept.
+ * Returns { sets, changed, drop, applied, renamed, setIds }: `sets` is the library with edited sets
  * replaced (stamped `now`), `changed` the edited sets, `drop` the keys to remove from the file,
- * `applied` how many cards changed.
+ * `applied` how many cards changed or decks were renamed, `renamed` how many of those were renames.
  */
-export function applyEdits(sets, edits, now = Date.now(), decks = {}) {
+export function applyEdits(sets, edits, now = Date.now(), decks = {}, { template } = {}) {
   const list = sets || [];
-  const out = { sets: list, changed: [], drop: [], applied: 0, setIds: [] };
+  const out = { sets: list, changed: [], drop: [], applied: 0, renamed: 0, setIds: [] };
   if (!edits || typeof edits !== 'object') return out;
   const byId = new Map(list.filter((s) => s?.id).map((s) => [s.id, s]));
   const work = new Map(); // set id → edited copy
@@ -236,6 +240,16 @@ export function applyEdits(sets, edits, now = Date.now(), decks = {}) {
     out.drop.push(key);
     if (updated <= setStamp(set, decks?.[deck], now)) continue; // the browser changed it later
     const copy = work.get(deck) || { ...set, cards: [...(set.cards || [])] };
+    if (card === TITLE_EDIT) {
+      // A rename on the phone: { title, updated }. '' clears the name (back to the source's title).
+      if (typeof e.title !== 'string') continue;
+      const r = renameSet(copy, e.title, { template, date: now });
+      if (!r.changed) continue;
+      work.set(deck, r.set);
+      out.applied++;
+      out.renamed++;
+      continue;
+    }
     const i = copy.cards.findIndex((c) => c?.id === card);
     if (i < 0) continue; // already deleted here
     if (e.deleted) {
@@ -553,12 +567,13 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     }
 
     // Card edits made on the iPhone: applied to the library before it is turned into decks.
-    let ed = applyEdits(sets, remote?.edits, now, remote?.decks);
+    const template = settings.anki?.deck;
+    let ed = applyEdits(sets, remote?.edits, now, remote?.decks, { template });
     if (ed.changed.length && reload) {
       // The library was read before the gist: a set changed in the meantime (the person editing a
       // card) would be overwritten by the copy read then. Apply the edits to the sets as they are now.
       sets = await reload();
-      ed = applyEdits(sets, remote?.edits, now, remote?.decks);
+      ed = applyEdits(sets, remote?.edits, now, remote?.decks, { template });
     }
     for (const s of ed.changed) await save(s);
     sets = ed.sets;
@@ -569,7 +584,7 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     const tombstones = {};
     for (const [id, ts] of Object.entries(state.tombstones || {})) if (now - ts <= KEEP_TOMBSTONES) tombstones[id] = ts;
     state.tombstones = tombstones;
-    const local = buildLocalDoc(sets, { template: settings.anki?.deck, tombstones, design: settings.design, designUpdated: state.designUpdated || 0, now });
+    const local = buildLocalDoc(sets, { template, tombstones, design: settings.design, designUpdated: state.designUpdated || 0, now });
     // Reviews: this browser's study progress joins the phone's; per card the newer one wins.
     const store = reviewStore === undefined ? await defaultReviews() : reviewStore;
     const mine = store ? await store.get() : {};
@@ -600,8 +615,8 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
       ...state, gistId, gistUrl: url, last: now, lastError: '', wrote: changed || !fileThere,
       decks: live.length, cards: live.reduce((n, d) => n + (d.cards?.length || 0), 0),
     };
-    // The side panel shows "N cards edited on your iPhone" when this changes.
-    if (ed.applied) next.lastEdited = { n: ed.applied, at: now, sets: ed.setIds };
+    // The side panel shows "N cards edited on your iPhone" (and "renamed") when this changes.
+    if (ed.applied) next.lastEdited = { n: ed.applied, at: now, sets: ed.setIds, ...(ed.renamed ? { renamed: ed.renamed } : {}) };
     await storage.set(next);
     return next;
   } catch (e) {

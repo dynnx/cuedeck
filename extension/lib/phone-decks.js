@@ -18,13 +18,15 @@ export function phoneDecksFrom(doc) {
 }
 
 import { sanitizeHtml, isDataUrl } from './util.js';
+import { cleanName } from './deck-name.js';
 
 const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'image', 'imageSide', 'wrong'];
 const HTML_KEYS = ['front', 'back', 'hint', 'extra'];
 
 /**
  * A phone deck as a library set. The set id is `mv-<old id>`; the cards keep their ids, so the
- * study progress keyed by "cardId|ord" still matches. There is no transcript.
+ * study progress keyed by "cardId|ord" still matches. There is no transcript. A deck renamed on
+ * the phone (its title differs from its source's) keeps that title as the set's `name`.
  */
 export function deckToSet(deck, now = Date.now()) {
   const src = deck?.source || {};
@@ -47,9 +49,11 @@ export function deckToSet(deck, now = Date.now()) {
     if (out.t === undefined) out.t = null;
     return out;
   });
+  const name = cleanName(deck.title);
   return {
     id: MOVED_PREFIX + deck.id,
     key: 'moved:' + deck.id,
+    ...(name && name !== source.title ? { name } : {}),
     source,
     deckName: deck.deck || '',
     cards,

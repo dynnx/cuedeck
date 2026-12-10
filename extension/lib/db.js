@@ -1,4 +1,5 @@
 // Library of card sets in IndexedDB (unlimited storage permission → no size cap).
+import { shownName } from './deck-name.js';
 const DB = 'cuedeck';
 const STORE = 'sets';
 
@@ -72,12 +73,13 @@ export async function deleteSet(id) {
 }
 export const findByKey = (key) => tx('readonly', (s) => reqP(s.index('key').getAll(key)));
 
-// Light listing (no transcript, no media) for the Library view.
+// Light listing (no transcript, no media) for the Library view. `title` is the shown name (the
+// set's own name, else its source's title); `sourceTitle` the source's.
 export async function listSets() {
   const all = await tx('readonly', (s) => reqP(s.getAll()));
   return all
     .map((x) => ({
-      id: x.id, key: x.key, title: x.source?.title, channel: x.source?.channel, url: x.source?.url,
+      id: x.id, key: x.key, title: shownName(x), name: x.name || '', sourceTitle: x.source?.title || '', channel: x.source?.channel, url: x.source?.url,
       kind: x.source?.kind, hasTranscript: !!x.transcript?.segs?.length, origin: x.origin, count: x.cards?.length || 0, exported: (x.cards || []).filter((c) => c.exported).length,
       createdAt: x.createdAt, updatedAt: x.updatedAt, deckName: x.deckName,
     }))
