@@ -102,7 +102,7 @@ final class AppModel {
         decks = PhoneDecks.visible(doc: doc, phone: phoneDecks, pending: pendingEdits)
         design = doc.design
         // Progress made on another device (or before a reinstall) comes back with the file.
-        reviews = Merge.reviews(doc.reviews, reviews)
+        reviews = Merge.reviews(doc.reviews, reviews, now: nowMs())
     }
 
     // MARK: Studying
@@ -284,7 +284,7 @@ final class AppModel {
                 savePendingEdits()
             }
             if let doc = res.doc {
-                reviews = SyncReconcile.reviews(result: res.reviews, current: reviews)
+                reviews = SyncReconcile.reviews(result: res.reviews, current: reviews, now: nowMs())
                 apply(doc)
                 gistHasNoDecks = false
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }

@@ -86,10 +86,21 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
 - `decks`: per id, the entry with the larger `updated` wins; on a tie a tombstone wins. Tombstones
   older than 30 days are dropped. A browser writes a tombstone when a set is deleted from its library. When a set's last card is
   deleted (the set stays in its library, empty) and the file has an older deck for it, the deck is
-  written with `cards: []`; a set that never had cards is not sent.
+  written with `cards: []`; a set that never had cards is not sent. The iPhone app shows such a deck
+  in its list, empty (after the decks with cards), with nothing to study or export.
 - A browser's own library is the source for the decks it has; decks only on the remote (made in
   another browser) are kept as they are.
-- `reviews`: per key, the larger `updated` wins. Entries whose deck is gone may be dropped.
+- `reviews`: per key, the larger `updated` wins. Entries whose deck is gone may be dropped. An
+  answer, and an undo, is stamped `updated` = now, but at least 1 ms after the entry it replaces, so
+  it still wins after the clock was set back (`Scheduler.answer`, `undoLast`; `Review.undone` on the
+  iPhone).
+- **A clock far ahead:** when comparing `updated` in `decks` (tombstones included) and `reviews`, a
+  value more than 1 day after the merging device's clock counts as that device's now (`seenAt` in
+  `extension/lib/sync.js`, `Stamp` in `Sync.swift`), and the winning entry is written with
+  `updated` = now. Otherwise an entry stamped by a wrong clock would beat every real change until
+  that date; this way the next real change wins. If the other side holds the same entry (apart from
+  `updated`) with a stamp that isn't ahead, that side is kept, so a library or phone that still has
+  the future copy doesn't rewrite the file on every sync. Up to a day ahead is taken as it is.
 - `design`: the one with the larger `designUpdated`.
 - `edits`: per key, the newer `updated` wins (the phone's side). A browser drops the keys it has
   applied or overruled (below) and entries older than 30 days; it leaves every other key alone.

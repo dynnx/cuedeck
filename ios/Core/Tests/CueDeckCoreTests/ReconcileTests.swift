@@ -14,14 +14,14 @@ final class ReconcileTests: XCTestCase {
         // The sync sent reps 1 for card a; while it ran the student answered a again and b for the first time.
         let result = ["a|0": review(updated: 100, reps: 1), "c|0": review(updated: 50, reps: 3)]
         let current = ["a|0": review(updated: 200, reps: 2), "b|0": review(updated: 210, reps: 1)]
-        let out = SyncReconcile.reviews(result: result, current: current)
+        let out = SyncReconcile.reviews(result: result, current: current, now: 1000)
         XCTAssertEqual(out["a|0"]?.reps, 2)
         XCTAssertEqual(out["b|0"]?.reps, 1)
         XCTAssertEqual(out["c|0"]?.reps, 3, "progress from another device still comes in")
     }
 
     func testNewerRemoteReviewStillWins() {
-        let out = SyncReconcile.reviews(result: ["a|0": review(updated: 300, reps: 5)], current: ["a|0": review(updated: 200, reps: 2)])
+        let out = SyncReconcile.reviews(result: ["a|0": review(updated: 300, reps: 5)], current: ["a|0": review(updated: 200, reps: 2)], now: 1000)
         XCTAssertEqual(out["a|0"]?.reps, 5)
     }
 
