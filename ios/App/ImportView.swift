@@ -132,7 +132,8 @@ struct ImportView: View {
                 for (i, img) in images.enumerated() {
                     readProgress = (i + 1, images.count)
                     var text = ""
-                    if let cg = img.uprightCGImage {
+                    // Turning a large photo upright is a full redraw: not on the main thread.
+                    if let cg = await Task.detached(priority: .userInitiated, operation: { img.uprightCGImage }).value {
                         let read = try await PageScan.read(cg, page: i + 1, firstFigure: figures.count + 1)
                         text = read.text
                         figures += read.figures
@@ -314,6 +315,8 @@ struct ImportView: View {
                 let doc = try await PDFReader.recognize(source, range: range) { i, n in
                     await MainActor.run { progress = MakeProgress(page: i, pageCount: n, cards: 0, reading: true) }
                 }
+                // Keep what was read, so another try (a new range, after Cancel or an error) doesn't read it again.
+                self.source = doc
                 figures = doc.figures
                 let made = try await CardMaker.make(doc.pages, title: title, options: opts, figures: doc.figures) { p in
                     await MainActor.run {

@@ -64,7 +64,11 @@ public enum CardPage {
         }
         if side == .front {
             body += "<div class=\"q\">\(question)</div>"
-            if c.imageFront, let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"\"></div>" }
+            // A picture the question needs ("the diagram below") is shown with it; never on a
+            // cloze's front, as in Chrome (extension/study/render.js).
+            if c.imageFront, c.type != .cloze, let img = c.image {
+                body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"Picture for the question\"></div>"
+            }
             if !c.hint.isEmpty && (hint || !design.hintButton) {
                 body += "<div class=\"hint\">\(m(c.hint))</div>"
             }

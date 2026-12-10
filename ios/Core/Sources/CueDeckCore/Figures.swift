@@ -202,7 +202,7 @@ public enum Figures {
             for (i, f) in figures.enumerated() where !placed.contains(i) && f.box.y <= y {
                 placed.insert(i)
                 out.append("")
-                out.append(marker(numbers[i], labels: f.labels))
+                out.append(marker(i < numbers.count ? numbers[i] : i + 1, labels: f.labels))
                 out.append("")
             }
         }
