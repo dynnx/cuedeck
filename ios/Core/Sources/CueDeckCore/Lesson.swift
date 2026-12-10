@@ -482,10 +482,10 @@ public enum Lessons {
                 .sorted { (hash($0.element) % 997, $0.offset) < (hash($1.element) % 997, $1.offset) }
                 .map(\.element)
             scenes.append(LessonScene(kind: .check, title: "Your turn", say: "Your turn. Which one is right?", question: q, choices: choices,
-                                      answer: a, why: speakable("It's \(a).")))
+                                      answer: a, why: speakable(answerLine(a))))
         }
         let stem = q.hasSuffix("?") ? String(q.dropLast()) : q
-        scenes.append(LessonScene(kind: .recap, title: "Remember", say: speakable("Remember: \(stem): \(a)."), show: a))
+        scenes.append(LessonScene(kind: .recap, title: "Remember", say: speakable("Remember: \(stem): \(endStop(a))"), show: a))
         return Lesson(title: String(q.prefix(80)), scenes: scenes, offline: true)
     }
 
@@ -515,7 +515,7 @@ public enum Lessons {
                 }
             } else if sc.kind == .check {
                 out.append(Beat(scene: i, step: 0, say: sc.say.isEmpty ? "Your turn." : sc.say, wait: true))
-                out.append(Beat(scene: i, step: 1, say: sc.why.isEmpty ? "It's \(sc.answer)." : sc.why, wait: false))
+                out.append(Beat(scene: i, step: 1, say: sc.why.isEmpty ? answerLine(sc.answer) : sc.why, wait: false))
             } else {
                 out.append(Beat(scene: i, step: 0, say: sc.say, wait: false))
             }
@@ -630,4 +630,17 @@ public enum Lessons {
         }
         return String(speakable(t).prefix(900))
     }
+}
+
+/// "It's Paris." for a short answer; a sentence is said as it is, with one full stop (lesson.js answerLine).
+public func endStop(_ s: String) -> String {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let last = t.last else { return t }
+    return ".!?…".contains(last) ? t : t + "."
+}
+public func answerLine(_ a: String) -> String {
+    let t = a.trimmingCharacters(in: .whitespacesAndNewlines)
+    let words = t.split(whereSeparator: { $0.isWhitespace }).count
+    if words <= 5, let last = t.last, !".!?".contains(last) { return "It's \(t)." }
+    return "The answer: \(endStop(t))"
 }

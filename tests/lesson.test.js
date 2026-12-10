@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LESSON_SCHEMA, normalizeLesson, mathProblems, texToExpr, offlineLesson, beats, beatSeconds, lessonSeconds, lessonKey, speakable,
   rankVoices, normalizeProblem, tutorText, lessonUser, SCENE_KINDS,
+  answerLine,
 } from '../extension/lib/lesson.js';
 
 const none = { kind: 'none', title: '', x: '', y: '', expr: '', range: '', items: [] };
@@ -128,4 +129,9 @@ test('"one like it" problems are checked too; tutor text is plain', () => {
   assert.equal(tutorText('{"answer":"It is \\\\(x^2\\\\)."}'), 'It is x squared.');
   assert.equal(tutorText('Plain **answer**.'), 'Plain answer.');
   assert.match(lessonUser({ front: 'Q', back: 'A', wrong: ['B'] }, { deck: 'Bio' }), /Deck: Bio[\s\S]*Wrong answers students give: B/);
+});
+
+test('offline answers read naturally', () => {
+  assert.equal(answerLine('Lima'), "It's Lima.");
+  assert.equal(answerLine('Its last stage rebuilds RuBP, so it can run again.'), 'The answer: Its last stage rebuilds RuBP, so it can run again.');
 });

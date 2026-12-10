@@ -278,4 +278,9 @@ final class LessonTests: XCTestCase {
         let back = try JSONDecoder().decode(Lesson.self, from: JSONEncoder().encode(l))
         XCTAssertEqual(back, l)
     }
+
+    func testOfflineAnswersReadNaturally() {
+        XCTAssertEqual(answerLine("Lima"), "It's Lima.")
+        XCTAssertEqual(answerLine("Its last stage rebuilds RuBP, so it can run again."), "The answer: Its last stage rebuilds RuBP, so it can run again.")
+    }
 }

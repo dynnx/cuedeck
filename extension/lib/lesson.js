@@ -211,6 +211,10 @@ const round = (n) => Math.round(n * 1e4) / 1e4;
 
 // ======================================================================= without AI
 
+/** "It's Paris." for a short answer; a sentence is said as it is, with one full stop. */
+export const endStop = (s) => (/[.!?…]$/.test(String(s).trim()) ? String(s).trim() : `${String(s).trim()}.`);
+export const answerLine = (a) => (String(a).trim().split(/\s+/).length <= 5 && !/[.!?]$/.test(String(a).trim()) ? `It's ${a}.` : `The answer: ${endStop(a)}`);
+
 /**
  * A lesson from the card alone (the offline provider, or when the AI fails): the question, the
  * answer with the card's extra and diagram, a check question from the card's wrong answers (or
@@ -233,9 +237,9 @@ export function offlineLesson(card, { pool = [], deck = '' } = {}) {
   if (wrong.length && a.length <= 160) {
     const order = (t) => parseInt(hash(t), 36) % 997;
     const choices = [a, ...wrong].sort((x, y) => order(x) - order(y));
-    scenes.push({ kind: 'check', title: 'Your turn', say: 'Your turn. Which one is right?', show: '', steps: [], visual: null, question: q, choices, answer: a, why: speakable(`It's ${a}.`) });
+    scenes.push({ kind: 'check', title: 'Your turn', say: 'Your turn. Which one is right?', show: '', steps: [], visual: null, question: q, choices, answer: a, why: speakable(answerLine(a)) });
   }
-  scenes.push({ kind: 'recap', title: 'Remember', say: speakable(`Remember: ${q.replace(/\?$/, '')}: ${a}.`), show: a, steps: [], visual: null });
+  scenes.push({ kind: 'recap', title: 'Remember', say: speakable(`Remember: ${q.replace(/\?$/, '')}: ${endStop(a)}`), show: a, steps: [], visual: null });
   return { v: LESSON_VERSION, title: q.slice(0, 80), scenes, offline: true };
 }
 
@@ -254,7 +258,7 @@ export function beats(lesson) {
       sc.steps.forEach((st, k) => out.push({ scene: i, step: k, say: st.say || speakable(st.show) }));
     } else if (sc.kind === 'check') {
       out.push({ scene: i, step: 0, say: sc.say || 'Your turn.', wait: true });
-      out.push({ scene: i, step: 1, say: sc.why || `It's ${sc.answer}.` });
+      out.push({ scene: i, step: 1, say: sc.why || answerLine(sc.answer) });
     } else out.push({ scene: i, step: 0, say: sc.say });
   });
   return out;
