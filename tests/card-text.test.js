@@ -9,7 +9,7 @@ import { sanitizeHtml, decodeEntities, stripHtml } from '../extension/lib/util.j
 import { renderMath, tidyMath, hasMath } from '../extension/lib/math.js';
 import { cardHtml } from '../extension/study/render.js';
 import { cardToNote } from '../extension/lib/anki-notes.js';
-import { toAnkiTsv, toStudyNotes, toTwoColumn } from '../extension/lib/exporters.js';
+import { toAnkiTsv, toMarkdown, toStudyNotes, toTwoColumn } from '../extension/lib/exporters.js';
 
 const CASES = JSON.parse(readFileSync(new URL('../ios/Core/Tests/CueDeckCoreTests/Fixtures/card-text.json', import.meta.url), 'utf8'));
 
@@ -86,4 +86,28 @@ test('Anki notes and the text exports keep the LaTeX and the text as written', (
   const tsv = toAnkiTsv([card], { deckName: 'D' });
   assert.ok(tsv.includes('When is \\(a&lt;b\\) and x&gt;y?\t$$0&lt;x&lt;1$$ <b>always</b>'), tsv);
   assert.equal(toTwoColumn([{ type: 'basic', front: 'a<b and c>d', back: '\\(x<y\\)' }]), 'a<b and c>d\t\\(x<y\\)\n');
+});
+
+test('Markdown export: escaped "<" in a card never comes back as raw HTML', () => {
+  const md = toMarkdown([
+    { type: 'basic', front: 'Is &lt;b&gt;bold&lt;/b&gt; a tag?', back: '&lt;script&gt;alert(1)&lt;/script&gt; and a<b>c</b>', t: 3 },
+    { type: 'basic', front: 'When is \\(a<b\\)?', back: 'If $$0<x<1$$ and $x<y$; plain p<q and 2<3', hint: '&lt;img src=x onerror=alert(1)&gt;', extra: 'x<y>z' },
+    { type: 'cloze', front: '{{c1::&lt;iframe&gt;}} is not allowed', back: '' },
+    { type: 'basic', front: 'Write &amp;lt; for a less-than sign', back: 'ok', context: 'they said <script>alert(2)</script>' },
+  ], { title: 'T <img src=x onerror=alert(3)>' });
+  // No tag a Markdown viewer would run or show as HTML.
+  assert.doesNotMatch(md, /<[a-z!?/]/i, md);
+  assert.match(md, /^# T &lt;img src=x onerror=alert\(3\)>$/m);
+  assert.match(md, /\*\*Q:\*\* Is &lt;b>bold&lt;\/b> a tag\?/);
+  assert.match(md, /\*\*A:\*\* &lt;script>alert\(1\)&lt;\/script> and ac/);
+  assert.match(md, /Hint: &lt;img src=x onerror=alert\(1\)>/);
+  assert.match(md, /_x&lt;y>z_/);
+  assert.match(md, /^1\. \*\*Q:\*\* Is/m);
+  assert.match(md, /^3\. \*\*&lt;iframe>\*\* is not allowed$/m);
+  // A literal "&lt;" stays literal.
+  assert.match(md, /Write &amp;lt; for a less-than sign/);
+  assert.match(md, /> they said &lt;script>alert\(2\)&lt;\/script>/);
+  // LaTeX keeps its "<" (a space after it, which TeX ignores, keeps it from reading as a tag).
+  assert.match(md, /\*\*Q:\*\* When is \\\(a< b\\\)\?/);
+  assert.match(md, /\*\*A:\*\* If \$\$0< x<1\$\$ and \$x< y\$; plain p&lt;q and 2<3/);
 });
