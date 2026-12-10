@@ -1,0 +1,238 @@
+[
+ {
+  "input": "If \\(a<b\\) then for every x>y",
+  "output": "If \\(a&lt;b\\) then for every x&gt;y"
+ },
+ {
+  "input": "\\(a<b\\) and <b>bold</b>",
+  "output": "\\(a&lt;b\\) and <b>bold</b>"
+ },
+ {
+  "input": "\\(x<b>y\\)",
+  "output": "\\(x&lt;b&gt;y\\)"
+ },
+ {
+  "input": "\\(0<i<n\\) for <i>every</i> i",
+  "output": "\\(0&lt;i&lt;n\\) for <i>every</i> i"
+ },
+ {
+  "input": "\\[ 0 < p < 1 \\] so p>0",
+  "output": "\\[ 0 &lt; p &lt; 1 \\] so p&gt;0"
+ },
+ {
+  "input": "\\[a<br>b\\] where br>0",
+  "output": "\\[a<br>b\\] where br&gt;0"
+ },
+ {
+  "input": "\\[x<sub>2</sub>\\]",
+  "output": "\\[x&lt;sub&gt;2&lt;/sub&gt;\\]"
+ },
+ {
+  "input": "$$0<x<1$$ and <sup>2</sup>",
+  "output": "$$0&lt;x&lt;1$$ and <sup>2</sup>"
+ },
+ {
+  "input": "$$a<b>c$$",
+  "output": "$$a&lt;b&gt;c$$"
+ },
+ {
+  "input": "$a<b$ and $b>c$",
+  "output": "$a&lt;b$ and $b&gt;c$"
+ },
+ {
+  "input": "$i<b>0$ then <b>stop</b>",
+  "output": "$i&lt;b&gt;0$ then <b>stop</b>"
+ },
+ {
+  "input": "$\\frac{a}{b}<1$",
+  "output": "$\\frac{a}{b}&lt;1$"
+ },
+ {
+  "input": "{{c1::\\(a<b\\)}} when x>0",
+  "output": "{{c1::\\(a&lt;b\\)}} when x&gt;0"
+ },
+ {
+  "input": "{{c1::$$|x|<\\epsilon$$::bound}}",
+  "output": "{{c1::$$|x|&lt;\\epsilon$$::bound}}"
+ },
+ {
+  "input": "\\[a = b<br>c = d\\]",
+  "output": "\\[a = b<br>c = d\\]"
+ },
+ {
+  "input": "$$x<br/>y$$",
+  "output": "$$x<br>y$$"
+ },
+ {
+  "input": "\\[a<div>b</div>\\]",
+  "output": "\\[a<div>b</div>\\]"
+ },
+ {
+  "input": "a<b and c>d",
+  "output": "a&lt;b and c&gt;d"
+ },
+ {
+  "input": "x<y>z",
+  "output": "x&lt;y&gt;z"
+ },
+ {
+  "input": "<b>bold</b> and 2<3",
+  "output": "<b>bold</b> and 2&lt;3"
+ },
+ {
+  "input": "if n<i then m>j",
+  "output": "if n&lt;i then m&gt;j"
+ },
+ {
+  "input": "p<q and q>r",
+  "output": "p&lt;q and q&gt;r"
+ },
+ {
+  "input": "a < b > c",
+  "output": "a &lt; b &gt; c"
+ },
+ {
+  "input": "1<2<3 and 3>2>1",
+  "output": "1&lt;2&lt;3 and 3&gt;2&gt;1"
+ },
+ {
+  "input": "x<sub and y>sup",
+  "output": "x&lt;sub and y&gt;sup"
+ },
+ {
+  "input": "f(x)<=g(x) => done",
+  "output": "f(x)&lt;=g(x) =&gt; done"
+ },
+ {
+  "input": "a<-b <-> c",
+  "output": "a&lt;-b &lt;-&gt; c"
+ },
+ {
+  "input": "if a<b\\) then c>d",
+  "output": "if a&lt;b\\) then c&gt;d"
+ },
+ {
+  "input": "already a &lt; b &gt; c",
+  "output": "already a &lt; b &gt; c"
+ },
+ {
+  "input": "\\(a<b and <b>x</b>",
+  "output": "\\(a&lt;b and <b>x</b>"
+ },
+ {
+  "input": "$$a<b and <i>x</i>",
+  "output": "$$a&lt;b and <i>x</i>"
+ },
+ {
+  "input": "Costs $5 and <b>more</b>, $10 for two",
+  "output": "Costs $5 and <b>more</b>, $10 for two"
+ },
+ {
+  "input": "$5<b>off</b>$10",
+  "output": "$5<b>off</b>$10"
+ },
+ {
+  "input": "From $5 <i>to</i> $",
+  "output": "From $5 <i>to</i> $"
+ },
+ {
+  "input": "\\$a<b>c$",
+  "output": "\\$a<b>c$"
+ },
+ {
+  "input": "<b>x</b> <i>y</i> <u>u</u> <s>s</s> <em>e</em> <strong>s</strong> <code>c</code> <mark>m</mark> <small>s</small>",
+  "output": "<b>x</b> <i>y</i> <u>u</u> <s>s</s> <em>e</em> <strong>s</strong> <code>c</code> <mark>m</mark> <small>s</small>"
+ },
+ {
+  "input": "H<sub>2</sub>O and x<sup>2</sup>",
+  "output": "H<sub>2</sub>O and x<sup>2</sup>"
+ },
+ {
+  "input": "a<br>b<br/>c<BR />d",
+  "output": "a<br>b<br>c<br>d"
+ },
+ {
+  "input": "<B>Loud</B> <Sup>2</Sup>",
+  "output": "<b>Loud</b> <sup>2</sup>"
+ },
+ {
+  "input": "<b class=\"x\" style=\"color:red\">y</b>",
+  "output": "<b>y</b>"
+ },
+ {
+  "input": "<span style='color:red'>r</span>",
+  "output": "<span>r</span>"
+ },
+ {
+  "input": "<table><tr><td colspan=2>1</td></tr></table>",
+  "output": "<table><tr><td>1</td></tr></table>"
+ },
+ {
+  "input": "<ul><li>a</li><li>b</li></ul><ol><li>c</li></ol><p>p</p><div>d</div><pre>x</pre>",
+  "output": "<ul><li>a</li><li>b</li></ul><ol><li>c</li></ol><p>p</p><div>d</div><pre>x</pre>"
+ },
+ {
+  "input": "<a href=\"https://e.example/a?b=1&amp;c=2\" target=\"_blank\">l</a>",
+  "output": "<a href=\"https://e.example/a?b=1&amp;c=2\">l</a>"
+ },
+ {
+  "input": "<a href=\"javascript:alert(1)\">x</a>",
+  "output": "<a>x</a>"
+ },
+ {
+  "input": "<img src=\"data:image/png;base64,AAAA\" alt=\"p\"/>",
+  "output": "<img src=\"data:image/png;base64,AAAA\">"
+ },
+ {
+  "input": "<img src=\"https://e.example/p.png\">",
+  "output": ""
+ },
+ {
+  "input": "<b onclick=\"x()\">bold</b>",
+  "output": "<b>bold</b>"
+ },
+ {
+  "input": "<font color=\"red\">r</font> <center>c</center> <h1>h</h1>",
+  "output": "r c h"
+ },
+ {
+  "input": "<meta http-equiv=\"refresh\" content=\"0;url=https://evil.example/\">A2",
+  "output": "A2"
+ },
+ {
+  "input": "<form action=\"https://evil.example/\"><input name=key></form>",
+  "output": ""
+ },
+ {
+  "input": "<script>alert(1)</script>ok<style>b{}</style>",
+  "output": "ok"
+ },
+ {
+  "input": "<!-- note -->x",
+  "output": "x"
+ },
+ {
+  "input": "<img src=x onerror=alert(1) ",
+  "output": "&lt;img src=x onerror=alert(1) "
+ },
+ {
+  "input": "<scr<script>ipt>alert(1)</script>",
+  "output": "&lt;scr"
+ },
+ {
+  "input": "<<img src=x onerror=alert(1)>",
+  "output": "&lt;"
+ },
+ {
+  "input": "<svg onload=alert(1)",
+  "output": "&lt;svg onload=alert(1)"
+ },
+ {
+  "input": "a < b and <b>bold</b>",
+  "output": "a &lt; b and <b>bold</b>"
+ },
+ {
+  "input": "<custom-tag>x</custom-tag>",
+  "output": "&lt;custom-tag&gt;x&lt;/custom-tag&gt;"
+ }
+]

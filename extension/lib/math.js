@@ -15,6 +15,8 @@ const PROTECT = new RegExp([
   String.raw`\\\([\s\S]*?\\\)`, // \( … \)
   String.raw`\\\[[\s\S]*?\\\]`, // \[ … \]
   String.raw`\$\$[\s\S]*?\$\$`, // $$ … $$
+  // $ … $ that clearly is TeX (becomes \( … \) below), kept whole even with an &lt; inside.
+  String.raw`(?<![$\\])\$(?=[^$\n<]{0,199}?[\\^_{}])[^\s$<][^$\n<]{0,199}?(?<=[^\s\\])\$(?![$\d])`,
   String.raw`\b(?:https?:\/\/|www\.)[^\s<]+`, // URLs
   String.raw`&#?[a-z0-9]+;`, // entities
 ].join('|'), 'gi');
@@ -249,7 +251,7 @@ function tidyRuns(text) {
 export function tidyMath(html) {
   const s = String(html ?? '');
   if (!s) return s;
-  return splitProtected(s).map((p) => (p.keep != null ? p.keep : tidyText(p.text))).join('');
+  return splitProtected(s).map((p) => (p.keep == null ? tidyText(p.text) : /^\$[^$]/.test(p.keep) ? `\\(${p.keep.slice(1, -1)}\\)` : p.keep)).join('');
 }
 
 // ---------------------------------------------------------------- render

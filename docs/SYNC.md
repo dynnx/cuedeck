@@ -174,7 +174,9 @@ Anyone with the token can write the file, so every app treats what it reads as u
 Card HTML (`front`, `back`, `hint`, `extra`, in decks and in `edits`) is cut down to simple
 formatting before it is shown, stored or exported: the tags `sanitizeHtml` in
 `extension/lib/util.js` allows (the iPhone's `CardHTML.sanitize` is the same), no attributes but
-an http(s) `href` and a `data:image/…;base64` or `cuedeck-…` `src`, and any other `<` as text.
+an http(s) `href` and a `data:image/…;base64` or `cuedeck-…` `src`, and any other `<` or `>` as
+text (`&lt;`, `&gt;`). Inside LaTeX (`\( \)`, `\[ \]`, `$$ $$`, `$ $`) a `<` is always text, so
+`\(a<b\)` stays as written.
 `image` must be a data URL. Chrome never shows a deck's `diagram` markup (it draws `visual`
 itself); the iPhone keeps only the SVG elements and attributes `visuals.js` draws. The iPhone's
 card page loads nothing from the network and navigates nowhere but the card itself.
