@@ -115,6 +115,12 @@ tbody tr:first-child td { border-top: 0; }
 .next-line { margin: 12px 0 0; }
 
 /* ---------------------------------------------------------------- deck page */
+.deck-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.deck-title h1 { min-width: 0; overflow-wrap: anywhere; }
+.deck-title .btn { flex: none; color: var(--text2); }
+.rn-input { width: 100%; }
+.sheet.rename .sheet-body > p.muted { margin: 8px 0 0; }
+dialog.rename { width: min(460px, calc(100vw - 32px)); }
 .crumb { display: inline-flex; align-items: center; gap: 4px; color: var(--text2); font-size: 13px; font-weight: 500; margin: 0 0 6px -2px; align-self: flex-start; border-radius: 6px; }
 .crumb:hover { color: var(--text); text-decoration: none; }
 .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13.5px; }

@@ -7,7 +7,8 @@ import { generateCards, cardsFromText, rewriteCard, warmUpCards } from '../lib/g
 import { GeminiProvider, makeProvider, canSeeImages, PROVIDERS } from '../lib/providers.js';
 import { putSet, findByKey, getSet, changeListeners } from '../lib/db.js';
 import { scheduleSync } from '../lib/sync.js';
-import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
+import { uid, fmtTime } from '../lib/util.js';
+import { shownName, templateDeckName, renameSet } from '../lib/deck-name.js';
 import { readPdf, pdfSegments, renderPdfPages, figureMarker } from '../lib/pdf.js';
 import { OCR_SYSTEM, OCR_PROMPT, OCR_SCHEMA, parseOcr, placeFigures, textBlocks, cropFigure, pagePicture } from '../lib/pdf-ocr.js';
 import { renderCreate } from './create-view.js';
@@ -636,11 +637,25 @@ function updateBadge() {
 
 app.deckName = () => {
   if (app.set?.deckName) return app.set.deckName;
-  const s = app.set?.source || app.source || {};
-  return cleanDeckName(fillTemplate(app.settings.anki.deck, {
-    title: (s.title || 'Untitled').replace(/::/g, ' '), channel: (s.channel || s.site || '').replace(/::/g, ' '),
-    site: s.site || '', date: new Date().toISOString().slice(0, 10),
-  }));
+  return templateDeckName(app.set || { source: app.source || {} }, app.settings.anki.deck);
+};
+
+// Rename a set (lib/deck-name.js): '' goes back to the source's title. The open set, and one a run
+// is still adding cards to, take the change too, so their next save keeps it. Returns the new name,
+// or null when nothing changed.
+app.renameSet = async (id, raw) => {
+  const open = app.set?.id === id ? app.set : app.gen?.set?.id === id ? app.gen.set : null;
+  const set = open || await getSet(id);
+  if (!set) return null;
+  const r = renameSet(set, raw, { template: app.settings.anki.deck });
+  if (!r.changed) return null;
+  for (const s of new Set([app.set, app.gen?.set])) {
+    if (s?.id !== id) continue;
+    if (r.set.name) s.name = r.set.name; else delete s.name;
+    if (r.set.deckName) s.deckName = r.set.deckName;
+  }
+  await putSet({ ...r.set, cards: (r.set.cards || []).map(({ _busy, _ws, _wb, ...c }) => c) });
+  return shownName(r.set);
 };
 
 app.baseTags = () => {
@@ -728,7 +743,7 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
   const abort = new AbortController();
   const set = app.set;
   const segs = app.transcript.segs;
-  app.gen = { abort, progress: { done: 0, total: 1, cards: 0 }, status: '', range, quiet, set, title: set.source?.title || app.source?.title || '' };
+  app.gen = { abort, progress: { done: 0, total: 1, cards: 0 }, status: '', range, quiet, set, title: set.name || set.source?.title || app.source?.title || '' };
   app.render();
   const before = set.cards.length;
   const fresh = [];
@@ -1091,7 +1106,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     const fresh = await getSet(app.set.id).catch(() => null);
     if (fresh && app.set?.id === fresh.id) app.set = fresh;
   }
-  toast(`${now.n} card${now.n === 1 ? '' : 's'} edited on your iPhone.`, { kind: 'ok' });
+  const cards = now.n - (now.renamed || 0), decks = now.renamed || 0;
+  const what = [cards ? `${cards} card${cards === 1 ? '' : 's'} edited` : '', decks ? `${decks} deck${decks === 1 ? '' : 's'} renamed` : ''].filter(Boolean).join(' and ');
+  toast(`${what} on your iPhone.`, { kind: 'ok' });
   app.render();
 });
 
@@ -1101,6 +1118,12 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   const ch = area === 'local' && changes['study.edited']?.newValue;
   if (!ch || !app.set || app.set.id !== ch.set) return;
+  if (ch.op === 'rename') {
+    if (ch.name) app.set.name = ch.name; else delete app.set.name;
+    if (ch.deckName) app.set.deckName = ch.deckName;
+    app.render();
+    return;
+  }
   const { applyChange } = await import('../study/edit.js');
   app.set.cards = applyChange(app.set.cards, ch);
   updateBadge();

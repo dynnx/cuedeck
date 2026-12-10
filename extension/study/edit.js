@@ -4,7 +4,8 @@
 // The study page saves the set itself (lib/db.js putSet, so sync sends it), then tells other
 // extension pages through chrome.storage.local[CHANGE_KEY] = { set, at, op, id, card?, index? }.
 // The side panel applies the same change to the set it has open (applyChange), so it shows the
-// change and never saves its older copy over it.
+// change and never saves its older copy over it. A rename is { set, at, op: 'rename', name,
+// deckName } (lib/deck-name.js); the side panel sets those on its open set.
 
 export const CHANGE_KEY = 'study.edited';
 

@@ -4,6 +4,7 @@ import { toJson, safeFileName } from '../lib/exporters.js';
 import { uid } from '../lib/util.js';
 import { mergeImport, replaceQuestion } from '../lib/import-merge.js';
 import { loadPhoneDecks, phoneSection } from './phone-decks-view.js';
+import { askRename } from './rename.js';
 
 export function renderLibrary(app) {
   const wrap = h('div', { class: 'stack' });
@@ -34,7 +35,7 @@ export function renderLibrary(app) {
     if (phoneBox) wrap.append(phoneBox);
     const draw = () => {
       const q = search.value.toLowerCase();
-      const shown = sets.filter((s) => !q || `${s.title} ${s.channel} ${s.deckName}`.toLowerCase().includes(q));
+      const shown = sets.filter((s) => !q || `${s.title} ${s.sourceTitle} ${s.channel} ${s.deckName}`.toLowerCase().includes(q));
       list.replaceChildren(...(shown.length ? shown.map((s) => row(app, s)) : [h('div', { class: 'lib-empty' }, 'No decks match.')]));
       if (phoneBox) { const next = phoneSection(app, phone, q); phoneBox.replaceWith(next); phoneBox = next; }
     };
@@ -48,16 +49,28 @@ function row(app, s) {
   const current = app.set?.id === s.id;
   const when = new Date(s.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(s.updatedAt).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
   const n = s.count || 0;
-  return h('div', { class: 'librow' + (current ? ' current' : '') },
+  const title = h('span', { class: 'lib-title', title: s.title || 'Untitled' }, s.title || 'Untitled');
+  // The row stays where it is, with the new name; focus goes back to its ⋯ button.
+  const rename = async () => {
+    const full = app.set?.id === s.id ? app.set : await getSet(s.id);
+    if (!full) return;
+    const name = await askRename(app, full);
+    if (!name) return;
+    s.title = name;
+    title.textContent = name;
+    title.title = name;
+  };
+  return h('div', { class: 'librow' + (current ? ' current' : ''), 'data-id': s.id },
     h('button', { class: 'lib-main', onclick: () => app.openSet(s.id), 'aria-current': current ? 'true' : null },
       h('span', { class: 'lib-text' },
-        h('span', { class: 'lib-title', title: s.title || 'Untitled' }, s.title || 'Untitled'),
+        title,
         h('span', { class: 'lib-sub' }, [s.kind === 'pdf' ? 'PDF' : (s.channel || hostOf(s.url)), when, s.exported ? `${s.exported.toLocaleString()} in Anki` : null].filter(Boolean).join(' · '))),
       h('span', { class: 'lib-n' },
         h('b', {}, n.toLocaleString()),
         h('span', {}, n === 1 ? 'card' : 'cards'))),
     h('button', { class: 'icon-btn', title: 'More', 'aria-label': 'More for this deck', onclick: (e) => menu(e.currentTarget, [
       s.url ? { label: 'Open video', icon: 'external', run: () => chrome.tabs.create({ url: s.url }) } : null,
+      { label: 'Rename', icon: 'edit', run: rename },
       { label: 'Rebuild cards', icon: 'refresh', hint: s.hasTranscript ? null : 'no transcript', run: () => app.rebuild(s.id) },
       { label: 'Download backup (.json)', icon: 'download', run: async () => { const full = await getSet(s.id); download(safeFileName(s.title) + '.json', toJson(full), 'application/json'); } },
       '-',

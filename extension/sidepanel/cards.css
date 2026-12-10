@@ -1,6 +1,11 @@
 /* CueDeck side panel: card list, card editor, Anki preview and review.
    Loaded after ../ui/base.css and styles.css. Tokens from base.css only; no gradients, glow or blur. */
 
+/* ---------- deck name ---------- */
+.set-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px; margin-bottom: -4px; }
+.set-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-rename { color: var(--text3); }
+
 /* ---------- export bar ---------- */
 .exportbar { position: sticky; top: -12px; z-index: 3; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 /* Deck and tags: one grouped field, a row each, so long deck names have the full width. */

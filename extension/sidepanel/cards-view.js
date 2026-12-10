@@ -11,6 +11,8 @@ import { statementToCloze } from '../lib/heuristic.js';
 import * as prompts from '../lib/prompts.js';
 import { openReview, cardVisual } from './review.js';
 import { renderMath, hasMath } from '../lib/math.js';
+import { shownName } from '../lib/deck-name.js';
+import { askRename } from './rename.js';
 
 const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
 // Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
@@ -34,6 +36,7 @@ export function renderCards(app) {
         h('button', { class: 'btn', onclick: () => addBlank(app) }, 'Add one by hand'))));
     return wrap;
   }
+  wrap.append(nameBar(app));
   wrap.append(exportBar(app));
   wrap.append(toolbar(app));
   const fixes = fixOffer(app);
@@ -83,6 +86,19 @@ function updateCounts(app) {
   if (el) el.textContent = (sel.length === app.set.cards.length ? `All ${app.set.cards.length} selected` : `${sel.length} of ${app.set.cards.length} selected`) + hiddenNote;
   const all = document.getElementById('selall');
   if (all) { all.checked = sel.length === app.set.cards.length; all.indeterminate = sel.length > 0 && sel.length < app.set.cards.length; }
+}
+
+// The deck's name, with a pencil to rename it (sidepanel/rename.js).
+function nameBar(app) {
+  const name = shownName(app.set);
+  return h('div', { class: 'set-head' },
+    h('h2', { class: 'set-title', title: name }, name),
+    h('button', { class: 'icon-btn mini set-rename', id: 'set-rename', title: 'Rename deck', 'aria-label': 'Rename deck', onclick: async () => {
+      const done = await askRename(app, app.set);
+      if (!done) return;
+      app.render();
+      document.getElementById('set-rename')?.focus();
+    } }, icon('edit', 13)));
 }
 
 // ---------------- export ----------------
@@ -187,13 +203,13 @@ function exportMenu(app, anchor) {
     app.settings.anki.method === 'connect'
       ? { label: 'Anki package (.apkg)', hint: 'with images & audio', icon: 'download', run: () => downloadApkg(app, cards()) }
       : { label: 'Send to Anki (AnkiConnect)', icon: 'send', run: () => sendToAnki(app, anchor) },
-    { label: 'Study notes (.html)', hint: 'printable, with diagrams', icon: 'text', run: () => download(name + ' (study notes).html', toStudyNotes(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/html') },
+    { label: 'Study notes (.html)', hint: 'printable, with diagrams', icon: 'text', run: () => download(name + ' (study notes).html', toStudyNotes(cards(), { title: shownName(app.set), source: app.set.source }), 'text/html') },
     { label: 'Anki text file (.txt)', hint: 'needs the CueDeck note types', icon: 'text', run: () => download(name + '.txt', toAnkiTsv(cards(), opt), 'text/plain') },
     { label: 'Two columns (Knowt, RemNote…)', icon: 'text', run: () => download(name + ' (two columns).txt', toTwoColumn(cards()), 'text/plain') },
-    { label: 'Markdown', icon: 'text', run: () => download(name + '.md', toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source }), 'text/markdown') },
+    { label: 'Markdown', icon: 'text', run: () => download(name + '.md', toMarkdown(cards(), { title: shownName(app.set), source: app.set.source }), 'text/markdown') },
     { label: 'JSON (backup)', icon: 'text', run: () => download(name + '.json', toJson({ ...app.set, cards: cards() }), 'application/json') },
     '-',
-    { label: 'Copy as text', icon: 'copy', run: () => { navigator.clipboard.writeText(toMarkdown(cards(), { title: app.set.source?.title, source: app.set.source })); toast('Copied.'); } },
+    { label: 'Copy as text', icon: 'copy', run: () => { navigator.clipboard.writeText(toMarkdown(cards(), { title: shownName(app.set), source: app.set.source })); toast('Copied.'); } },
     '-',
     ...Object.entries(QUIZ_TOOLS).map(([id, t]) => ({ label: t.name, hint: t.ext ? '.' + t.ext : 'copy', icon: t.ext ? 'download' : 'copy', run: () => quizDialog(app, id) })),
   ]);

@@ -7,6 +7,7 @@ import { generateCards } from '../lib/generate.js';
 import { getSet, putSet } from '../lib/db.js';
 import { carryOver, rebuiltSet, cantRebuild } from '../lib/rebuild.js';
 import { stripHtml, fmtTime } from '../lib/util.js';
+import { shownName } from '../lib/deck-name.js';
 
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const pos = (c) => c?.t ?? c?.page ?? 1e9;
@@ -19,7 +20,7 @@ export async function openRebuild(app, setId) {
 
   const ctrl = new AbortController();
   app.rebuilding = { setId, abort: ctrl };
-  const title = set.source?.title || 'Untitled';
+  const title = shownName(set);
   const opener = document.activeElement;
   const titleId = 'rb-title';
 

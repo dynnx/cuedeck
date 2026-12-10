@@ -248,6 +248,47 @@ export function confirmDialog(message, { ok = 'OK', danger = false } = {}) {
   });
 }
 
+let promptN = 0;
+/**
+ * Ask for one line of text, as confirmDialog asks a question. Resolves with the text (Enter or
+ * `ok`) or null (Esc, Cancel). `label` names the field; each `help` line is read with it.
+ */
+export function promptDialog(title, { value = '', label = 'Name', placeholder = '', help = [], ok = 'Save', maxLength } = {}) {
+  return new Promise((resolve) => {
+    const back = document.activeElement;
+    const id = 'prompt-' + ++promptN;
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); }
+      else if (e.key === 'Tab') trapTab(e, d);
+    };
+    const close = (v) => {
+      document.removeEventListener('keydown', key, true);
+      d.remove();
+      if (back?.isConnected) back.focus?.();
+      resolve(v);
+    };
+    const lines = help.filter(Boolean);
+    const input = h('input', {
+      type: 'text', id: id + '-in', value, placeholder, maxlength: maxLength, spellcheck: 'false', autocomplete: 'off',
+      'aria-describedby': lines.length ? lines.map((_, i) => `${id}-h${i}`).join(' ') : null,
+      onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); close(input.value); } },
+    });
+    document.addEventListener('keydown', key, true);
+    const d = h('div', { class: 'modal-backdrop', onclick: (e) => { if (e.target === d) close(null); } },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id + '-t' },
+        h('h2', { id: id + '-t' }, title),
+        h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: id + '-in' }, label), input,
+          lines.map((t, i) => h('span', { class: 'field-help', id: `${id}-h${i}` }, t))),
+        h('div', { class: 'row end' },
+          h('button', { class: 'btn', onclick: () => close(null) }, 'Cancel'),
+          h('button', { class: 'btn primary', onclick: () => close(input.value) }, ok))));
+    document.body.append(d);
+    input.focus();
+    input.select();
+  });
+}
+
 /** Keep Tab inside a dialog. */
 export function trapTab(e, root) {
   const f = [...root.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);

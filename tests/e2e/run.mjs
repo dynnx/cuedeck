@@ -680,6 +680,95 @@ try {
     await st.close(); await page.close(); await panel.close();
   }
 
+  // ===== R. rename a deck: Library ⋯ → Rename; the new name in the library, Cards view and study page =====
+  if (want('R')) {
+    const { page, panel } = await openPanel(`${FX}/article.html`, { settings: MOCK_SETTINGS });
+    await panel.getByText('No video here').waitFor({ timeout: 15000 });
+    await panel.evaluate(async () => {
+      const { putSet } = await import('../lib/db.js');
+      await putSet({ id: 'rn-e2e', key: 'e2e:rename', source: { kind: 'youtube', title: 'Lecture 7: Enzymes', url: 'https://www.youtube.com/watch?v=enz', videoId: 'enz', channel: 'Bio' }, createdAt: Date.now(),
+        cards: [
+          { id: 'rn-1', type: 'basic', front: 'What do enzymes lower?', back: 'Activation energy', exported: true },
+          { id: 'rn-2', type: 'basic', front: 'Where does a substrate bind?', back: 'The active site' },
+        ] });
+      await chrome.storage.local.set({ syncPhoneDecks: [{ id: 'ios-rn', title: 'Phone notes', deck: 'CueDeck::Phone notes', origin: 'iphone', updated: Date.now(),
+        source: { title: 'Phone notes', kind: 'pdf' }, cards: [{ id: 'ios-rn-1', type: 'basic', front: 'Q', back: 'A', page: 1 }] }] });
+      window.cuedeck.go('library');
+    });
+    const row = panel.locator('.librow[data-id="rn-e2e"]');
+    await row.waitFor();
+    const more = row.getByRole('button', { name: 'More for this deck' });
+    // Esc cancels.
+    await more.click();
+    await panel.getByRole('menuitem', { name: 'Rename' }).click();
+    const dlg = panel.getByRole('dialog', { name: 'Rename deck' });
+    const field = dlg.getByLabel('Deck name');
+    await field.waitFor();
+    const hint = await dlg.innerText();
+    await panel.waitForTimeout(250);
+    await panel.screenshot({ path: path.join(OUT, 'rename-dialog.png') });
+    await panel.keyboard.press('Escape');
+    const cancelled = !(await dlg.count()) && (await row.locator('.lib-title').innerText()) === 'Lecture 7: Enzymes';
+    check('R1 Rename asks in a labelled field: empty goes back to the video title, cards in Anki keep their deck; Esc cancels',
+      cancelled && /Leave it empty to use the video title, "Lecture 7: Enzymes"/.test(hint) && /Cards already in Anki stay in "CueDeck::Lecture 7: Enzymes"/.test(hint), hint.replace(/\n/g, ' | '));
+    // Enter saves; focus goes back to the row's ⋯ button.
+    await more.click();
+    await panel.getByRole('menuitem', { name: 'Rename' }).click();
+    await field.fill('Enzymes <b>review</b>');
+    await field.press('Enter');
+    await panel.waitForTimeout(300);
+    const saved = await panel.evaluate(async () => {
+      const s = await (await import('../lib/db.js')).getSet('rn-e2e');
+      return { name: s.name, deckName: s.deckName, focus: document.activeElement?.getAttribute('aria-label'), row: document.querySelector('.librow[data-id="rn-e2e"] .lib-title')?.textContent };
+    });
+    check('R2 Enter saves the new name (plain text), the row shows it, focus is back on the row; the Anki deck is kept',
+      saved.name === 'Enzymes review' && saved.row === 'Enzymes review' && saved.focus === 'More for this deck' && saved.deckName === 'CueDeck::Lecture 7: Enzymes', JSON.stringify(saved));
+    const phoneMenu = await (async () => {
+      await panel.locator('.phone-decks .icon-btn').first().click();
+      const items = await panel.locator('.menu .menu-item').allInnerTexts();
+      await panel.keyboard.press('Escape');
+      return items;
+    })();
+    check('R3 On your iPhone decks have no Rename', phoneMenu.length > 0 && !phoneMenu.some((t) => /Rename/.test(t)), phoneMenu.join(', '));
+    // Cards view: the name above the cards, with its own rename.
+    await row.locator('.lib-main').click();
+    await panel.locator('.set-title').waitFor();
+    const cardsView = { title: await panel.locator('.set-title').innerText(), deck: await panel.getByLabel('Deck name').inputValue() };
+    await panel.screenshot({ path: path.join(OUT, 'rename-cards-view.png') });
+    check('R4 Cards view shows the new name; the Anki deck stays where the sent cards are', cardsView.title === 'Enzymes review' && cardsView.deck === 'CueDeck::Lecture 7: Enzymes', JSON.stringify(cardsView));
+    await panel.getByRole('button', { name: 'Rename deck' }).click();
+    await field.fill('Enzymes, part 1');
+    await panel.getByRole('dialog', { name: 'Rename deck' }).getByRole('button', { name: 'Rename' }).click();
+    await panel.waitForTimeout(300);
+    const again = await panel.evaluate(() => ({ title: document.querySelector('.set-title')?.textContent, focus: document.activeElement?.id, open: window.cuedeck.set.name }));
+    check('R5 the pencil in the Cards view renames too; focus returns to it', again.title === 'Enzymes, part 1' && again.focus === 'set-rename' && again.open === 'Enzymes, part 1', JSON.stringify(again));
+    // Study page: the deck list and the deck page use the name.
+    const st = await ctx.newPage();
+    const errs = [];
+    st.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+    st.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+    await st.goto(`chrome-extension://${extId}/study/index.html`);
+    await st.locator('.deck-name').first().waitFor();
+    const names = await st.locator('.deck-name').allInnerTexts();
+    await st.locator('.deck-link', { hasText: 'Enzymes, part 1' }).click();
+    await st.locator('.deck-title h1').waitFor();
+    const h1 = await st.locator('.deck-title h1').innerText();
+    await st.screenshot({ path: path.join(OUT, 'rename-study-deck.png') });
+    check('R6 study page lists and opens the deck by its new name', names.includes('Enzymes, part 1') && !names.includes('Lecture 7: Enzymes') && h1 === 'Enzymes, part 1', `${names.join(', ')} | ${h1}`);
+    // Rename on the study page; empty goes back to the video title, and the open side panel follows.
+    await st.getByRole('button', { name: 'Rename deck' }).click();
+    await st.getByLabel('Deck name').fill('');
+    await st.getByLabel('Deck name').press('Enter');
+    await st.locator('.deck-title h1', { hasText: 'Lecture 7: Enzymes' }).waitFor({ timeout: 5000 });
+    await panel.waitForTimeout(400);
+    const after = await panel.evaluate(async () => ({ stored: 'name' in (await (await import('../lib/db.js')).getSet('rn-e2e')), open: window.cuedeck.set.name ?? null, title: document.querySelector('.set-title')?.textContent }));
+    const focusBack = await st.evaluate(() => document.activeElement?.id);
+    check('R7 clearing the name on the study page goes back to the video title, here and in the side panel',
+      !after.stored && after.open === null && after.title === 'Lecture 7: Enzymes' && focusBack === 'deck-rename', JSON.stringify({ ...after, focusBack }));
+    check('R8 study page: no console errors while renaming', errs.length === 0, errs.slice(0, 3).join(' | '));
+    await st.close(); await page.close(); await panel.close();
+  }
+
   // ===== E. Videos without captions =====
   if (want('E')) {
     const { page, panel } = await openPanel(`${FX}/nocaps.html`, { settings: { provider: 'openai', stt: { engine: 'local', localModel: 'onnx-community/whisper-tiny.en' } } });

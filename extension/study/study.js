@@ -15,6 +15,7 @@ import { h, icon, plural } from './dom.js';
 import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './render.js';
 import { answerTime, sessionSummary } from './summary.js';
 import { CHANGE_KEY, editProblem, applyEdit, removeCard, restoreCard } from './edit.js';
+import { renameSet, renameNote, NAME_MAX } from '../lib/deck-name.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -38,6 +39,7 @@ async function load() {
   app.settings = settings;
   app.history = history;
   app.design = ext?.design || {};
+  app.ankiDeck = ext?.anki?.deck; // the Anki deck name template, for renames (lib/deck-name.js)
   applyTheme(ext?.ui?.theme);
 }
 
@@ -240,7 +242,8 @@ function renderDeck(id) {
 
   const head = h('header', { class: 'page-head deck-head' },
     h('a', { class: 'crumb', href: '#' }, icon('back', 14), 'All decks'),
-    h('h1', {}, d.title),
+    h('div', { class: 'deck-title' }, h('h1', {}, d.title),
+      h('button', { class: 'btn ghost icon-only', id: 'deck-rename', type: 'button', onclick: () => openRename(d), 'aria-label': 'Rename deck', title: 'Rename deck' }, icon('pencil'))),
     h('p', { class: 'muted meta' },
       [d.source.channel, plural(d.cards.length, 'note') + (cards.length !== d.cards.length ? ` · ${plural(cards.length, 'card')}` : '')].filter(Boolean).join(' · '),
       link ? h('a', { class: 'ext', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the video', icon('external', 12)) : null));
@@ -344,6 +347,54 @@ function confirmRemoveDeck(d) {
   document.body.append(dlg);
   dlg.showModal();
   ok.focus();
+}
+
+/** Rename the deck. Empty goes back to the source's title; the iPhone gets it on the next sync. */
+async function openRename(d) {
+  if (document.querySelector('dialog[open]')) return;
+  const set = await getSet(d.id).catch(() => null);
+  if (!set) return;
+  const original = set.source?.title || 'Untitled';
+  const word = { youtube: 'video', video: 'video', pdf: 'PDF', page: 'page' }[set.source?.kind] || 'original';
+  const input = h('input', { type: 'text', id: 'rn-name', class: 'rn-input', value: set.name || original, placeholder: original, maxlength: NAME_MAX, autocomplete: 'off', 'aria-describedby': 'rn-help rn-anki' });
+  const dlg = h('dialog', { class: 'sheet rename', 'aria-labelledby': 'rn-title' });
+  const close = () => dlg.close();
+  let raw = null;
+  dlg.append(h('form', { method: 'dialog', onsubmit: (e) => { e.preventDefault(); raw = input.value; close(); } },
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'rn-title' }, 'Rename deck'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' },
+      h('label', { class: 'edit-label', for: 'rn-name' }, 'Deck name'), input,
+      h('p', { class: 'muted small', id: 'rn-help' }, `Leave it empty to use the ${word} title, "${original}".`),
+      h('p', { class: 'muted small', id: 'rn-anki' }, renameNote(set, app.ankiDeck))),
+    h('div', { class: 'sheet-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Rename'))));
+  dlg.addEventListener('close', async () => {
+    dlg.remove();
+    if (raw !== null) await saveRename(d.id, raw);
+    document.getElementById('deck-rename')?.focus();
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  input.focus();
+  input.select();
+}
+
+async function saveRename(id, raw) {
+  try {
+    const set = await getSet(id);
+    if (!set) return;
+    const r = renameSet(set, raw, { template: app.ankiDeck });
+    if (!r.changed) return;
+    await putSet(r.set);
+    // The side panel open on this set takes the name too, so its next save keeps it.
+    chrome.storage?.local?.set({ [CHANGE_KEY]: { set: id, at: Date.now(), op: 'rename', name: r.set.name || '', deckName: r.set.deckName || '' } }).catch(() => {});
+    const d = deckFromSet({ ...r.set, updatedAt: Date.now() });
+    app.decks = app.decks.map((x) => (x.id === id ? d : x));
+    toast('Deck renamed');
+    if (parseHash().view === 'deck') renderDeck(id);
+  } catch (e) { console.warn(e); toast('Could not rename the deck'); }
 }
 
 // ======================================================================= study session
@@ -953,7 +1004,11 @@ const syncSoon = () => sync?.scheduleSync();
 const syncNowQuiet = async () => { const st = await syncReady(); if (st) sync?.syncNow({ settings: st }).catch(() => {}); };
 reviewListeners.add(syncSoon);
 changeListeners.add(syncSoon); // a card edited or deleted here, a deck removed
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNowQuiet(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { syncNowQuiet(); return; }
+  // Back on this tab: decks renamed or changed in the side panel meanwhile show as they are now.
+  if (app.view !== 'study' && !document.querySelector('dialog[open]')) { await load(); refresh(); }
+});
 syncNowQuiet();
 
 await load();
