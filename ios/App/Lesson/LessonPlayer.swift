@@ -1,0 +1,325 @@
+import Foundation
+import AVFoundation
+import NaturalLanguage
+import Observation
+import CueDeckCore
+
+/// The system voice reading a lesson: the best voice the iPhone has in the lesson's language
+/// (premium, then enhanced; Settings › Accessibility › Spoken Content › Voices adds more), and
+/// the word being read, for the captions.
+@MainActor @Observable
+final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+    @ObservationIgnored private let synth = AVSpeechSynthesizer()
+    @ObservationIgnored private var voice: AVSpeechSynthesisVoice?
+    @ObservationIgnored private var current: AVSpeechUtterance?
+    @ObservationIgnored private var done: (() -> Void)?
+    /// The part of the text being read now (for the captions).
+    private(set) var range: NSRange?
+    private(set) var voiceName = ""
+
+    override init() {
+        super.init()
+        synth.delegate = self
+    }
+
+    var isPaused: Bool { synth.isPaused }
+
+    /// Picks the voice for this language ("en", "es-MX"…).
+    func choose(language: String) {
+        let infos = AVSpeechSynthesisVoice.speechVoices().map { v in
+            VoiceInfo(name: v.name, identifier: v.identifier, language: v.language,
+                      quality: v.quality == .premium ? .premium : v.quality == .enhanced ? .enhanced : .standard)
+        }
+        let best = Lessons.rankVoices(infos, language: language).first
+        let base = language.split(separator: "-").first.map(String.init) ?? language
+        if let best, best.language.lowercased().hasPrefix(base.lowercased()) {
+            voice = AVSpeechSynthesisVoice(identifier: best.identifier)
+        } else {
+            voice = AVSpeechSynthesisVoice(language: language)
+        }
+        voiceName = voice?.name ?? ""
+    }
+
+    /// Speaks `text` at `speed` (1 = normal) and calls `done` when it has been read (not when stopped).
+    func speak(_ text: String, speed: Double, done: @escaping () -> Void) {
+        stop()
+        activateAudio()
+        let u = AVSpeechUtterance(string: text)
+        u.voice = voice
+        u.rate = Self.rate(speed)
+        u.postUtteranceDelay = 0.25
+        current = u
+        self.done = done
+        range = nil
+        synth.speak(u)
+    }
+
+    static func rate(_ speed: Double) -> Float {
+        let r = Float(Double(AVSpeechUtteranceDefaultSpeechRate) * pow(speed, 0.6))
+        return min(max(r, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+    }
+
+    func pause() { synth.pauseSpeaking(at: .word) }
+    func resume() { synth.continueSpeaking() }
+
+    func stop() {
+        done = nil
+        current = nil
+        range = nil
+        if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
+    }
+
+    func activateAudio() {
+        // Plays with the ring switch off, and lowers music while it talks.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    func deactivateAudio() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, willSpeakRangeOfSpeechString r: NSRange, utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let c = self.current, ObjectIdentifier(c) == id else { return }
+                self.range = r
+            }
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let c = self.current, ObjectIdentifier(c) == id else { return }
+                self.range = nil
+                let d = self.done
+                self.done = nil
+                self.current = nil
+                d?()
+            }
+        }
+    }
+
+    /// The language a lesson is written in, by its narration.
+    static func language(of lesson: Lesson) -> String {
+        let text = lesson.scenes.map(\.say).joined(separator: " ")
+        let r = NLLanguageRecognizer()
+        r.processString(text)
+        let found = r.dominantLanguage?.rawValue ?? Locale.current.language.languageCode?.identifier ?? "en"
+        // The reader's own region when it's their language ("en" → "en-GB" in the UK).
+        if Locale.current.language.languageCode?.identifier == found, let region = Locale.current.region?.identifier {
+            return "\(found)-\(region)"
+        }
+        return found
+    }
+}
+
+/// A lesson playing: which beat, playing or paused, the check's answer, voice and speed.
+/// Never touches the card's reviews.
+@MainActor @Observable
+final class LessonPlayer {
+    let lesson: Lesson
+    let beats: [Beat]
+    /// "Try one like it": stop after the problem, so the student works it first.
+    let stopAfterFirst: Bool
+    let speaker = LessonSpeaker()
+
+    private(set) var index = 0
+    private(set) var playing = false
+    private(set) var finished = false
+    /// At a check, read out and waiting for a tap.
+    private(set) var waiting = false
+    /// Stopped after the problem ("Try one like it").
+    private(set) var heldForTry = false
+    /// The choice picked in each check scene.
+    private(set) var picked: [Int: Int] = [:]
+    private(set) var started = false
+
+    var voiceOn: Bool {
+        didSet {
+            UserDefaults.standard.set(voiceOn, forKey: "lesson.voice")
+            if playing && !waiting { runBeat() } else { speaker.stop() }
+        }
+    }
+    var speed: Double { didSet { UserDefaults.standard.set(speed, forKey: "lesson.speed") } }
+
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var token = 0
+    /// Paused partway through a beat read without the voice: the beat starts again on play.
+    @ObservationIgnored private var pausedSpeech = false
+
+    static let speeds: [Double] = [0.75, 1, 1.25, 1.5]
+
+    init(lesson: Lesson, stopAfterFirst: Bool = false) {
+        self.lesson = lesson
+        beats = Lessons.beats(lesson)
+        self.stopAfterFirst = stopAfterFirst
+        let d = UserDefaults.standard
+        voiceOn = d.object(forKey: "lesson.voice") as? Bool ?? true
+        let s = d.double(forKey: "lesson.speed")
+        speed = Self.speeds.contains(s) ? s : 1
+        speaker.choose(language: LessonSpeaker.language(of: lesson))
+    }
+
+    var beat: Beat? { beats.indices.contains(index) ? beats[index] : nil }
+    var sceneIndex: Int { beat?.scene ?? max(0, lesson.scenes.count - 1) }
+    var scene: LessonScene { lesson.scenes[sceneIndex] }
+
+    /// The step to highlight on the stage: the narrated step, or all of them once finished.
+    var step: Int {
+        guard let b = beat else { return scene.steps.count - 1 }
+        return scene.steps.isEmpty ? 0 : b.step
+    }
+
+    /// What's being read now (the captions).
+    var caption: String {
+        guard let b = beat else { return "" }
+        if waiting { return b.say }
+        return spoken(b)
+    }
+
+    var progress: Double { beats.isEmpty ? 1 : finished ? 1 : Double(index) / Double(beats.count) }
+
+    func spoken(_ b: Beat) -> String {
+        let sc = lesson.scenes[b.scene]
+        guard sc.kind == .check, b.step == 1 else { return b.say }
+        guard let p = picked[b.scene] else { return b.say }
+        return sc.choices.indices.contains(p) && sc.choices[p] == sc.answer ? "Right! \(b.say)" : "Not quite. \(b.say)"
+    }
+
+    // MARK: Controls
+
+    func start() {
+        guard !started else { return }
+        started = true
+        play()
+    }
+
+    func play() {
+        if finished { replay(); return }
+        if heldForTry { heldForTry = false; index = min(index + 1, beats.count); playing = true; runBeat(); return }
+        playing = true
+        if voiceOn && speaker.isPaused && !pausedSpeech { speaker.resume(); return }
+        pausedSpeech = false
+        if waiting { return }
+        runBeat()
+    }
+
+    func pause() {
+        playing = false
+        if voiceOn { speaker.pause() } else { pausedSpeech = true }
+        timer?.cancel()
+    }
+
+    func toggle() { playing ? pause() : play() }
+
+    func replay() {
+        stopAll()
+        picked = [:]
+        finished = false
+        heldForTry = false
+        index = 0
+        playing = true
+        runBeat()
+    }
+
+    func nextScene() {
+        let s = sceneIndex
+        guard let i = beats.firstIndex(where: { $0.scene > s }) else { finish(); return }
+        jump(to: i)
+    }
+
+    func previousScene() {
+        if finished { jump(to: beats.firstIndex { $0.scene == lesson.scenes.count - 1 } ?? 0); return }
+        let s = sceneIndex
+        let first = beats.firstIndex { $0.scene == s } ?? 0
+        // Partway into a scene: back to its start; at its start: the scene before.
+        if index > first { jump(to: first) } else { jump(to: beats.firstIndex { $0.scene == s - 1 } ?? 0) }
+    }
+
+    func jump(to i: Int) {
+        stopAll()
+        finished = false
+        heldForTry = false
+        index = max(0, min(i, beats.count - 1))
+        if let b = beat, b.step == 1, lesson.scenes[b.scene].kind == .check, picked[b.scene] == nil {
+            index -= 1 // never past an unanswered check's question
+        }
+        if let b = beat, lesson.scenes[b.scene].kind == .check, b.step == 0 { picked[b.scene] = nil }
+        if playing { runBeat() }
+    }
+
+    /// The student's answer to the check: the answer beat follows, right or wrong.
+    func pick(_ choice: Int) {
+        guard let b = beat, lesson.scenes[b.scene].kind == .check, picked[b.scene] == nil else { return }
+        picked[b.scene] = choice
+        stopAll()
+        if b.step == 0 { index += 1 }
+        playing = true
+        runBeat()
+    }
+
+    func stopAll() {
+        token += 1
+        timer?.cancel()
+        timer = nil
+        speaker.stop()
+        waiting = false
+        pausedSpeech = false
+    }
+
+    func close() {
+        playing = false
+        stopAll()
+        speaker.deactivateAudio()
+    }
+
+    // MARK: Running
+
+    private func runBeat() {
+        token += 1
+        let t = token
+        timer?.cancel()
+        waiting = false
+        guard let b = beat else { finish(); return }
+        let text = spoken(b)
+        if voiceOn {
+            speaker.speak(text, speed: speed) { [weak self] in self?.beatDone(t) }
+        } else {
+            speaker.stop()
+            let secs = Lessons.beatSeconds(text, rate: speed)
+            timer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(secs))
+                guard !Task.isCancelled else { return }
+                self?.beatDone(t)
+            }
+        }
+    }
+
+    private func beatDone(_ t: Int) {
+        guard t == token, playing, let b = beat else { return }
+        if b.wait && picked[b.scene] == nil {
+            waiting = true
+            return
+        }
+        if stopAfterFirst && index == 0 {
+            heldForTry = true
+            playing = false
+            return
+        }
+        index += 1
+        if index >= beats.count { finish() } else { runBeat() }
+    }
+
+    private func finish() {
+        token += 1
+        timer?.cancel()
+        index = beats.count
+        finished = true
+        playing = false
+        waiting = false
+    }
+}

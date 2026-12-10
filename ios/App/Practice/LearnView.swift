@@ -21,6 +21,7 @@ struct LearnView: View {
     @State private var outcome: Outcome?
     @State private var hits = 0
     @State private var misses = 0
+    @State private var teaching: LessonTarget?
 
     enum Phase { case asking, summary, done }
 
@@ -60,6 +61,7 @@ struct LearnView: View {
         .sensoryFeedback(.success, trigger: hits)
         .sensoryFeedback(.error, trigger: misses)
         .onAppear(perform: begin)
+        .fullScreenCover(item: $teaching) { t in LessonSheet(target: t) }
     }
 
     private func headerText(_ p: LearnProgress) -> String {
@@ -129,6 +131,9 @@ struct LearnView: View {
                     Label(o.right ? "Correct" : "Not quite", systemImage: o.right ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .font(.headline).foregroundStyle(o.right ? .green : .red)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if outcome?.right == false {
+                    TeachThisButton { teaching = LessonTarget(card: q.item.studyCard.card, deckId: deck.id) }
                 }
                 ContinueButton(action: next)
             }
