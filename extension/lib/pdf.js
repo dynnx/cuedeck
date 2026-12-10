@@ -109,10 +109,11 @@ export async function readPdf(data, { onProgress, signal, fileName = '' } = {}) 
 /**
  * Draws pages `ns` of a PDF, one at a time, and hands each canvas to `each(n, canvas)` (awaited;
  * the canvas is freed after). The long side is about `maxSide` pixels. A page that can't be
- * drawn is skipped (as in readPdf, one broken page doesn't stop the rest); cancelling throws
- * an AbortError, not whatever pdf.js says when its worker is stopped.
+ * drawn is skipped (as in readPdf, one broken page doesn't stop the rest) and handed to
+ * `skip(n)` instead, so a caller counting pages still gets to the end; cancelling throws an
+ * AbortError, not whatever pdf.js says when its worker is stopped.
  */
-export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each } = {}) {
+export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each, skip } = {}) {
   if (signal?.aborted) throw abortErr();
   const pdfjs = await loadPdfjs();
   const bytes = new Uint8Array(data instanceof ArrayBuffer ? data.slice(0) : data);
@@ -140,6 +141,7 @@ export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each } 
       } catch {
         if (signal?.aborted) throw abortErr();
         if (canvas) canvas.width = canvas.height = 0;
+        await skip?.(n);
         continue;
       }
       await each(n, canvas);

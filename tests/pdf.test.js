@@ -305,9 +305,10 @@ test('renderPdfPages: a page that cannot be drawn is skipped; cancelling mid-pag
   try {
     // No page can be drawn: nothing is handed on, and the rest of the PDF still loads.
     globalThis.document = fakeDocument(() => { throw new Error('Canvas exceeds max size'); });
-    const seen = [];
-    await renderPdfPages(bytes, [1, 2], { each: async (n) => seen.push(n) });
+    const seen = [], skipped = [];
+    await renderPdfPages(bytes, [1, 2], { each: async (n) => seen.push(n), skip: (n) => skipped.push(n) });
     assert.deepEqual(seen, []);
+    assert.deepEqual(skipped, [1, 2], 'each skipped page is reported, so progress counts reach the end');
     // Cancelled while a page is being drawn: an AbortError, not the drawing's own error.
     const ac = new AbortController();
     globalThis.document = fakeDocument(() => { ac.abort(); throw new Error('Worker was destroyed'); });

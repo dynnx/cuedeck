@@ -270,6 +270,8 @@ async function readPictures(bytes, doc, job) {
   const finishPage = () => { job.done += 1; app.renderSoft(); };
   await renderPdfPages(bytes, todo, {
     signal: job.abort.signal, maxSide: 1600,
+    // A page that couldn't be drawn still counts toward the progress; a scanned one is left out.
+    skip: (n) => { if (scanned.has(n)) failed += 1; finishPage(); },
     each: async (n, canvas) => {
       // Text pages: cut their embedded pictures now (the canvas is gone after this call).
       for (const f of figuresByPage.get(n) || []) {
