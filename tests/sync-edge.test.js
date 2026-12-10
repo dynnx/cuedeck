@@ -1,10 +1,10 @@
 // Sync edge cases that could lose or corrupt someone's decks, edits or study progress: tombstones,
-// emptied decks, iPhone edits in odd orders, truncated and damaged files, file size in bytes.
-// Fake GitHub, no network.
+// emptied decks, iPhone edits in odd orders, truncated and damaged files, file size in bytes,
+// rate limits and syncs that overlap. Fake GitHub, no network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildDeck, buildLocalDoc, mergeDocs, syncNow, readGist, fitFile, applyEdits, editTarget, gh as ghFetch,
+  buildDeck, buildLocalDoc, mergeDocs, syncNow, readGist, fitFile, applyEdits, editTarget, retryDelay, scheduleSync, gh as ghFetch,
   FILE, FORMAT, VERSION, KEEP_TOMBSTONES, SyncError,
 } from '../extension/lib/sync.js';
 import { DEFAULTS } from '../extension/lib/settings.js';
@@ -173,6 +173,19 @@ test('edits made while the set was being edited in the browser at the same momen
   assert.equal(r.sets[0].cards[0].front, 'Q 1?');
 });
 
+test('the library is read again before edits are saved, so a change made during the sync is not overwritten', async () => {
+  const start = set('a', [card('1'), card('2')], { updatedAt: NOW - DAY });
+  // While the gist was being read, the person fixed card 2 in the side panel.
+  const now = { ...start, cards: [start.cards[0], { ...start.cards[1], back: 'fixed in Chrome' }], updatedAt: NOW - 10 };
+  const remote = fileDoc({ decks: { a: buildDeck(start) }, edits: edit('a', '1', NOW - 5, { front: 'fixed on the phone' }) });
+  const gh = fakeGitHub({ gists: [ours(remote)] });
+  const saved = [];
+  await run(gh, { sets: [start], reload: async () => [now], save: async (x) => saved.push(x) });
+  assert.equal(saved.length, 1);
+  assert.deepEqual(saved[0].cards.map((c) => [c.front, c.back]), [['fixed on the phone', 'A 1'], ['Q 2?', 'fixed in Chrome']]);
+  assert.deepEqual(written(gh).decks.a.cards.map((c) => c.back), ['A 1', 'fixed in Chrome']);
+});
+
 // ------------------------------------------------------------------ reviews
 
 test('reviews: a tie keeps the file\'s entry, an entry for a deleted deck is kept, odd entries pass through', () => {
@@ -237,4 +250,62 @@ test('a gist whose file was removed gets the file again, keeping the other files
   assert.equal(st.wrote, true);
   assert.deepEqual(Object.keys(gh.gists[0].files).sort(), [FILE, 'subling-sync.json']);
   assert.equal(gh.gists[0].files['subling-sync.json'].content, '{"format":"subling-sync"}');
+});
+
+// ------------------------------------------------------------------ rate limits and overlapping syncs
+
+test('retryDelay: GitHub\'s wait on a rate limit, growing waits on network and server errors, none for the rest', () => {
+  assert.equal(retryDelay(new SyncError('slow', { rateLimited: true, retryAfter: 120000 }), 0), 120000);
+  assert.equal(retryDelay(new SyncError('slow', { rateLimited: true, retryAfter: 1000 }), 0), 5000, 'at least 5 s');
+  const net = new SyncError('net', { network: true });
+  const waits = [0, 1, 2, 3, 4, 5].map((n) => retryDelay(net, n));
+  assert.deepEqual(waits.slice(0, 4), [30000, 60000, 120000, 240000]);
+  assert.ok(waits.every((w, i) => i === 0 || w >= waits[i - 1]));
+  assert.ok(waits.at(-1) <= 30 * 60000, 'capped at 30 min');
+  assert.equal(retryDelay(new SyncError('slow', { rateLimited: true, retryAfter: 1e9 }), 0), 3600000, 'never more than an hour');
+  assert.equal(retryDelay(new SyncError('server', { status: 502 }), 0), 30000);
+  assert.equal(retryDelay(new SyncError('bad token', { status: 401, badToken: true }), 0), 0);
+  assert.equal(retryDelay(new SyncError('damaged'), 0), 0);
+  assert.equal(retryDelay(new SyncError('cut', { incomplete: true }), 0), 30000);
+  assert.equal(retryDelay(net, 99), 0, 'gives up after a while');
+});
+
+test('scheduleSync tries again after a rate limit, at the time GitHub asked for', async () => {
+  const timers = [];
+  const fakeTimers = { set: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clear: () => {} };
+  let calls = 0;
+  const sync = async () => {
+    calls++;
+    if (calls === 1) throw new SyncError('slow down', { rateLimited: true, retryAfter: 90000 });
+    return {};
+  };
+  scheduleSync({ delay: 10, load: async () => settings(), sync, timers: fakeTimers });
+  assert.equal(timers.length, 1);
+  await timers[0].f();
+  assert.equal(calls, 1);
+  assert.equal(timers.length, 2);
+  assert.equal(timers[1].ms, 90000);
+  await timers[1].f();
+  assert.equal(calls, 2);
+  assert.equal(timers.length, 2, 'no more retries after a success');
+});
+
+test('a change made while a sync is running gets its own sync right after, instead of being lost', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let reads = 0;
+  const gh = fakeGitHub({ gists: [ours(fileDoc())] });
+  const slow = async (url, opts) => { if (!opts?.method || opts.method === 'GET') { reads++; if (reads === 1) await gate; } return gh.fetch(url, opts); };
+  const lib = [set('a', [card('1')], { updatedAt: NOW - DAY })];
+  const deps = { fetch: slow, now: NOW, settings: settings(), storage: memStorage({ gistId: 'g' }), reviews: null, save: async () => {}, phoneStore: async () => {} };
+  const first = syncNow({ ...deps, sets: [...lib] });
+  // The person adds a card while the first sync waits on GitHub.
+  lib.push(set('b', [card('2')], { updatedAt: NOW - 5 }));
+  const second = syncNow({ ...deps, sets: [...lib] });
+  const third = syncNow({ ...deps, sets: [...lib] });
+  assert.equal(second, third, 'one follow-up sync, not one per call');
+  release();
+  await first;
+  await second;
+  assert.deepEqual(Object.keys(written(gh).decks).sort(), ['a', 'b']);
 });

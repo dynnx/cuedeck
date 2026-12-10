@@ -429,18 +429,31 @@ async function defaultPhoneStore(decks) {
 const hashDesign = (d) => stable(d || {});
 
 let running = null;
+let queued = null, queuedDeps = null;
 
 /**
- * Sync now. Deps are injectable for tests: { fetch, now, settings, sets, storage }.
+ * Sync now. Deps are injectable for tests: { fetch, now, settings, sets, reload, storage, reviews, save, phoneStore }.
  * Returns the new syncState. Errors are stored in syncState.lastError and rethrown.
+ * Called while a sync runs, it runs one more sync right after (whatever the number of calls), since
+ * the running one may have read the library before the change that asked for this one.
  */
 export function syncNow(deps = {}) {
-  if (running) return running;
+  if (running) {
+    queuedDeps = deps;
+    queued ||= running.catch(() => {}).then(() => {
+      const d = queuedDeps;
+      queued = queuedDeps = null;
+      return syncNow(d);
+    });
+    return queued;
+  }
   running = runSync(deps).finally(() => { running = null; });
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore } = {}) {
+  // The library as it is when edits are saved (tests that pass `sets` have no library to read).
+  if (reload === undefined) reload = sets ? null : defaultSets;
   settings = settings || await defaultSettings();
   const token = (settings.sync?.token || '').trim();
   const state = { ...(await storage.get()) };
@@ -468,7 +481,13 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     }
 
     // Card edits made on the iPhone: applied to the library before it is turned into decks.
-    const ed = applyEdits(sets, remote?.edits, now);
+    let ed = applyEdits(sets, remote?.edits, now);
+    if (ed.changed.length && reload) {
+      // The library was read before the gist: a set changed in the meantime (the person editing a
+      // card) would be overwritten by the copy read then. Apply the edits to the sets as they are now.
+      sets = await reload();
+      ed = applyEdits(sets, remote?.edits, now);
+    }
     for (const s of ed.changed) await save(s);
     sets = ed.sets;
 
@@ -509,17 +528,46 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
   }
 }
 
+const MIN = 60000;
+export const RETRIES = 6;
+
+/**
+ * How long to wait before an automatic sync tries again after `e`, or 0 not to. A rate limit waits
+ * as long as GitHub asked (5 s to an hour); a network, server or incomplete-read error waits 30 s,
+ * then twice as long each time up to 30 min. Errors a retry can't fix (token, permission, a damaged
+ * or newer file, too big) wait for the person. After RETRIES attempts it stops until the next change.
+ */
+export function retryDelay(e, attempt = 0) {
+  if (!e || attempt >= RETRIES) return 0;
+  if (e.rateLimited) return Math.min(60 * MIN, Math.max(5000, +e.retryAfter || MIN));
+  if (e.network || e.incomplete || e.status >= 500) return Math.min(30 * MIN, 30000 * 2 ** attempt);
+  return 0;
+}
+
 let timer = null;
-/** Sync a few seconds after the last change, when a token is set and auto-sync is on. */
-export function scheduleSync({ delay = 4000, load = defaultSettings } = {}) {
-  clearTimeout(timer);
-  timer = setTimeout(async () => {
+let holdUntil = 0; // after a rate limit, no automatic sync before this time
+const defaultTimers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
+
+/**
+ * Sync a few seconds after the last change, when a token is set and auto-sync is on. When GitHub
+ * rate-limits or can't be reached, it tries again later (retryDelay); a change meanwhile never
+ * syncs before a rate limit is over. `sync` and `timers` are injectable for tests.
+ */
+export function scheduleSync({ delay = 4000, load = defaultSettings, sync = syncNow, timers = defaultTimers, attempt = 0 } = {}) {
+  timers.clear(timer);
+  const wait = Math.max(delay, holdUntil - Date.now());
+  timer = timers.set(async () => {
+    timer = null;
     try {
       const s = await load();
       if (!s.sync?.token || s.sync.auto === false) return;
-      await syncNow({ settings: s });
+      await sync({ settings: s });
+      holdUntil = 0;
     } catch (e) {
       console.warn('CueDeck sync:', e.message || e);
+      const again = retryDelay(e, attempt);
+      if (e?.rateLimited) holdUntil = Date.now() + again;
+      if (again) scheduleSync({ delay: again, load, sync, timers, attempt: attempt + 1 });
     }
-  }, delay);
+  }, wait);
 }
