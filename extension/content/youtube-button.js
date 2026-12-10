@@ -8,7 +8,7 @@
     if (!tip) {
       tip = document.createElement('div');
       tip.id = 'cuedeck-yt-tip';
-      tip.textContent = 'Click the CueDeck icon in Chrome\'s toolbar to open the panel.';
+      tip.textContent = 'Click the CueDeck icon in the toolbar (or the extensions menu) to open the panel.';
       document.body.appendChild(tip);
     }
     const r = btn.getBoundingClientRect();

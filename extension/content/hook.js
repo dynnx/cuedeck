@@ -65,18 +65,22 @@
   };
   XHR.send = function () {
     try {
-      this.addEventListener('load', () => {
-        try {
-          const url = this.responseURL || this.__cdUrl;
-          if (!shouldInspect(url, this.getResponseHeader('content-type'))) return;
-          let text = null;
-          if (this.responseType === '' || this.responseType === 'text') text = this.responseText;
-          else if (this.responseType === 'json') text = JSON.stringify(this.response);
-          else if (this.responseType === 'arraybuffer' && this.response) text = new TextDecoder().decode(this.response);
-          else if (this.responseType === 'blob' && this.response) { this.response.text().then((t) => store(url, t), () => {}); return; }
-          if (text) store(url, text);
-        } catch { /* ignore */ }
-      });
+      // One listener per request object, however often the page reuses it (open/send again).
+      if (!this.__cdListening) {
+        this.__cdListening = true;
+        this.addEventListener('load', () => {
+          try {
+            const url = this.responseURL || this.__cdUrl;
+            if (!shouldInspect(url, this.getResponseHeader('content-type'))) return;
+            let text = null;
+            if (this.responseType === '' || this.responseType === 'text') text = this.responseText;
+            else if (this.responseType === 'json') text = JSON.stringify(this.response);
+            else if (this.responseType === 'arraybuffer' && this.response) text = new TextDecoder().decode(this.response);
+            else if (this.responseType === 'blob' && this.response) { this.response.text().then((t) => store(url, t), () => {}); return; }
+            if (text) store(url, text);
+          } catch { /* ignore */ }
+        });
+      }
     } catch { /* ignore */ }
     return origSend.apply(this, arguments);
   };

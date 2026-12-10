@@ -45,26 +45,27 @@ async function openPanel(tabId, windowId) {
   }
 }
 
-async function setPending(obj) {
-  await chrome.storage.session.set({ pending: { ...obj, at: Date.now() } });
+// The request is stored before the panel is asked to open, in the same turn: sidePanel.open needs
+// the click's user gesture (no await before it), and a panel that opens now finds the request
+// already there when it starts (an open panel hears it through storage.onChanged).
+function setPending(obj) {
+  return chrome.storage.session.set({ pending: { ...obj, at: Date.now() } }).catch(() => {});
 }
 
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
-  // Open first (needs the click's user gesture), then hand the request over.
+  if (tab?.windowId == null) return;
+  const saving = info.menuItemId === 'cd-selection'
+    ? setPending({ type: 'selection', text: info.selectionText || '', url: tab.url, title: tab.title, tabId: tab.id })
+    : setPending({ type: 'video', tabId: tab.id });
   const opening = chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-  if (info.menuItemId === 'cd-selection') {
-    setPending({ type: 'selection', text: info.selectionText || '', url: tab?.url, title: tab?.title, tabId: tab?.id });
-  } else {
-    setPending({ type: 'video', tabId: tab?.id });
-  }
-  return opening;
+  return Promise.all([saving, opening]);
 });
 
 chrome.commands?.onCommand.addListener((command, tab) => {
-  if (command === 'cards-from-last-minute') {
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-    setPending({ type: 'last-minute', tabId: tab?.id });
-  }
+  if (command !== 'cards-from-last-minute' || tab?.windowId == null) return;
+  const saving = setPending({ type: 'last-minute', tabId: tab.id });
+  const opening = chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  return Promise.all([saving, opening]);
 });
 
 // ---- offscreen document (speech-to-text) ----
@@ -83,37 +84,34 @@ async function ensureOffscreen() {
   await creating;
 }
 
+const handlers = {
+  'open-panel': async (msg, sender) => {
+    const saving = msg.pending ? setPending({ ...msg.pending, tabId: sender.tab?.id }) : null;
+    const ok = await openPanel(sender.tab?.id, sender.tab?.windowId); // called before any await: keeps the click's gesture
+    await saving;
+    return { ok };
+  },
+  'ensure-offscreen': async () => {
+    await ensureOffscreen();
+    return { ok: true };
+  },
+  'close-offscreen': async () => {
+    try { await chrome.offscreen.closeDocument(); } catch { /* none open */ }
+    return { ok: true };
+  },
+  'tab-stream-id': async (msg) => ({ id: await chrome.tabCapture.getMediaStreamId({ targetTabId: msg.tabId }) }),
+  'capture-visible': async (msg) => ({ dataUrl: await chrome.tabs.captureVisibleTab(msg.windowId, { format: 'jpeg', quality: 85 }) }),
+  'badge': async (msg) => {
+    await chrome.action.setBadgeBackgroundColor({ color: '#0a84ff' });
+    await chrome.action.setBadgeText({ text: msg.text || '', tabId: msg.tabId });
+    return { ok: true };
+  },
+};
+
+// Messages for the offscreen document or the panel, and types this worker doesn't know, are left
+// to their own listeners (returning false), so the worker never answers for them.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.target === 'offscreen' || msg?.target === 'panel') return false;
-  (async () => {
-    switch (msg?.type) {
-      case 'open-panel': {
-        const ok = await openPanel(sender.tab?.id, sender.tab?.windowId);
-        if (msg.pending) await setPending({ ...msg.pending, tabId: sender.tab?.id });
-        return { ok };
-      }
-      case 'ensure-offscreen':
-        await ensureOffscreen();
-        return { ok: true };
-      case 'close-offscreen':
-        try { await chrome.offscreen.closeDocument(); } catch { /* none open */ }
-        return { ok: true };
-      case 'tab-stream-id': {
-        const id = await chrome.tabCapture.getMediaStreamId({ targetTabId: msg.tabId });
-        return { id };
-      }
-      case 'capture-visible': {
-        const dataUrl = await chrome.tabs.captureVisibleTab(msg.windowId, { format: 'jpeg', quality: 85 });
-        return { dataUrl };
-      }
-      case 'badge': {
-        await chrome.action.setBadgeBackgroundColor({ color: '#0a84ff' });
-        await chrome.action.setBadgeText({ text: msg.text || '', tabId: msg.tabId });
-        return { ok: true };
-      }
-      default:
-        return { error: 'unknown' };
-    }
-  })().then(sendResponse, (e) => sendResponse({ error: e?.message || String(e) }));
+  if (msg?.target || !Object.hasOwn(handlers, msg?.type)) return false;
+  handlers[msg.type](msg, sender).then(sendResponse, (e) => sendResponse({ error: e?.message || String(e) }));
   return true;
 });
