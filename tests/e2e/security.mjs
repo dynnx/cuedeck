@@ -86,6 +86,28 @@ try {
     await st.waitForTimeout(400);
   }
   check('no request reached the outside server', !hits.length, hits.join(' '));
+
+  // The YouTube button's content script, in its own world on a (stand-in) YouTube page: what a
+  // page that takes over its renderer could do with it.
+  await panel.evaluate(async () => {
+    const { settings: cur = {} } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...cur, sync: { token: 'ghp-secret-e2e', auto: false } } });
+  });
+  await ctx.route('https://www.youtube.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><div class="ytp-right-controls"></div>' }));
+  const yt = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(yt);
+  const worlds = [];
+  cdp.on('Runtime.executionContextCreated', (e) => worlds.push(e.context));
+  await cdp.send('Runtime.enable');
+  await yt.goto('https://www.youtube.com/watch?v=abcdefghijk');
+  await yt.locator('#cuedeck-yt-btn').waitFor({ timeout: 10000 });
+  const world = worlds.find((c) => c.auxData?.type === 'isolated' && String(c.origin || c.name || '').includes(extId)) || worlds.find((c) => c.auxData?.type === 'isolated');
+  const run = async (expr) => (await cdp.send('Runtime.evaluate', { expression: expr, contextId: world.id, awaitPromise: true, returnByValue: true })).result.value;
+  const read = await run(`chrome.storage.local.get(null).then((o) => JSON.stringify(o).includes('ghp-secret-e2e') ? 'read the token' : 'no token', (e) => 'refused: ' + e.message)`);
+  check('content script on a web page can\'t read keys from storage', read !== 'read the token', read);
+  const shot = await run(`chrome.runtime.sendMessage({ type: 'capture-visible' }).then((r) => r?.dataUrl ? 'got a screenshot' : 'refused: ' + (r?.error || 'no answer'), (e) => 'refused: ' + e.message)`);
+  check('content script on a web page can\'t take a screenshot through the service worker', !/got a screenshot/.test(shot), shot);
+  await yt.close();
 } catch (e) {
   check('run finished', false, e.stack || String(e));
 } finally {

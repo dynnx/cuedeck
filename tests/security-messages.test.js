@@ -15,7 +15,7 @@ function loadBackground() {
     sidePanel: { setPanelBehavior: async () => {}, open: fn('sidePanel.open') },
     contextMenus: { onClicked: { addListener() {} }, removeAll() {}, create() {} },
     commands: { onCommand: { addListener() {} } },
-    storage: { session: { set: fn('storage.session.set') } },
+    storage: { session: { set: fn('storage.session.set') }, local: { setAccessLevel: async (o) => { calls.push('local:' + o.accessLevel); } } },
     declarativeNetRequest: { updateDynamicRules: async () => {} },
     tabCapture: { getMediaStreamId: fn('getMediaStreamId') },
     tabs: { captureVisibleTab: fn('captureVisibleTab') },
@@ -37,8 +37,11 @@ test('service worker: a content script (a web page) can only open the panel', as
     const r = await send({ type, windowId: 1, tabId: 9 }, page);
     assert.ok(!r || r.error, type);
   }
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls.filter((c) => !c.startsWith('local:')), []);
   // The panel still can.
+  // Keys in chrome.storage.local: content scripts can't read them.
+  assert.ok(calls.includes('local:TRUSTED_CONTEXTS'));
+  calls.length = 0;
   const panel = { id: 'ext', url: 'chrome-extension://ext/sidepanel/index.html' };
   assert.equal((await send({ type: 'capture-visible', windowId: 1 }, panel))?.dataUrl, 'data:image/jpeg;base64,AA');
   // open-panel from the page works, but stores no request for the panel to act on.

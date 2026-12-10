@@ -20,6 +20,11 @@ async function installLocalAiRule() {
   }
 }
 
+// API keys, the GitHub token and the library's settings live in chrome.storage.local. Content
+// scripts run inside web pages and never need it, so only the extension's own pages may read it.
+// (Each start of the worker; Safari and older Chrome may not have it.)
+try { chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch { /* not supported */ }
+
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   await installLocalAiRule();
