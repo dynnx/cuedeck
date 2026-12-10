@@ -5,10 +5,12 @@
 // "already in Anki" mark).
 
 const present = (v) => v !== undefined && v !== null;
+// "__proto__" in a parsed file is an own key; copying it would swap the set's prototype.
+const UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
 
 function fill(stored, file) {
   const out = { ...(stored || {}) };
-  for (const [k, v] of Object.entries(file || {})) if (present(v)) out[k] = v;
+  for (const [k, v] of Object.entries(file || {})) if (present(v) && !UNSAFE.has(k)) out[k] = v;
   return out;
 }
 
