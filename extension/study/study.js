@@ -3,6 +3,7 @@
 // chrome.storage.local (lib/reviews.js) for sync.
 //
 // Routes (location.hash):  ''  decks  ·  #deck=<setId>  one deck  ·  #study=<setId|all>  study
+//   ·  #practice=<setId|all>&mode=<mode>  practice (./practice.js: Learn, Test, Match, …)
 import { getAllSets, getSet, putSet, deleteSet, changeListeners } from '../lib/db.js';
 import { loadSettings, saveSettings } from '../lib/settings.js';
 import { sanitizeHtml } from '../lib/util.js';
@@ -16,6 +17,7 @@ import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './
 import { answerTime, sessionSummary } from './summary.js';
 import { CHANGE_KEY, editProblem, applyEdit, removeCard, restoreCard } from './edit.js';
 import { renameSet, renameNote, NAME_MAX } from '../lib/deck-name.js';
+import { MODES, startPractice, stopPractice, practicing, practiceKey, practiceStats, loadPractice } from './practice.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -24,14 +26,14 @@ const DAY = 86_400_000;
 
 const app = {
   decks: [], reviews: {}, log: null, settings: null, design: {}, history: {},
-  view: null, // 'decks' | 'deck' | 'study'
+  view: null, // 'decks' | 'deck' | 'study' | 'practice'
 };
 
 // ======================================================================= data
 
 async function load() {
   const [sets, reviews, log, settings, history, ext] = await Promise.all([
-    getAllSets().catch(() => []), getReviews(), getDayLog(), getStudySettings(), getHistory(), loadSettings().catch(() => null),
+    getAllSets().catch(() => []), getReviews(), getDayLog(), getStudySettings(), getHistory(), loadSettings().catch(() => null), loadPractice(),
   ]);
   app.decks = sets.map(deckFromSet).filter((d) => d.cards.length).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   app.reviews = reviews;
@@ -185,7 +187,7 @@ function renderDecks() {
 
   main.replaceChildren(h('section', { class: 'page' },
     h('header', { class: 'page-head' }, h('h1', {}, 'Study')),
-    today, table, activity(now)));
+    today, practicePanel('all', app.decks, 'Practice all decks'), table, activity(now)));
 }
 
 /** 30-day bars of answers per study day, and the next-due line. */
@@ -303,7 +305,28 @@ function renderDeck(id) {
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Prompt'), h('th', { scope: 'col' }, 'Answer'), h('th', { scope: 'col' }, 'Status'), h('th', { scope: 'col' }, 'Due'))),
       tbody)));
 
-  main.replaceChildren(h('section', { class: 'page' }, head, overview, prog, browser));
+  main.replaceChildren(h('section', { class: 'page' }, head, overview, practicePanel(d.id, [d]), prog, browser));
+}
+
+/** Six practice modes as tiles, each with its own figure (Learn progress, best times). */
+function practicePanel(key, decks, title = 'Practice') {
+  const st = practiceStats(key, decks);
+  if (!st.items) return null;
+  const figure = {
+    flashcards: `${plural(st.items, 'card')}${st.starred ? ` · ${st.starred} starred` : ''}`,
+    learn: st.learnPct ? `${st.learnPct}% learned` : 'Not started',
+    write: 'Type every answer',
+    test: 'Graded practice test',
+    match: st.match ? `Best ${(st.match / 1000).toFixed(1)}s` : 'No time yet',
+    sprint: st.sprint ? `Best ${st.sprint.toLocaleString()}` : 'No score yet',
+  };
+  const tiles = MODES.map((m, i) => h('a', { class: `mode-tile mt-${m.id}`, href: `#practice=${encodeURIComponent(key)}&mode=${m.id}`, title: m.blurb },
+    h('span', { class: 'mt-icon' }, icon(m.icon, 18)),
+    h('span', { class: 'mt-text' }, h('span', { class: 'mt-name' }, m.name), h('span', { class: 'mt-fig' }, figure[m.id])),
+    m.id === 'learn' && st.learnPct ? h('span', { class: 'mt-meter', 'aria-hidden': 'true' }, h('span', { style: { width: `${st.learnPct}%` } })) : null));
+  return h('section', { class: 'panel practice-panel', 'aria-label': title },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'section-title' }, title), h('span', { class: 'muted small' }, 'Quiz yourself. Doesn\'t change when cards are due.')),
+    h('div', { class: 'mode-grid' }, tiles));
 }
 
 function previewCard(sc, deck) {
@@ -930,6 +953,7 @@ function go(hash, replace = false) {
 
 function parseHash() {
   const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has('practice')) return { view: 'practice', id: p.get('practice'), mode: p.get('mode') || 'flashcards' };
   if (p.has('study')) return { view: 'study', id: p.get('study') };
   if (p.has('deck')) return { view: 'deck', id: p.get('deck') };
   return { view: 'decks' };
@@ -938,13 +962,27 @@ function parseHash() {
 function route() {
   const r = parseHash();
   if (r.view !== 'study' && session) { session = null; document.body.classList.remove('studying'); }
-  if (r.view === 'study') startStudy(r.id);
+  if (r.view !== 'practice') stopPractice();
+  if (r.view === 'practice') openPractice(r.id, r.mode);
+  else if (r.view === 'study') startStudy(r.id);
   else if (r.view === 'deck') renderDeck(r.id);
   else renderDecks();
 }
 
+function openPractice(target, mode) {
+  const decks = sessionDecks(target).filter((d) => d.cards.length);
+  if (!decks.length) { go('#', true); return; }
+  app.view = 'practice';
+  startPractice({
+    main, bar, decks, target, design: app.design, themeBtn, go, toast,
+    title: target === 'all' ? 'All decks' : decks[0].title,
+    back: target === 'all' ? '#' : '#deck=' + encodeURIComponent(target),
+  }, mode);
+}
+
 /** Redraw the current non-study view (after settings or a sync changed things). */
 function refresh() {
+  if (app.view === 'practice') return; // a practice run keeps its own cards until it is left
   if (app.view === 'study' && session) { drawCounts(); if (!session.shown) drawCard(); return; }
   const r = parseHash();
   if (r.view === 'deck') renderDeck(r.id); else renderDecks();
@@ -952,6 +990,7 @@ function refresh() {
 
 document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
+  if (practicing()) { practiceKey(e); return; }
   const inField = e.target.closest?.('input, textarea, select, [contenteditable]');
   if (inField) return;
   const mod = e.metaKey || e.ctrlKey;
@@ -991,7 +1030,7 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       if (!app.settings || session?.busy) return; // not loaded yet, or this page's own answer
       app.reviews = await getReviews();
       app.settings = await getStudySettings();
-      if (app.view !== 'study') refresh();
+      if (app.view !== 'study' && app.view !== 'practice') refresh();
     }
   });
 }
@@ -1007,7 +1046,7 @@ changeListeners.add(syncSoon); // a card edited or deleted here, a deck removed
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { syncNowQuiet(); return; }
   // Back on this tab: decks renamed or changed in the side panel meanwhile show as they are now.
-  if (app.view !== 'study' && !document.querySelector('dialog[open]')) { await load(); refresh(); }
+  if (app.view !== 'study' && app.view !== 'practice' && !document.querySelector('dialog[open]')) { await load(); refresh(); }
 });
 syncNowQuiet();
 

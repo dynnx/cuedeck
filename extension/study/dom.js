@@ -36,6 +36,17 @@ const PATHS = {
   play: '<path d="M5 3.3v9.4L12.5 8z" fill="currentColor" stroke="none"/>',
   pencil: '<path d="M10.8 2.7a1.5 1.5 0 0 1 2.1 0l.4.4a1.5 1.5 0 0 1 0 2.1L6 12.5l-3 .8.8-3z"/><path d="m9.6 3.9 2.5 2.5"/>',
   keys: '<rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 10h6"/>',
+  cards: '<rect x="2" y="4.5" width="10" height="8" rx="1.5"/><path d="M4.5 2.5h8a1.5 1.5 0 0 1 1.5 1.5v6"/>',
+  learn: '<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="3"/><circle cx="8" cy="8" r=".6" fill="currentColor"/>',
+  test: '<rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>',
+  match: '<rect x="1.8" y="2.5" width="5.2" height="4.5" rx="1"/><rect x="9" y="9" width="5.2" height="4.5" rx="1"/><path d="M7 4.75h2.2a1.5 1.5 0 0 1 1.5 1.5V9M9 11.25H6.8a1.5 1.5 0 0 1-1.5-1.5V7"/>',
+  bolt: '<path d="M9 1.8 3.5 9h4l-1 5.2L12.5 7h-4z"/>',
+  star: '<path d="m8 2 1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z"/>',
+  starOn: '<path d="m8 2 1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z" fill="currentColor"/>',
+  speaker: '<path d="M2.5 6.2h2.3L8 3.5v9L4.8 9.8H2.5z"/><path d="M10.5 5.8a3 3 0 0 1 0 4.4M12.3 4.2a5.3 5.3 0 0 1 0 7.6"/>',
+  shuffle: '<path d="M2 4.5h2.5c2.5 0 4.5 7 7 7H14M2 11.5h2.5c1 0 1.8-1 2.6-2.3M9 6.8c.8-1.3 1.6-2.3 2.6-2.3H14"/><path d="m12.3 2.8 1.7 1.7-1.7 1.7M12.3 9.8l1.7 1.7-1.7 1.7"/>',
+  sort: '<path d="M3 4h10M3 8h7M3 12h4"/>',
+  trophy: '<path d="M5 2.5h6v3.5a3 3 0 0 1-6 0z"/><path d="M5 3.5H3a2 2 0 0 0 2 2.8M11 3.5h2a2 2 0 0 1-2 2.8M8 9v2.5M5.5 13.5h5M6.5 11.5h3v2h-3z"/>',
   bulb: '<path d="M6 12.5h4M6.6 14.5h2.8"/><path d="M8 1.8a4.2 4.2 0 0 0-2.4 7.6c.5.4.8.9.8 1.5v.4h3.2v-.4c0-.6.3-1.1.8-1.5A4.2 4.2 0 0 0 8 1.8z"/>',
 };
 
