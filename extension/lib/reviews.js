@@ -122,14 +122,16 @@ export async function getUndo() { return (await get(KEYS.undo)) || []; }
 
 /**
  * Take back the last answer. The card's review goes back to what it was, stamped with `now` as
- * `updated` so the undo also wins over the undone answer on other devices. Returns the undone
- * entry ({ key, deckId, before }) or null.
+ * `updated` (or just after the undone answer, if the clock went back) so the undo also wins over
+ * the undone answer on other devices. Returns the undone entry ({ key, deckId, before }) or null.
  */
 export async function undoLast(now = Date.now()) {
   const undo = (await get(KEYS.undo)) || [];
   const e = undo.pop();
   if (!e) return null;
-  const restored = { ...(e.before ? readReview(e.before) || newReview() : newReview()), updated: now };
+  // Newer than the answer it takes back, even if the clock was set back since (as in Scheduler.answer).
+  const current = readReview(((await get(KEYS.reviews)) || {})[e.key]);
+  const restored = { ...(e.before ? readReview(e.before) || newReview() : newReview()), updated: Math.max(now, (current?.updated || 0) + 1) };
   const hist = await getHistory();
   if (e.history?.day) { if (e.history.n > 0) hist[e.history.day] = e.history.n; else delete hist[e.history.day]; }
   await set({ [KEYS.undo]: undo, [KEYS.daylog]: e.log || emptyDayLog(), [KEYS.history]: hist });

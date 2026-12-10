@@ -43,11 +43,20 @@ export function carryOver(oldCards, newCards, { near = NEAR_SECONDS, similar = S
     takenOld.add(p.j);
   }
   const carried = [], added = [];
-  const used = new Set([...takenNew.values()].map((j) => olds[j].id));
+  // Ids an unmatched card can't keep: every old card's (inherited, the card's progress belongs to
+  // another card; dropped, a different card would take over its progress) and those already given.
+  const taken = new Set(olds.map((o) => o.id));
+  const given = new Set([...takenNew.values()].map((j) => olds[j].id));
+  const freeId = (id) => {
+    let next = id + '-n', k = 2;
+    while (taken.has(next) || given.has(next) || fresh.some((c) => c?.id === next)) next = `${id}-n${k++}`;
+    return next;
+  };
   const cards = fresh.map((n, i) => {
     if (!takenNew.has(i)) {
-      // Two cards must never share an id: an unmatched card can't keep an id another card inherits.
-      const card = used.has(n.id) ? { ...n, id: n.id + '-n' } : n;
+      // Two cards must never share an id, and a new card never takes an old card's progress by id.
+      const card = taken.has(n.id) || given.has(n.id) ? { ...n, id: freeId(n.id) } : n;
+      given.add(card.id);
       added.push(card);
       return card;
     }

@@ -15,11 +15,13 @@ function fill(stored, file) {
 /** The set to store for an imported file. `stored` is the set with the same id, or null. */
 export function mergeImport(stored, file, { uid = () => Math.random().toString(36).slice(2), now = Date.now() } = {}) {
   if (!file || !Array.isArray(file.cards)) throw new Error('Not a CueDeck backup.');
+  // A hand-edited file can hold nulls or text where a card should be; the library can't show those.
+  const fileCards = file.cards.filter((c) => c && typeof c === 'object' && !Array.isArray(c));
   if (!stored) {
-    return { ...file, id: file.id || uid(), key: file.key || 'import:' + uid(), createdAt: file.createdAt || now };
+    return { ...file, cards: fileCards, id: file.id || uid(), key: file.key || 'import:' + uid(), createdAt: file.createdAt || now };
   }
   const old = new Map((stored.cards || []).filter((c) => c?.id).map((c) => [c.id, c]));
-  const cards = file.cards.map((c) => (c?.id && old.has(c.id) ? fill(old.get(c.id), c) : c));
+  const cards = fileCards.map((c) => (c.id && old.has(c.id) ? fill(old.get(c.id), c) : c));
   const merged = fill(stored, { ...file, cards });
   merged.id = stored.id;
   merged.key = stored.key || file.key || 'import:' + uid();

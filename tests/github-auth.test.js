@@ -113,3 +113,22 @@ test('signInWithCode shows the code, then resolves with the token', async () => 
   assert.equal(f.calls[0].url, DEVICE_CODE_URL);
   assert.equal(f.calls[1].url, ACCESS_TOKEN_URL);
 });
+
+test('a dropped connection or a GitHub hiccup while waiting for approval keeps polling, a bit slower', async () => {
+  const f = fakeFetch([
+    { body: { error: 'authorization_pending' } },
+    new TypeError('Failed to fetch'),
+    { status: 502, body: null },
+    { status: 503, body: { message: 'unavailable' } },
+    { body: { access_token: 'gho_ok' } },
+  ]);
+  const clock = fakeTime();
+  const tok = await pollForToken({ clientId: 'c', deviceCode: 'd', interval: 5, fetch: f, ...clock });
+  assert.equal(tok, 'gho_ok');
+  assert.deepEqual(clock.waits, [5000, 5000, 10000, 15000, 20000]);
+  // Still bounded by the code's lifetime.
+  const down = fakeFetch(Array.from({ length: 20 }, () => new TypeError('offline')));
+  await assert.rejects(pollForToken({ clientId: 'c', deviceCode: 'd', interval: 5, expiresIn: 60, fetch: down, ...fakeTime() }), (e) => e.code === 'expired');
+  // A 4xx without an OAuth error still stops at once.
+  await assert.rejects(pollForToken({ clientId: 'c', deviceCode: 'd', fetch: fakeFetch([{ status: 422, body: null }]), ...fakeTime() }), (e) => e.code === 'github');
+});

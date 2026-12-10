@@ -30,7 +30,18 @@ export function compareVersions(a, b) {
   if (x.pre === y.pre) return 0;
   if (!x.pre) return 1; // 1.4.0 > 1.4.0-beta
   if (!y.pre) return -1;
-  return x.pre > y.pre ? 1 : -1;
+  // Dot-separated parts, numbers as numbers (beta.10 > beta.2) and before words; more parts win a tie.
+  const p = x.pre.split('.'), q = y.pre.split('.');
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    if (p[i] === undefined) return -1;
+    if (q[i] === undefined) return 1;
+    if (p[i] === q[i]) continue;
+    const np = /^\d+$/.test(p[i]), nq = /^\d+$/.test(q[i]);
+    if (np && nq) return +p[i] > +q[i] ? 1 : -1;
+    if (np !== nq) return np ? -1 : 1;
+    return p[i] > q[i] ? 1 : -1;
+  }
+  return 0;
 }
 
 /** The release's zip (from the release Action) or, without one, its page. */

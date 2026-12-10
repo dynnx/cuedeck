@@ -111,7 +111,10 @@ export class Scheduler {
     const r = { ...old };
     r.reps += 1;
     r.last = now;
-    r.updated = now;
+    // Sync keeps the entry with the newer `updated`. After the clock was set back, `now` can be
+    // older than the last answer, and this answer would lose to it on every device; it is the
+    // newest change, so it gets a newer stamp. With a normal clock this is `now`, as in Swift.
+    r.updated = Math.max(now, (+old.updated || 0) + 1);
 
     switch (old.state) {
       case State.new:
