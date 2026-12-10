@@ -5,6 +5,7 @@ import PencilKit
 struct StudyView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let deckIds: [String]?
 
     @State private var current: StudyCard?
@@ -30,7 +31,7 @@ struct StudyView: View {
                 if let card = current {
                     CardWebView(html: CardPage.html(card, side: revealed ? .back : .front,
                                                     deck: model.deck(card.deckId), design: model.design, hint: showHint,
-                                                    math: CardMath.transform),
+                                                    math: CardMath.transform, textScale: typeSize.cardTextScale),
                                 onLongPress: { cardActions = true })
                         .id(card.id)
                         .transition(.opacity)
@@ -104,28 +105,28 @@ struct StudyView: View {
             Group {
                 if revealed {
                     let p = model.scheduler.preview(model.review(for: card), now: nowMs())
-                    HStack(spacing: 8) {
-                        ForEach(Rating.allCases) { r in
-                            Button { answer(card, r) } label: {
-                                VStack(spacing: 3) {
-                                    Text(Scheduler.label(ms: p[r] ?? 0)).font(.caption).monospacedDigit().opacity(0.8)
-                                    Text(r.title).font(.subheadline.weight(.semibold))
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(color(r))
-                            .keyboardShortcut(KeyEquivalent(Character("\(r.rawValue)")), modifiers: [])
+                    if typeSize.isAccessibilitySize {
+                        // Four buttons in a row don't fit large text: two rows of two.
+                        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                            GridRow { ratingButton(card, .again, p); ratingButton(card, .hard, p) }
+                            GridRow { ratingButton(card, .good, p); ratingButton(card, .easy, p) }
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            ForEach(Rating.allCases) { r in ratingButton(card, r, p) }
                         }
                     }
                 } else {
-                    HStack(spacing: 8) {
+                    let stack = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                    stack {
                         if !card.card.hint.isEmpty && model.design.hintButton && !showHint {
                             Button { showHint = true } label: {
                                 Label("Hint", systemImage: "lightbulb").font(.headline).frame(minHeight: 50).padding(.horizontal, 6)
+                                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
                             }
                             .buttonStyle(.bordered)
                             .keyboardShortcut("h", modifiers: [])
+                            .accessibilityLabel("Show hint")
                         }
                         Button { withAnimation(.easeOut(duration: 0.15)) { revealed = true } } label: {
                             Text("Show answer").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
@@ -142,10 +143,29 @@ struct StudyView: View {
         .background(.bar)
     }
 
+    /// Again / Hard / Good / Easy with when the card comes back. VoiceOver hears "Good, next in
+    /// 3 days" rather than "3d".
+    private func ratingButton(_ card: StudyCard, _ r: Rating, _ preview: [Rating: Double]) -> some View {
+        let ms = preview[r] ?? 0
+        return Button { answer(card, r) } label: {
+            VStack(spacing: 3) {
+                Text(Scheduler.label(ms: ms)).font(.caption).monospacedDigit().opacity(0.8)
+                Text(r.title).font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+        }
+        .buttonStyle(.bordered)
+        .tint(color(r))
+        .keyboardShortcut(KeyEquivalent(Character("\(r.rawValue)")), modifiers: [])
+        .accessibilityLabel(r.title)
+        .accessibilityValue("Next in \(Scheduler.spokenLabel(ms: ms))")
+    }
+
     private var finished: some View {
         VStack(spacing: 14) {
             Spacer()
             Image(systemName: "checkmark.circle").font(.system(size: 52, weight: .light)).foregroundStyle(.green)
+                .accessibilityHidden(true)
             Text(answered > 0 ? "Done for now" : "Nothing to study").font(.title2.weight(.bold))
             Group {
                 if answered > 0 { Text("You answered \(answered) \(answered == 1 ? "card" : "cards").") }

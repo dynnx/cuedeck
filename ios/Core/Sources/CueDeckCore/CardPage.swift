@@ -11,7 +11,8 @@ public enum Cloze {
     }
 
     /// The text with gap `n` hidden (front) or shown highlighted (back); other gaps read as text.
-    public static func render(_ text: String, n: Int, reveal: Bool) -> String {
+    /// `spoken`: the gap also says "blank" to VoiceOver (for card pages, whose CSS hides it from sight).
+    public static func render(_ text: String, n: Int, reveal: Bool, spoken: Bool = false) -> String {
         let ns = text as NSString
         var out = ""
         var last = 0
@@ -21,8 +22,14 @@ public enum Cloze {
             let body = ns.substring(with: m.range(at: 2))
             let hint = m.range(at: 3).location != NSNotFound ? ns.substring(with: m.range(at: 3)) : ""
             if num == n {
-                out += reveal ? "<span class=\"cloze\">\(body)</span>"
-                              : "<span class=\"cloze gap\">\(hint.isEmpty ? "…" : hint)</span>"
+                if reveal {
+                    out += "<span class=\"cloze\">\(body)</span>"
+                } else if spoken {
+                    out += hint.isEmpty ? "<span class=\"cloze gap\"><span class=\"sr\">blank</span><span aria-hidden=\"true\">…</span></span>"
+                                        : "<span class=\"cloze gap\"><span class=\"sr\">blank, hint: </span>\(hint)</span>"
+                } else {
+                    out += "<span class=\"cloze gap\">\(hint.isEmpty ? "…" : hint)</span>"
+                }
             } else {
                 out += body
             }
@@ -41,8 +48,10 @@ public enum CardPage {
     /// `hint`: show the hint on the front (the app has a Hint button; with the button off it always shows).
     /// `math`: turns the card's text fields into display HTML (the app passes `MathRenderer.transform`,
     /// LaTeX → MathML); the diagram, context and deck name never go through it.
+    /// `textScale`: the reader's text size (Dynamic Type) relative to the default; every font size
+    /// on the page is multiplied by it.
     public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false,
-                            math: ((String) -> String)? = nil) -> String {
+                            math: ((String) -> String)? = nil, textScale: Double = 1) -> String {
         let c = sc.card
         let m = math ?? { $0 }
         var body = ""
@@ -52,7 +61,7 @@ public enum CardPage {
         switch c.type {
         case .cloze:
             let n = sc.ord + 1
-            question = m(Cloze.render(c.front, n: n, reveal: false))
+            question = m(Cloze.render(c.front, n: n, reveal: false, spoken: true))
             answer = m(Cloze.render(c.front, n: n, reveal: true))
         case .basic, .reversed:
             question = m(reversed ? c.back : c.front)
@@ -82,7 +91,7 @@ public enum CardPage {
         }
         if side == .back {
             if !c.diagram.isEmpty { body += "<div class=\"diagram\">\(c.diagram)</div>" }
-            if let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"\"></div>" }
+            if let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"Picture\"></div>" }
             if design.context && !c.context.isEmpty {
                 body += "<blockquote class=\"context\"><div class=\"label\">From the video</div>\(esc(c.context))</blockquote>"
             }
@@ -96,7 +105,7 @@ public enum CardPage {
                 body += "<div class=\"tags\">" + c.tags.map { "<span>\(esc($0))</span>" }.joined() + "</div>"
             }
         }
-        return page(body, design: design, side: side)
+        return page(body, design: design, side: side, textScale: textScale)
     }
 
     /// Plain-text source for decks made from a PDF: "From Calculus notes, p. 12". Nil for videos
@@ -138,8 +147,18 @@ public enum CardPage {
         return s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
 
-    static func page(_ body: String, design: Design, side: Side) -> String {
-        let size = ["small": 19, "medium": 21, "large": 24][design.fontSize] ?? 21
+    /// The text scale for a Dynamic Type size, kept between the smallest and the largest
+    /// accessibility size so a card never gets unreadably small or one word a line.
+    public static func clampScale(_ s: Double) -> Double { s.isFinite ? min(max(s, 0.8), 3.2) : 1 }
+
+    static func page(_ body: String, design: Design, side: Side, textScale: Double = 1) -> String {
+        let k = clampScale(textScale)
+        // A font size in CSS pixels at this text scale ("21px" at 1).
+        func px(_ n: Double) -> String {
+            let v = (n * k * 10).rounded() / 10
+            return v == v.rounded() ? "\(Int(v))px" : "\(v)px"
+        }
+        let size = px(["small": 19, "medium": 21, "large": 24][design.fontSize] ?? 21)
         let accent = design.accent
         return """
         <!DOCTYPE html><html><head><meta charset="utf-8">
@@ -149,8 +168,8 @@ public enum CardPage {
         :root { color-scheme: light dark; --accent: \(accent); --text: #1d1d1f; --text2: #6e6e73; --line: rgba(0,0,0,.1); --soft: color-mix(in srgb, var(--accent) 12%, transparent); }
         @media (prefers-color-scheme: dark) { :root { --text: #f5f5f7; --text2: #a1a1a6; --line: rgba(255,255,255,.14); --soft: color-mix(in srgb, var(--accent) 22%, transparent); } }
         html, body { margin: 0; background: transparent; color: var(--text); -webkit-text-size-adjust: 100%; }
-        body { font: -apple-system-body; font-size: \(size)px; line-height: 1.45; padding: 20px 22px 40px; text-align: \(design.align); overflow-wrap: anywhere; }
-        .deck { font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 18px; }
+        body { font: -apple-system-body; font-size: \(size); line-height: 1.45; padding: 20px 22px 40px; text-align: \(design.align); overflow-wrap: anywhere; }
+        .deck { font-size: \(px(13)); font-weight: 600; color: var(--text2); margin-bottom: 18px; }
         .q { font-weight: 600; font-size: 1.08em; }
         .q.dim { font-weight: 500; font-size: .95em; color: var(--text2); }
         hr { border: 0; height: 1px; background: var(--line); margin: 18px 0; }
@@ -158,19 +177,20 @@ public enum CardPage {
         .extra { margin-top: 16px; font-size: .86em; color: var(--text2); }
         .cloze { font-weight: 650; color: var(--accent); background: var(--soft); border-radius: 8px; padding: .02em .32em; -webkit-box-decoration-break: clone; }
         .cloze.gap { display: inline-block; min-width: 2.4em; padding: 0 .5em; border-radius: 999px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); text-align: center; }
+        .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
         .hint { margin-top: 18px; font-size: .86em; color: var(--text2); }
         .diagram { margin-top: 20px; }
         .cd-fig { margin: 0 auto !important; max-width: 480px; padding: 14px 14px 12px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
-        .cd-fig-cap { margin: 0 0 10px !important; font-size: 13px; font-weight: 600; color: var(--text2); text-align: \(design.align); }
+        .cd-fig-cap { margin: 0 0 10px !important; font-size: \(px(13)); font-weight: 600; color: var(--text2); text-align: \(design.align); }
         .cd-viz { display: block; width: 100%; height: auto; max-width: 448px; margin: 0 auto; }
         .cdv-a { fill: var(--accent); } .cdv-as { stroke: var(--accent); }
         .media { margin-top: 18px; } .media img, .q img, .a img { max-width: 100%; max-height: 340px; border-radius: 12px; }
         .context { margin: 20px 0 0; padding: 10px 14px; border-left: 3px solid var(--line); text-align: left; font-size: .8em; color: var(--text2); }
-        .context .label { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+        .context .label { font-size: \(px(12)); font-weight: 600; margin-bottom: 4px; }
         a { color: var(--accent); }
-        .source { display: inline-block; margin-top: 18px; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .source { display: inline-block; margin-top: 18px; font-size: \(px(14)); font-weight: 600; text-decoration: none; }
         .source.from { display: block; font-weight: 500; color: var(--text2); }
-        .tags { margin-top: 14px; font-size: 12px; color: var(--text2); }
+        .tags { margin-top: 14px; font-size: \(px(12)); color: var(--text2); }
         .tags span { display: inline-block; margin: 2px 3px; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
         table { border-collapse: collapse; margin: 10px auto; font-size: .9em; } td, th { border: 1px solid var(--line); padding: 4px 8px; }
         ul, ol { text-align: left; display: inline-block; margin: 6px 0; padding-left: 1.2em; }

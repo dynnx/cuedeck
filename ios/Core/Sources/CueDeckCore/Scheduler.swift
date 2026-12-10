@@ -209,4 +209,18 @@ public struct Scheduler: Sendable {
         let y = d / 365
         return String(format: "%.1fy", y).replacingOccurrences(of: ".0y", with: "y")
     }
+
+    /// `label` in words, for VoiceOver ("10m" would be read as ten metres): "less than a minute",
+    /// "10 minutes", "1 day", "1.5 months", "2 years".
+    public static func spokenLabel(ms: Double) -> String {
+        let short = label(ms: ms)
+        if short == "<1m" { return "less than a minute" }
+        let units: [(String, String, String)] = [("mo", "month", "months"), ("m", "minute", "minutes"), ("h", "hour", "hours"),
+                                                 ("d", "day", "days"), ("y", "year", "years")]
+        for (suffix, one, many) in units where short.hasSuffix(suffix) {
+            let n = String(short.dropLast(suffix.count))
+            return "\(n) \(n == "1" ? one : many)"
+        }
+        return short
+    }
 }

@@ -68,6 +68,9 @@ struct DeckView: View {
                 ForEach(shown) { c in
                     Button { preview = c } label: { CardRow(card: c, review: model.review(for: c)) }
                         .foregroundStyle(.primary)
+                        // The long-press menu, reachable with VoiceOver's Actions rotor.
+                        .accessibilityAction(named: "Edit") { editing = CardEditTarget(deckId: deck.id, card: c.card) }
+                        .accessibilityAction(named: "Delete") { deleting = CardEditTarget(deckId: deck.id, card: c.card) }
                         .contextMenu {
                             Button { editing = CardEditTarget(deckId: deck.id, card: c.card) } label: {
                                 Label("Edit", systemImage: "pencil")
@@ -100,6 +103,7 @@ struct DeckView: View {
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private func doneText(_ deck: Deck) -> String {
@@ -153,7 +157,14 @@ private struct CardRow: View {
             }
             Spacer(minLength: 6)
             Text(status).font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
+                .accessibilityLabel(spokenStatus)
         }
+    }
+
+    private var spokenStatus: String {
+        guard let r = review, r.state == .review else { return status }
+        let ms = r.due - nowMs()
+        return ms <= 0 ? "Due" : "Due in " + Scheduler.spokenLabel(ms: ms)
     }
 
     private var prompt: String {
@@ -185,12 +196,14 @@ private struct CardRow: View {
 struct CardPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let card: StudyCard
     let deck: Deck
 
     var body: some View {
         NavigationStack {
-            CardWebView(html: CardPage.html(card, side: .back, deck: deck, design: model.design, math: CardMath.transform))
+            CardWebView(html: CardPage.html(card, side: .back, deck: deck, design: model.design, math: CardMath.transform,
+                                            textScale: typeSize.cardTextScale))
                 .background(Color(.systemBackground))
                 .navigationTitle("Card")
                 .navigationBarTitleDisplayMode(.inline)
