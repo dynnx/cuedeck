@@ -28,7 +28,7 @@ Close the line to hide it until the next version. Releases are built by `.github
 
 `ios/` holds a native iPhone app (`cd ios && xcodegen`, then build the CueDeck scheme with your own team). It studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: connect the same GitHub account under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
 
-**Sign in with a code.** When this copy has a GitHub OAuth client id, **Phone & sync** shows **Sign in with GitHub**: CueDeck shows an 8-character code and opens github.com/login/device, where you type it and approve. CueDeck gets access to your gists only. The client id is set by the maintainer in `extension/lib/config.js` (and `ios/App/Config.swift`): create an OAuth app under github.com/settings/developers with Device Flow enabled; no client secret is needed. Without a client id, or under **Advanced**, you paste a fine-grained token (Gists: read and write) instead.
+**Sign in with a code.** **Phone & sync** shows **Sign in with GitHub**: CueDeck shows an 8-character code and opens github.com/login/device, where you type it and approve. CueDeck gets access to your gists only. The OAuth app's client id is in `extension/lib/config.js` (and `ios/App/Config.swift`); to use your own, create an OAuth app under github.com/settings/developers with Device Flow enabled (no client secret is needed). With an empty client id, or under **Advanced**, you paste a fine-grained token (Gists: read and write) instead.
 
 **Phone decks in Chrome.** Decks made on the iPhone appear in the Library under **On your iPhone**, read-only. From there you can export them to Anki or the quiz games, or **Move to library** to make them normal Chrome sets that keep their cards' review progress.
 
@@ -40,16 +40,20 @@ Close the line to hide it until the next version. Releases are built by `.github
 
 ## iPhone and iPad (Safari)
 
-`node scripts/safari.mjs` builds a Safari version and wraps it in an Xcode project (`build/safari/CueDeck`). Build the CueDeck scheme to your device with your own team, then on the device: **Settings → Apps → Safari → Extensions → CueDeck**, turn it on and allow it on all websites. In Safari, tap the extensions button (the puzzle piece in the address bar) and choose CueDeck: the panel opens as a sheet. Safari has no AnkiConnect, so cards leave as `.apkg` files through the share sheet: choose **AnkiMobile** to import them. Speech-to-text for videos without captions isn't available in Safari.
+`node scripts/safari.mjs` builds a Safari version of the extension into `build/safari/extension`. The iPhone app in `ios/` carries it, so run the script before building the app. The script also wraps it in a stand-alone Xcode project (`build/safari/CueDeck`, made once; `--fresh` makes it again). It has the same bundle id as the iPhone app, so install one or the other.
+
+Build to your device with your own team, then on the device: **Settings → Apps → Safari → Extensions → CueDeck**, turn it on and allow it on all websites. In Safari, tap the extensions button (the puzzle piece in the address bar) and choose CueDeck: the panel opens as a sheet. Safari has no AnkiConnect, so cards leave as `.apkg` files through the share sheet: choose **AnkiMobile** to import them.
+
+What Safari leaves out: Whisper and the speech APIs for videos without captions, the right-click menu and keyboard shortcuts, and the caption files a page downloads (CueDeck still reads a video's caption tracks and the page's transcript panel).
 
 ## Pick an AI service (once)
 
-Click the gear icon in the side panel to open CueDeck's settings page, then choose one of these under **How cards are written** (the panel's Settings tab has the same choices):
+Click the gear icon in the side panel and choose one of these under **How cards are written** (**All settings** opens the full settings page, which has the same choices):
 
 | Option | Cost | Notes |
 |---|---|---|
 | **Google Gemini** (recommended) | Free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Best free quality. Fast on long videos. Can also transcribe a YouTube video that has no captions. |
-| **Chrome built-in AI** | Free, no key | Runs on your computer (Gemini Nano). Needs Chrome 138+, about 22 GB free disk and a decent GPU or 16 GB RAM. Slower, simpler cards. |
+| **Chrome built-in AI** | Free, no key | Runs on your computer (Gemini Nano). Needs Chrome 138+, about 22 GB free disk and a GPU with 4 GB+ of memory or 16 GB RAM. Slower, simpler cards. |
 | **OpenAI-compatible** | Depends | OpenAI, Groq (free tier), OpenRouter (free models), DeepSeek, Mistral, or a local **Ollama** / **LM Studio**. Ollama works without setting `OLLAMA_ORIGINS`. |
 | **Anthropic Claude** | Your API key | |
 | **No AI (basic)** | Free | Rule-based cloze and definition cards. Always works, lower quality. |
@@ -58,12 +62,12 @@ Click **Test** to check the connection. Keys are stored only on this computer.
 
 ## Use it
 
-1. Open a video. On YouTube, click **Cards** in the player bar. On other sites, click the toolbar icon or press **Alt+Shift+F**.
+1. Open a video. On YouTube, click the CueDeck button (two cards) in the player's controls. On other sites, click the toolbar icon or press **Alt+Shift+F**.
 2. The transcript loads by itself. You can read and search it in the panel, and you can select text in it to make cards from just that part.
-3. Choose a **mode**, a **card type** and **how many**, then click **Make cards**.
-4. Edit the cards in place, then **Send to Anki** or **Download .apkg**.
+3. Click **Make cards**. The line under it shows the current choices; **Options** changes the **focus**, the **card type** and **how many**.
+4. Edit the cards in place, then **Send to Anki** or **Download .apkg** (settings choose which).
 
-### Modes
+### Focus
 
 - **Automatic** (default): picks Math, Language learning or Key ideas from the title and transcript.
 - **Math & problem solving**: rules and formulas, worked problems with the steps on the back, "which technique?" cards, why-questions and common mistakes, with graphs. All math is LaTeX and shows as real math everywhere.
@@ -75,7 +79,7 @@ Click **Test** to check the connection. Keys are stored only on this computer.
 - **Quick recap**: a few cards for the most important points.
 - **Custom**: your own instructions.
 
-Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways**.
+Card types: **Mixed** (lets the AI choose), **Q & A**, **Cloze** and **Both ways**.
 
 **Diagrams.** When a picture makes an answer easier to understand, the card gets one on its back: a bar or line chart, a graph of a function, a flow, a cycle, a timeline, a tree, a Venn diagram, or parts of a whole. The AI describes the diagram as data and CueDeck draws it, so the numbers come only from the video and it works in Anki on every device, in light and night mode. Choose **Off**, **When useful** or **Often**. Any card's ⋯ menu can add or redo a diagram. Diagrams need a cloud AI service or a larger local model; Chrome's built-in AI is too small for them. You can also choose the card language, a time range, and how many cards: Light, Normal, Dense, Auto, or an exact number.
 
@@ -84,17 +88,17 @@ Card types: **Mixed** (lets the AI choose), **Basic**, **Cloze** and **Both ways
 ### Other features
 
 - **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, Z), a card browser and 30-day activity. At the end of a session a **Today** summary shows cards done, time spent, the count for each rating and when the next card is due. Progress syncs with the iPhone through Phone & sync.
-- **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range. Scanned PDFs without a text layer can't be read in Chrome; the iPhone app reads them with on-device text recognition.
+- **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range. The iPhone app reads scanned pages with on-device text recognition.
 - **Quiz games.** Export ⌄ → Quiz games: **Kahoot** (.xlsx), **Blooket** (.csv), **Gimkit** (.csv) and **Quizlet** (copy and paste). Each question gets three wrong answers, written by your AI service or picked from the deck's other answers, with a preview before you download. The Quizlet button copies the text and opens quizlet.com/create-set; after a Kahoot, Blooket or Gimkit download, a link opens that site's import page.
 
 - **Any length.** Long transcripts are split into sections at natural pauses, processed in parallel, and checked for duplicates across sections. A 31-hour YouTube transcript (10,853 lines) loaded in testing.
-- **Live mode.** Makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
+- **Live mode.** **Make cards as I watch** makes cards every few minutes while you watch, from what you just saw. **Alt+Shift+K** makes cards from the last minute.
 - **Card tools.** Each card has a time link that jumps the video to that moment. Its ⋯ menu can capture the video frame as an image, record an audio clip, rewrite the card (simpler, harder, split, fix, cloze, reverse, add an example), duplicate it or delete it. **Cmd/Ctrl+Shift+C** turns selected text into a cloze.
 - **Review.** A quick quiz mode inside the panel, before you send cards to Anki.
 - **Card checks.** Cards that break the flashcard rules get a short note with a one-click fix: long answers, yes/no questions, lists to recite, cards that say "in the video", clozes that hide most of the sentence.
 - **Rebuild cards.** Library row menu → **Rebuild cards** makes a set's cards again from its saved transcript with the current prompts and checks. Old and new are shown side by side and nothing changes until you press **Keep new**; cards that cover the same idea keep their review progress. When more than half of a set's cards break the rules, the Fix banner links here.
 - **Math with built-in AI.** On a math video with Chrome's built-in AI, **Make cards** first offers a free Gemini key, which writes much better math cards, or continuing with built-in AI. It asks once per set.
-- **Quiz while you watch.** With Live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
+- **Quiz while you watch.** With live mode on, **Pause and quiz me** stops the video after each batch for up to 3 questions on what you just watched, then plays on.
 - **Study notes.** Export a printable page of the video's cards, by section, with key terms, diagrams and links back to each moment. **Test yourself** hides the answers until you click them.
 - **Library.** Every video's cards are saved in Chrome. Coming back to the same video reopens its set. Library backup and import use JSON.
 - **Exports.** Cards go to Anki directly through AnkiConnect, or as an `.apkg` file (images and audio included; also works for AnkiDroid and AnkiMobile). Also: an Anki text file, two-column text for Knowt or RemNote, Markdown, JSON, or copy as text. Cards already sent are skipped by default, and re-importing an `.apkg` updates notes instead of duplicating them.
@@ -108,7 +112,7 @@ CueDeck tries these sources in order and uses the first one that works:
 1. **YouTube:** the player's own caption file, then the caption track list, then YouTube's "Show transcript" panel. Manual and auto-generated tracks, any language the video offers, plus YouTube's auto-translate.
 2. **Other sites:** caption files the page downloads (VTT, SRT, TTML, JSON), the video's `<track>` elements, Vimeo's caption list, HLS subtitle playlists, and transcript panels on the page.
 3. **No captions at all:**
-   - **Whisper on your computer:** free and private. Downloads a model once (about 150 MB for "base").
+   - **Whisper on your computer:** free and private. Downloads a model once (about 80 MB for "Whisper Base", the default).
    - **Groq or OpenAI speech API:** fast, needs a key; Groq has a free tier.
    - **Gemini watches the YouTube video:** needs the Gemini key.
    - Whisper and the speech APIs can either listen to the tab while you play the video (you still hear it) or decode the whole file when the site allows it.
@@ -137,7 +141,7 @@ On the settings page, **Card design** has a live preview. There you can change t
 
 ## Privacy
 
-Transcripts go only to the AI service you choose. With Chrome built-in AI or No AI, nothing leaves your computer. Keys, cards and settings are stored in Chrome on this computer. There is no account, no server and no tracking.
+Transcripts go only to the AI service you choose. With Chrome built-in AI or No AI, nothing leaves your computer. Keys, cards and settings are stored in Chrome on this computer. If you turn on **Phone & sync**, your decks and study progress also go to a private gist in your own GitHub account. Once a day CueDeck asks GitHub's API for the latest release (see [Updating](#updating)). There is no CueDeck account, no server and no tracking.
 
 ## Development
 
@@ -146,13 +150,14 @@ npm install
 npm test                                       # unit tests (Node)
 node tests/e2e/run.mjs                         # headless Chrome with the extension loaded
 node tests/e2e/run.mjs --youtube --whisper     # also real YouTube videos and in-browser Whisper
-npm run package                                # dist/cuedeck-<version>.zip
-npm run icons                                  # regenerate icons from icons/icon.svg
+npm run package                                # dist/cuedeck-<version>.zip (stops if a file the extension loads is missing)
+npm run icons                                  # redraw the icons (the drawing is in scripts/make-icons.mjs)
+node scripts/safari.mjs                        # the Safari build (see above)
 ```
 
 The end-to-end suite starts a local fake OpenAI-style API and a fake AnkiConnect server, so it needs no keys.
 
-The extension is plain JavaScript modules with no build step. Bundled libraries: JSZip and sql.js (for `.apkg`), plus transformers.js with the ONNX runtime (for Whisper).
+The extension is plain JavaScript modules with no build step. Bundled libraries: JSZip and sql.js (for `.apkg`), pdf.js (for PDFs), Temml (for math), plus transformers.js with the ONNX runtime (for Whisper).
 
 ## Known limits
 
@@ -165,4 +170,4 @@ The extension is plain JavaScript modules with no build step. Bundled libraries:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Bundled libraries keep their own licences: JSZip (MIT or GPLv3), sql.js (MIT), transformers.js (Apache 2.0) and ONNX Runtime Web (MIT).
+MIT. See [LICENSE](LICENSE). Bundled libraries keep their own licences: JSZip (MIT or GPLv3), sql.js (MIT), pdf.js (Apache 2.0), Temml (MIT), transformers.js (Apache 2.0) and ONNX Runtime Web (MIT).

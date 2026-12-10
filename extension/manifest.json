@@ -35,7 +35,6 @@
     "contextMenus",
     "offscreen",
     "tabCapture",
-    "downloads",
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
