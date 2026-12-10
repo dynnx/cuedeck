@@ -106,6 +106,9 @@ struct DeleteCardDialog: ViewModifier {
         if PhoneDecks.isPhoneId(t.deckId) {
             return model.isLastCard(deck: t.deckId) ? "It's the last card, so the deck is deleted too." : "The card and its progress are removed."
         }
+        if model.isLastCard(deck: t.deckId) {
+            return "It's the last card. The deck stays here and in Chrome, empty, until you delete the set in Chrome."
+        }
         return "The card is removed here now, and from the deck in Chrome on its next sync."
     }
 }

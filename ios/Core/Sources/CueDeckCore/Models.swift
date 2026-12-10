@@ -24,7 +24,8 @@ public struct Card: Identifiable, Hashable, Sendable {
     /// The PDF page the card comes from (decks made on the iPhone), else nil.
     public let page: Int?
     /// Wrong answers for quiz games (the other choices of a multiple-choice question on a scanned
-    /// assignment). Phone decks only, under `wrong`; empty when there are none.
+    /// assignment), under `wrong`: phone decks, and browser decks moved there from the phone (Chrome's
+    /// Move to library keeps them). Empty when there are none.
     public let wrong: [String]
 
     public init(id: String, type: CardType, front: String, back: String = "", hint: String = "", extra: String = "",
@@ -83,6 +84,14 @@ public struct Deck: Identifiable, Hashable, Sendable {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }
         return deckName.components(separatedBy: "::").last ?? "Deck"
+    }
+
+    /// Decks as the list shows them: newest first, decks without cards after the rest.
+    public static func listOrder(_ decks: [Deck]) -> [Deck] {
+        decks.sorted { a, b in
+            if a.cards.isEmpty != b.cards.isEmpty { return !a.cards.isEmpty }
+            return a.updated > b.updated
+        }
     }
 
     public var studyCards: [StudyCard] {
@@ -209,11 +218,10 @@ public struct SyncDoc: @unchecked Sendable {
         try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])
     }
 
+    /// The file's decks (not deleted), emptied ones (`cards: []`) included, in list order.
     public var decks: [Deck] {
         let d = raw["decks"] as? [String: Any] ?? [:]
-        return d.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
-            .filter { !$0.cards.isEmpty }
-            .sorted { $0.updated > $1.updated }
+        return Deck.listOrder(d.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) })
     }
 
     public var design: Design { Design(json: raw["design"] as? [String: Any]) }
