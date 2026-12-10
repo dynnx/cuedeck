@@ -209,10 +209,8 @@ export class BuiltinProvider {
       if (s && warm.session === s) return s;
     }
     // The new session is made before the old one goes, so Chrome keeps the model in memory.
-    const old = warm.session;
     const session = await this.session(system, signal);
-    if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
-    Object.assign(warm, { api: LM, key, session, pending: null });
+    keepWarm(LM, key, session);
     return session;
   }
   /**
@@ -236,11 +234,9 @@ export class BuiltinProvider {
         if (warm.pending?.promise === promise) warm.pending = null;
         return null; // not on the computer: a download waits for the person's click
       }
-      const old = warm.session;
       const session = await quiet.session(system);
       if (warm.pending?.promise !== promise) { session.destroy?.(); throw new Error('replaced'); }
-      if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
-      Object.assign(warm, { api: LM, key, session, pending: null });
+      keepWarm(LM, key, session);
       return session;
     })();
     warm.pending = { key, promise };
@@ -326,6 +322,14 @@ export class BuiltinProvider {
 // One on-device session shared by every run in this page (side panel, study page).
 const WARM_IDLE_MS = 5 * 60 * 1000;
 const warm = { api: null, key: '', session: null, timer: null, pending: null };
+// Keeps `session` as the warm one and destroys the one it replaces. The one replaced is read
+// here, after the new session has loaded: another run or warm-up may have kept its own
+// meanwhile, and reading it before would leave that one loaded for good.
+function keepWarm(api, key, session) {
+  const old = warm.session;
+  if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
+  Object.assign(warm, { api, key, session, pending: null });
+}
 function dropWarm() {
   clearTimeout(warm.timer);
   try { warm.session?.destroy?.(); } catch { /* already gone */ }

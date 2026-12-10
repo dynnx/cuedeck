@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GeminiProvider, AnthropicProvider, BuiltinProvider, releaseBuiltin } from '../extension/lib/providers.js';
-import { generateCards, warmUpCards } from '../extension/lib/generate.js';
+import { generateCards, warmUpCards, cardRun } from '../extension/lib/generate.js';
 import { DEFAULTS, mergeSettings } from '../extension/lib/settings.js';
 import { CARDS_SCHEMA } from '../extension/lib/prompts.js';
 
@@ -146,7 +146,8 @@ function fakeNano({ state = 'available', progress = [0, 1] } = {}) {
   };
   return log;
 }
-const nanoSettings = () => { const s = mergeSettings(DEFAULTS, {}); s.provider = 'builtin'; return s; };
+// A copy: mergeSettings keeps DEFAULTS' own objects, and a test that changes s.gen would change them.
+const nanoSettings = () => { const s = mergeSettings(structuredClone(DEFAULTS), {}); s.provider = 'builtin'; return s; };
 const SEGS = [{ start: 0, end: 30, text: 'ATP is the energy currency of the cell and powers most of its work.' }];
 
 test('Chrome built-in: a model already on the computer never says "Downloading"', async () => {
@@ -232,6 +233,30 @@ test('Chrome built-in: no warm-up when the model isn\'t on the computer, or for 
     const other = nanoSettings(); other.provider = 'gemini';
     assert.equal(await warmUpCards(other, { segs: SEGS }), 'skipped');
     assert.equal(await warmUpCards(nanoSettings(), { segs: [] }), 'skipped');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: a run that starts while a warm-up loads leaves one session, not two', async () => {
+  // Each create() waits until the test lets it finish, so the warm-up and the run load at once.
+  const log = fakeNano({ state: 'available' });
+  const create = globalThis.LanguageModel.create;
+  const loading = new Map(); // instructions → finish
+  globalThis.LanguageModel.create = (opts) => new Promise((resolve) => loading.set(opts.initialPrompts[0].content, () => resolve(create(opts))));
+  const settle = async () => { for (let i = 0; i < 500 && loading.size < 2; i++) await new Promise((r) => setImmediate(r)); };
+  try {
+    const meta = { title: 'Cell biology' };
+    const deep = nanoSettings(); deep.gen.mode = 'deep'; // other instructions: the run can't use the warm-up
+    const warming = warmUpCards(nanoSettings(), { segs: SEGS, meta });
+    const running = generateCards({ segs: SEGS, meta, settings: deep });
+    await settle();
+    assert.equal(loading.size, 2, 'both are loading');
+    loading.get(cardRun(nanoSettings(), { segs: SEGS, meta }).system)(); // the warm-up finishes first and keeps its session…
+    assert.equal(await warming, 'ready');
+    loading.get(cardRun(deep, { segs: SEGS, meta }).system)(); // …then the run keeps its own: the warm-up's must go
+    assert.ok((await running).length);
+    assert.equal(log.sessions.length, 2);
+    assert.equal(log.sessions[0].dead, true, 'the warm-up\'s session is freed');
+    assert.equal(log.sessions[1].dead, false, 'the run\'s session stays warm');
   } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
 });
 
