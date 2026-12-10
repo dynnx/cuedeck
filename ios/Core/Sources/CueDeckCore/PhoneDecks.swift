@@ -92,21 +92,56 @@ public enum PhoneDecks {
         return w
     }
 
+    /// A deck entry without its pictures and stamps, to tell whether two copies differ only in those.
+    static func bare(_ o: [String: Any]) -> [String: Any] {
+        var x = o
+        x["updated"] = 0
+        x.removeValue(forKey: "imagesDropped")
+        x["cards"] = (o["cards"] as? [Any] ?? []).map { item -> Any in
+            guard var c = item as? [String: Any] else { return item }
+            c.removeValue(forKey: "image")
+            return c
+        }
+        return x
+    }
+
+    /// A browser keeping the file under its size limit leaves out the pictures of whole decks, this
+    /// phone's included, and marks them `imagesDropped` (`fitDoc` in sync.js). While such a deck
+    /// hasn't changed (same stamp, or only this phone's is from the future, and the same cards apart
+    /// from pictures), the file keeps its copy and the phone keeps its own, pictures and all.
+    /// Otherwise the phone would put the pictures back on every sync and the browser would take them
+    /// out again.
+    static func keepsDroppedImages(local a: [String: Any], remote b: [String: Any], now: Double) -> Bool {
+        guard J.bool(b["imagesDropped"], false), !deleted(a), !deleted(b),
+              a["cards"] is [Any], b["cards"] is [Any] else { return false }
+        let sameTime = updated(a) == updated(b) || (Stamp.ahead(updated(a), now: now) && !Stamp.ahead(updated(b), now: now))
+        return sameTime && same(bare(a), bare(b))
+    }
+
     /// Merges this phone's decks with the `ios-` decks in the sync file's `decks`.
     /// Returns the merged phone decks (what the phone keeps) and the file's `decks` with them in;
-    /// browser decks in the file are left exactly as they are.
+    /// browser decks in the file are left exactly as they are. A deck whose pictures a browser left
+    /// out of the file stays that way in the file until it changes (`keepsDroppedImages`).
     public static func merge(local: [String: [String: Any]], remoteDecks: [String: Any], now: Double)
         -> (phone: [String: [String: Any]], decks: [String: Any]) {
         var phone: [String: [String: Any]] = [:]
+        var file: [String: [String: Any]] = [:]
         var ids = Set(local.keys.filter(isPhoneId))
         for (k, _) in remoteDecks where isPhoneId(k) { ids.insert(k) }
         for id in ids {
-            guard let d = pick(local[id], remoteDecks[id] as? [String: Any], now: now) else { continue }
+            let r = remoteDecks[id] as? [String: Any]
+            if let l = local[id], let r, keepsDroppedImages(local: l, remote: r, now: now) {
+                phone[id] = l
+                file[id] = settle(r, l, now: now)
+                continue
+            }
+            guard let d = pick(local[id], r, now: now) else { continue }
             if deleted(d) && updated(d) < now - keepTombstones { continue }
             phone[id] = d
+            file[id] = d
         }
         var decks = remoteDecks.filter { !isPhoneId($0.key) }
-        for (k, v) in phone { decks[k] = v }
+        for (k, v) in file { decks[k] = v }
         return (phone, decks)
     }
 
@@ -117,8 +152,10 @@ public enum PhoneDecks {
     public static func visible(doc: SyncDoc, phone: [String: [String: Any]], pending: [String: [String: Any]] = [:],
                                now: Double = Date().timeIntervalSince1970 * 1000) -> [Deck] {
         let remote = doc.raw["decks"] as? [String: Any] ?? [:]
-        let merged = merge(local: phone, remoteDecks: remote, now: now).decks
-        let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending)
+        let m = merge(local: phone, remoteDecks: remote, now: now)
+        var merged = m.decks
+        for (k, v) in m.phone { merged[k] = v } // the phone's own copy keeps pictures the file left out
+        let edits = CardEdits.merge(CardEdits.read(doc.raw["edits"]), pending, now: now)
         return Deck.listOrder(merged.values.compactMap { ($0 as? [String: Any]).flatMap(Deck.init(json:)) }
             .map { CardEdits.overlay($0, edits) })
     }

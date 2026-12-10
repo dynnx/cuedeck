@@ -16,7 +16,7 @@ To give someone a copy, run `npm run package`. That writes `dist/cuedeck-<versio
 
 ### Updating
 
-An unpacked extension doesn't update itself. Once a day CueDeck checks this repository's latest release; when a newer version exists, the side panel shows one line, "CueDeck 1.4.1 is out · Download", with a **How to update** list:
+An unpacked extension doesn't update itself. Once a day CueDeck checks this repository's latest release; when a newer version exists, the side panel shows one line, "CueDeck 1.5.1 is out · Download", with a **How to update** list:
 
 1. Download the zip and unzip it.
 2. Replace the CueDeck extension folder with the unzipped one, in the same place.
@@ -37,6 +37,16 @@ Close the line to hide it until the next version. Releases are built by `.github
 **Export from iPhone.** In a deck, tap the share button to export to **Quizlet** (copy and paste into Import), **Kahoot!** (.xlsx), **Blooket** and **Gimkit** (.csv), **Anki** (text import) or a plain CSV. The files use the same templates as the Chrome exports.
 
 **Editing on iPhone.** Long-press a card in the app to edit or delete it. Changes to decks made in Chrome are sent through the sync file and applied by Chrome on its next sync.
+
+**Pictures on iPhone.** When the app reads scanned or photographed pages, it also finds the diagrams, graphs and pictures on them. A card that asks about one ("What is labeled A?") shows it with the question; other cards show their picture with the answer. Before you save the cards you can put a picture from the pages on a card, or switch **Show with the question** off. Picture questions made in Chrome look the same in the app.
+
+**Calculated answers on iPhone.** With Apple Intelligence, a card whose answer is worked out from numbers gets the working added (formula, numbers, result). The app checks that arithmetic; a card whose working is missing or doesn't add up is marked **Check answer** before you save it.
+
+**Empty decks.** When every card of a Chrome set is deleted, the set stays in Chrome's library, empty, and the app keeps it in the deck list too, after the decks with cards, with nothing to study. Delete the set in Chrome to remove it.
+
+**Text size, VoiceOver and appearance.** Cards follow the iPhone's text size, and studying works with VoiceOver. **Settings → Appearance** chooses Light, Dark or the same as the rest of the iPhone.
+
+**Sync details.** Chrome's automatic sync tries again by itself when GitHub can't be reached or asks it to slow down. Pictures travel with the decks up to a limit: very large pictures, and pictures past about 3 MB from one browser (newest decks keep theirs first), stay in Chrome. If the whole sync file would pass 8 MB, the oldest decks' pictures are left out of it until those decks change.
 
 ## iPhone and iPad (Safari)
 
@@ -59,6 +69,8 @@ Click the gear icon in the side panel and choose one of these under **How cards 
 | **No AI (basic)** | Free | Rule-based cloze and definition cards. Always works, lower quality. |
 
 Click **Test** to check the connection. Keys are stored only on this computer.
+
+**Chrome built-in AI** downloads its model (about 2 GB) once, on first use, or when you press **Download model now** in Settings; the progress shows as it goes. After that, as soon as a video or PDF is open, the panel loads the model in the background with your card settings, and the line under **Make cards** says **Getting ready…**, then **Ready**, so the click starts at once.
 
 ## Use it
 
@@ -85,10 +97,14 @@ Card types: **Mixed** (lets the AI choose), **Q & A**, **Cloze** and **Both ways
 
 **Math.** Formulas show as real math in the panel, the study page and the iPhone app (and through MathJax in Anki). Plain-text math such as `x^2` or `4√x` is turned into LaTeX. Cards about a function get a graph drawn on the device, even with Chrome's built-in AI: an open circle at a limit's hole, the tangent line for a derivative, the shaded area for an integral. Stated limits and derivatives are checked numerically and wrong ones are flagged. Cards that are statements instead of questions are rewritten.
 
+**Calculated answers.** In any subject, a card whose answer is worked out from numbers in the question shows the working on its back: the formula, the numbers put in, and the result with its unit. CueDeck checks each step of that arithmetic and that it ends at the answer on the card. Working that is missing is added after each section by itself, also with **Add a short explanation or example** turned off (Chrome's built-in AI spends at most 45 seconds a section on it). A card still without working, or whose working doesn't add up, gets a note with **Show the working** or **Fix it**, which asks the AI to work it out again.
+
 ### Other features
 
-- **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, Z; press ? for the list), a card browser and 30-day activity. **Edit** (E) fixes a card's question, answer or hint while you study, and **Delete** removes it; **Undo** (Z) takes back the last answer or delete. Changes reach the side panel at once and the iPhone on the next sync. At the end of a session a **Today** summary shows cards done, time spent, the count for each rating and when the next card is due. Progress syncs with the iPhone through Phone & sync.
-- **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range. The iPhone app reads scanned pages with on-device text recognition.
+- **Study in Chrome.** The **Study** button opens a full study page with spaced repetition (FSRS, the same scheduler as the iPhone app): due counts per deck, Again / Hard / Good / Easy with the next interval, keyboard shortcuts (Space, 1–4, H, E, Delete, Z, Esc; press ? for the list), a card browser and 30-day activity. **Edit** (E) fixes a card's question, answer or hint while you study, and **Delete** removes it after asking; **Undo** (Z) takes back the last answer, or puts a deleted card back with its progress. Changes reach the side panel at once and the iPhone on the next sync. At the end of a session a **Today** summary shows cards done, time spent, the count for each rating and when the next card is due. Progress syncs with the iPhone through Phone & sync.
+- **PDFs.** **From a PDF** (or drop one on the panel) reads lecture notes, slides or a textbook chapter. Cards carry the page number, and you can pick a page range.
+- **Scanned PDFs.** Pages that are only pictures of text (a phone scan, a photocopy) are read by your AI service from a picture of each page: Gemini, Claude, an OpenAI model, or Chrome's built-in AI in a Chrome that lets it read pictures. The panel shows "Reading scanned pages with …" and how far it is. **No AI** can't read them: the panel says so and which pages are left out. The iPhone app reads scanned pages on the device with text recognition.
+- **Picture questions.** Pictures in a PDF (images placed on its pages, and the diagrams, graphs and pictures the AI finds on scanned pages) are cut out of the page. A card that asks about one ("What does the diagram show?", "What is labeled A?") shows the picture with the question; other cards that use one show it with the answer. Under a card, **Show with the question** moves its picture, and a card without one offers the pictures from its page to add with a click. The picture goes with the question in Anki (`.apkg` and AnkiConnect), on the study page and in the iPhone app. Cloze cards always show it with the answer.
 - **Quiz games.** Export ⌄ → Quiz games: **Kahoot** (.xlsx), **Blooket** (.csv), **Gimkit** (.csv) and **Quizlet** (copy and paste). Each question gets three wrong answers, written by your AI service or picked from the deck's other answers, with a preview before you download. The Quizlet button copies the text and opens quizlet.com/create-set; after a Kahoot, Blooket or Gimkit download, a link opens that site's import page.
 
 - **Any length.** Long transcripts are split into sections at natural pauses, processed in parallel, and checked for duplicates across sections. A 31-hour YouTube transcript (10,853 lines) loaded in testing.

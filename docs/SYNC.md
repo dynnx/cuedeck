@@ -32,6 +32,7 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
       "deck": "CueDeck::Photosynthesis, explained",   // the Anki deck name
       "source": { "title": "…", "url": "https://…", "videoId": "…", "channel": "…" },
       "updated": 1765100000000,      // ms, when a browser last changed this deck
+      "imagesDropped": true,         // optional: the file was over 8 MB, so this deck's pictures were left out (see Limits)
       "cards": [                      // only cards that are selected (selected !== false)
         {
           "id": "…", "type": "basic" | "cloze" | "reversed",
@@ -94,13 +95,17 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
   answer, and an undo, is stamped `updated` = now, but at least 1 ms after the entry it replaces, so
   it still wins after the clock was set back (`Scheduler.answer`, `undoLast`; `Review.undone` on the
   iPhone).
-- **A clock far ahead:** when comparing `updated` in `decks` (tombstones included) and `reviews`, a
-  value more than 1 day after the merging device's clock counts as that device's now (`seenAt` in
-  `extension/lib/sync.js`, `Stamp` in `Sync.swift`), and the winning entry is written with
-  `updated` = now. Otherwise an entry stamped by a wrong clock would beat every real change until
-  that date; this way the next real change wins. If the other side holds the same entry (apart from
-  `updated`) with a stamp that isn't ahead, that side is kept, so a library or phone that still has
-  the future copy doesn't rewrite the file on every sync. Up to a day ahead is taken as it is.
+- **A clock far ahead:** when comparing `updated` in `decks` (tombstones included), `reviews` and
+  `edits`, and `designUpdated`, a value more than 1 day after the merging device's clock counts as
+  that device's now (`seenAt` in `extension/lib/sync.js`, `Stamp` in `Sync.swift`), and the winning
+  entry is written with `updated` (`designUpdated`) = now. Otherwise an entry stamped by a wrong
+  clock would beat every real change until that date; this way the next real change wins. If the
+  other side holds the same entry (apart from the stamp) with a stamp that isn't ahead, that side is
+  kept, so a library or phone that still has the future copy doesn't rewrite the file on every
+  sync. Up to a day ahead is taken as it is. The file's own `updated` is written as the max of now
+  and both sides' values taken the same way. A browser comparing an edit with a set saved while its
+  clock was far ahead uses the file's deck `updated` for the set instead (that deck was written as
+  now), else now.
 - `design`: the one with the larger `designUpdated`.
 - `edits`: per key, the newer `updated` wins (the phone's side). A browser drops the keys it has
   applied or overruled (below) and entries older than 30 days; it leaves every other key alone.
@@ -119,8 +124,8 @@ file edits over the browser deck straight away. Phone-made `ios-` decks are edit
 
 A browser, on each sync (`applyEdits` in `extension/lib/sync.js`), before it builds its decks:
 
-- An entry whose deck is in its library and whose `updated` is newer than the set's `updatedAt` is
-  applied: the fields are set on the card, or the card is removed. The set is saved with
+- An entry whose deck is in its library and whose `updated` is newer than the set's `updatedAt`
+  (both taken as in "A clock far ahead" above) is applied: the fields are set on the card, or the card is removed. The set is saved with
   `updatedAt` = the time of the sync, so its deck entry goes out with the edit in the same write.
 - An entry older than the set loses: the browser's version wins.
 - Either way the key is dropped from `edits` in the file it writes. A card that is already gone is
@@ -183,4 +188,15 @@ card page loads nothing from the network and navigates nowhere but the card itse
 
 - Never sync audio. Images: only data URLs up to 150 000 characters each, and at most 3 000 000
   characters of images in the whole file (newest decks keep theirs first); others travel without.
-- Keep the whole file under 8 MB.
+- Keep the whole file under 8 MB (UTF-8 bytes). When the merged file is bigger, the browser writing
+  it leaves out the pictures of whole decks, oldest `updated` first (on a tie the smaller id first,
+  compared as plain strings), until it fits, and marks each such deck `"imagesDropped": true`. Any
+  deck counts, another browser's or the iPhone's too, so every device that has the same file drops
+  the same pictures (`fitDoc` in `extension/lib/sync.js`).
+- A deck marked `imagesDropped` keeps its file copy, without pictures, while it hasn't changed: when
+  a device's own copy has the same `updated` (or only the device's own is more than a day ahead)
+  and the same content apart from pictures, the file's copy is kept and nothing is written. The
+  device keeps its pictures (the iPhone shows its own decks with them). A change to the deck (newer
+  `updated`) sends it whole again. Otherwise two devices would put pictures back and take them out
+  in turn on every sync. A browser also doesn't write when the file it would write, after leaving
+  pictures out, is the file that is already there.

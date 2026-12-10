@@ -157,8 +157,25 @@ function settle(win, lose, now) {
   return { ...win, updated: now };
 }
 
+/** A deck entry without its pictures and stamps, to tell whether two copies differ only in those. */
+const bare = (d) => ({ ...d, updated: 0, imagesDropped: undefined, cards: d.cards.map(withoutImage) });
+const withoutImage = (c) => { if (!c?.image) return c; const { image, ...rest } = c; return rest; };
+
+/**
+ * The file's copy of a deck whose pictures fitDoc left out (`imagesDropped`) stays as it is while
+ * the deck hasn't changed: same stamp (or only this side's is from the future) and the same cards
+ * apart from pictures. Otherwise the device that has the pictures would put them back on every sync
+ * and fitDoc would take them out again.
+ */
+function keepsDroppedImages(a, b, now) {
+  if (!a || !b || !b.imagesDropped || a.deleted || b.deleted || !Array.isArray(a.cards) || !Array.isArray(b.cards)) return false;
+  const same = (+a.updated || 0) === (+b.updated || 0) || (ahead(a.updated, now) && !ahead(b.updated, now));
+  return same && stable(bare(a)) === stable(bare(b));
+}
+
 function pickDeck(a, b, now = Date.now()) {
   if (!a || !b) return settle(a || b, null, now);
+  if (keepsDroppedImages(a, b, now)) return settle(b, a, now);
   const ta = seenAt(a.updated, now), tb = seenAt(b.updated, now);
   let win = a, lose = b; // a = local: it wins a tie unless only b is a tombstone
   if (ta !== tb ? tb > ta : (!a.deleted && !!b.deleted)) { win = b; lose = a; }
@@ -181,30 +198,43 @@ export function editTarget(key, e) {
 }
 
 /**
+ * When a set last changed, for comparing with an edit. A stamp more than a day ahead (saved while
+ * this computer's clock was wrong) would beat every edit until that date; the file's copy of the
+ * deck, which a sync wrote as now (settle), says when it last went out instead.
+ */
+function setStamp(set, fileDeck, now) {
+  const t = +(set.updatedAt || set.createdAt) || 0;
+  if (!ahead(t, now)) return t;
+  const f = +fileDeck?.updated || 0;
+  return f && !ahead(f, now) ? f : now;
+}
+
+/**
  * Apply the iPhone's card edits (`edits` in the file, docs/SYNC.md) to the library.
  * An entry counts when its deck is in the library and it is newer than the set; an older one
- * loses to the browser's version. Either way its key is dropped from the file. Entries for decks
+ * loses to the browser's version. A stamp more than a day ahead counts as now (seenAt); for a set
+ * stamped that far ahead, the file's deck (`decks`, the remote file's) gives its time (setStamp). Either way its key is dropped from the file. Entries for decks
  * this browser doesn't have stay for another browser; entries older than 30 days go.
  * Returns { sets, changed, drop, applied, setIds }: `sets` is the library with edited sets
  * replaced (stamped `now`), `changed` the edited sets, `drop` the keys to remove from the file,
  * `applied` how many cards changed.
  */
-export function applyEdits(sets, edits, now = Date.now()) {
+export function applyEdits(sets, edits, now = Date.now(), decks = {}) {
   const list = sets || [];
   const out = { sets: list, changed: [], drop: [], applied: 0, setIds: [] };
   if (!edits || typeof edits !== 'object') return out;
   const byId = new Map(list.filter((s) => s?.id).map((s) => [s.id, s]));
   const work = new Map(); // set id → edited copy
   const entries = Object.entries(edits).filter(([, e]) => e && typeof e === 'object')
-    .sort((a, b) => (a[1].updated || 0) - (b[1].updated || 0));
+    .sort((a, b) => seenAt(a[1].updated, now) - seenAt(b[1].updated, now));
   for (const [key, e] of entries) {
     const { deck, card } = editTarget(key, e);
-    const updated = +e.updated || 0;
+    const updated = seenAt(e.updated, now);
     if (updated && now - updated > KEEP_TOMBSTONES) { out.drop.push(key); continue; }
     const set = byId.get(deck);
     if (!set) continue; // another browser's deck, or one made on the phone
     out.drop.push(key);
-    if (updated <= (set.updatedAt || set.createdAt || 0)) continue; // the browser changed it later
+    if (updated <= setStamp(set, decks?.[deck], now)) continue; // the browser changed it later
     const copy = work.get(deck) || { ...set, cards: [...(set.cards || [])] };
     const i = copy.cards.findIndex((c) => c?.id === card);
     if (i < 0) continue; // already deleted here
@@ -282,34 +312,43 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
     doc.edits = edits;
   }
 
-  if (local.design && (!base?.design || (local.designUpdated || 0) > (base.designUpdated || 0))) {
-    doc.design = local.design;
-    doc.designUpdated = local.designUpdated || 0;
-  }
+  // The card look: the newer `designUpdated` wins, with the same rule for a clock far ahead.
+  const mine = local.design ? { design: local.design, updated: +local.designUpdated || 0 } : null;
+  const theirs = base?.design ? { design: base.design, updated: +base.designUpdated || 0 } : null;
+  const look = mine && (!theirs || seenAt(mine.updated, now) > seenAt(theirs.updated, now)) ? settle(mine, theirs, now) : settle(theirs, null, now);
+  if (look && look !== theirs) { doc.design = look.design; doc.designUpdated = look.updated; }
 
   const strip = (d) => { const { updated, ...rest } = d || {}; return rest; };
   const changed = !base || stable(strip(doc)) !== stable(strip(base));
-  doc.updated = changed ? Math.max(now, base?.updated || 0, local.updated || 0) : (base.updated || 0);
+  doc.updated = changed ? Math.max(now, seenAt(base?.updated, now), seenAt(local.updated, now)) : (base.updated || 0);
   return { doc, changed };
 }
 
 /**
- * Keep the file under FILE_MAX bytes: drop images from the oldest decks first. Bytes, not
- * characters: a library in Japanese or full of math symbols is up to 3 bytes a character, and
- * GitHub serves a file over 10 MB only through git.
+ * Keep the file under FILE_MAX bytes: drop the pictures of whole decks, oldest `updated` first (by
+ * id on a tie), and mark each such deck `imagesDropped`. Every device that has the same file picks
+ * the same decks, and a marked deck keeps its file copy until it changes (keepsDroppedImages), so
+ * two browsers never put pictures back and take them out in turn. Bytes, not characters: a library
+ * in Japanese or full of math symbols is up to 3 bytes a character, and GitHub serves a file over
+ * 10 MB only through git. Returns { doc, text }; `doc` is a copy when pictures were dropped.
  */
-export function fitFile(doc, max = FILE_MAX) {
+export function fitDoc(doc, max = FILE_MAX) {
   let text = JSON.stringify(doc);
-  if (byteLength(text) <= max) return text;
-  const decks = Object.values(doc.decks || {}).filter((d) => d && !d.deleted && Array.isArray(d.cards)).sort((a, b) => (a.updated || 0) - (b.updated || 0));
-  for (const d of decks) {
-    if (!d.cards.some((c) => c?.image)) continue;
-    d.cards = d.cards.map((c) => { if (!c?.image) return c; const { image, ...rest } = c; return rest; });
-    text = JSON.stringify(doc);
-    if (byteLength(text) <= max) return text;
+  if (byteLength(text) <= max) return { doc, text };
+  const out = { ...doc, decks: { ...(doc.decks || {}) } };
+  const order = Object.entries(out.decks)
+    .filter(([, d]) => d && !d.deleted && Array.isArray(d.cards) && d.cards.some((c) => c?.image))
+    .sort(([ia, a], [ib, b]) => ((+a.updated || 0) - (+b.updated || 0)) || (ia < ib ? -1 : ia > ib ? 1 : 0));
+  for (const [id, d] of order) {
+    out.decks[id] = { ...d, cards: d.cards.map(withoutImage), imagesDropped: true };
+    text = JSON.stringify(out);
+    if (byteLength(text) <= max) return { doc: out, text };
   }
   throw new SyncError('Your library is too big to sync (over 8 MB even without pictures). Delete some old sets from the library.');
 }
+
+/** fitDoc's text: the file as it is written. */
+export const fitFile = (doc, max = FILE_MAX) => fitDoc(doc, max).text;
 
 // ======================================================================= GitHub gist client
 
@@ -484,7 +523,7 @@ export function syncNow(deps = {}) {
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore, fileMax = FILE_MAX } = {}) {
   // The library as it is when edits are saved (tests that pass `sets` have no library to read).
   if (reload === undefined) reload = sets ? null : defaultSets;
   settings = settings || await defaultSettings();
@@ -514,12 +553,12 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     }
 
     // Card edits made on the iPhone: applied to the library before it is turned into decks.
-    let ed = applyEdits(sets, remote?.edits, now);
+    let ed = applyEdits(sets, remote?.edits, now, remote?.decks);
     if (ed.changed.length && reload) {
       // The library was read before the gist: a set changed in the meantime (the person editing a
       // card) would be overwritten by the copy read then. Apply the edits to the sets as they are now.
       sets = await reload();
-      ed = applyEdits(sets, remote?.edits, now);
+      ed = applyEdits(sets, remote?.edits, now, remote?.decks);
     }
     for (const s of ed.changed) await save(s);
     sets = ed.sets;
@@ -536,13 +575,23 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     const mine = store ? await store.get() : {};
     if (store) local.reviews = mine;
 
-    const { doc, changed } = mergeDocs(local, remote, now, { dropEdits: ed.drop });
-    if (store && stable(doc.reviews || {}) !== stable(mine)) await store.set(doc.reviews || {});
-    if (!gistId) {
-      const c = await createGist(fetchFn, token, fitFile(doc));
-      gistId = c.id; url = c.url;
-    } else if (changed || !fileThere) {
-      await writeFile(fetchFn, token, gistId, fitFile(doc));
+    const merged = mergeDocs(local, remote, now, { dropEdits: ed.drop });
+    if (store && stable(merged.doc.reviews || {}) !== stable(mine)) await store.set(merged.doc.reviews || {});
+    let { doc, changed } = merged;
+    if (!gistId || changed || !fileThere) {
+      // Over the size limit, pictures stay out of the file (fitDoc). What is left may be the file
+      // as it already is: then there is nothing to write.
+      const fit = fitDoc(doc, fileMax);
+      if (fit.doc !== doc && remote && fileThere && stable({ ...fit.doc, updated: 0 }) === stable({ ...remote, updated: 0 })) {
+        doc = remote; changed = false;
+      } else if (!gistId) {
+        doc = fit.doc;
+        const c = await createGist(fetchFn, token, fit.text);
+        gistId = c.id; url = c.url;
+      } else {
+        doc = fit.doc;
+        await writeFile(fetchFn, token, gistId, fit.text);
+      }
     }
 
     await Promise.resolve(phoneStore(phoneDecksFrom(doc))).catch(() => {});
