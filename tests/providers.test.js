@@ -138,6 +138,38 @@ test('Chrome built-in: a page picture goes in as an image Blob, in a session mad
   } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
 });
 
+test('Chrome built-in: a page picture is read in the card language, with download progress', async () => {
+  const asked = [];
+  let made = null, destroyed = 0;
+  globalThis.LanguageModel = {
+    availability: async (opts) => { asked.push(opts); return 'downloadable'; },
+    create: async (opts) => {
+      made = opts;
+      const t = new EventTarget();
+      opts.monitor?.(t);
+      for (const loaded of [0, 0.3, 1]) t.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded }));
+      return { prompt: async () => '{"text":"hola","figures":[]}', destroy() { destroyed++; } };
+    },
+  };
+  const status = [];
+  try {
+    const s = mergeSettings(DEFAULTS, { gen: { language: 'Spanish' } });
+    await new BuiltinProvider(s, (m) => status.push(m)).generate({ system: 'S', user: 'Read this page.', images: ['data:image/png;base64,iVBORw0KGgo='] });
+    const want = { expectedInputs: [{ type: 'text', languages: ['en', 'es'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['es'] }] };
+    assert.deepEqual(asked.at(-1), want, 'availability() is asked about the session create() loads');
+    assert.deepEqual(made.expectedInputs, want.expectedInputs);
+    assert.deepEqual(made.expectedOutputs, want.expectedOutputs);
+    assert.ok(status.includes("Downloading Chrome's on-device model… 30% (one time)"), JSON.stringify(status));
+    assert.equal(status.at(-1), '', 'the status line is cleared');
+    assert.equal(destroyed, 1);
+    // A Chrome that can't take pictures says so (no retry without the picture).
+    let creates = 0;
+    globalThis.LanguageModel = { availability: async () => 'available', create: async () => { creates++; throw new Error('NotSupportedError'); } };
+    await assert.rejects(new BuiltinProvider(s).generate({ system: 'S', user: 'x', images: ['data:image/png;base64,iVBORw0KGgo='] }), /can't read pictures/);
+    assert.equal(creates, 1);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: session per chunk, responseConstraint, too-long sections get split', async () => {
   const prompts = [];
   let created = 0;

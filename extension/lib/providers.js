@@ -144,23 +144,27 @@ export class BuiltinProvider {
     }
   }
   // The options Chrome is asked for: the same in availability() and create(), so the answer
-  // ("available" or "downloadable") is about the model create() will load.
-  modelOptions() {
+  // ("available" or "downloadable") is about the model create() will load. `image`: the session
+  // also reads pictures (scanned PDF pages).
+  modelOptions({ image = false } = {}) {
     const l = NANO_LANGS.includes(this.outLang) ? this.outLang : 'en';
-    return { expectedInputs: [{ type: 'text', languages: ['en', l] }], expectedOutputs: [{ type: 'text', languages: [l] }] };
+    return {
+      expectedInputs: [{ type: 'text', languages: ['en', l] }, ...(image ? [{ type: 'image' }] : [])],
+      expectedOutputs: [{ type: 'text', languages: [l] }],
+    };
   }
   /**
    * A new on-device session. Chrome fires "downloadprogress" (0 → 100%) even while it only
    * loads a model that is already on the computer, so the download message is shown only
    * when availability() says the model isn't there yet, or (when it can't say) when the
-   * progress is really partway.
+   * progress is really partway. `image`: a session that reads pictures (no fallback without them).
    */
-  async session(system, signal) {
+  async session(system, signal, { image = false } = {}) {
     const LM = BuiltinProvider.api();
     if (!LM) throw new ProviderError('Chrome built-in AI is not available in this browser.', {
       hint: 'Update Chrome (138+) on a supported computer, or choose Gemini (free key) in Settings.',
     });
-    const model = this.modelOptions();
+    const model = this.modelOptions({ image });
     let state = '';
     try { state = await LM.availability(model); } catch { state = ''; }
     const downloading = state === 'downloadable' || state === 'downloading';
@@ -182,6 +186,9 @@ export class BuiltinProvider {
       return await LM.create(opts);
     } catch (e) {
       if (e.name === 'AbortError' || signal?.aborted) throw signal?.aborted ? abortError() : e;
+      if (image) throw new ProviderError('Chrome built-in AI can\'t read pictures in this Chrome.', {
+        hint: 'Choose Gemini (free key), Claude or an OpenAI model in Settings to read scanned pages.',
+      });
       // Older Chrome builds reject expectedInputs/Outputs; retry minimal.
       try { return await LM.create({ initialPrompts: opts.initialPrompts, ...(monitor ? { monitor } : {}), signal: stop.signal }); } catch (e2) {
         if (signal?.aborted) throw abortError();
@@ -296,23 +303,10 @@ export class BuiltinProvider {
       this.idle();
     }
   }
-  // Gemini Nano reads pictures in recent Chrome (expectedInputs: image).
+  // Gemini Nano reads pictures in recent Chrome (expectedInputs: image). A session of its own,
+  // in the card language, with the same download progress as text; closed after the page.
   async generateWithImages({ system, user, schema, signal, images }) {
-    const LM = BuiltinProvider.api();
-    let s;
-    try {
-      s = await LM.create({
-        initialPrompts: [{ role: 'system', content: system }],
-        expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }],
-        expectedOutputs: [{ type: 'text', languages: ['en'] }],
-        signal,
-      });
-    } catch (e) {
-      if (e.name === 'AbortError') throw e;
-      throw new ProviderError('Chrome built-in AI can\'t read pictures in this Chrome.', {
-        hint: 'Choose Gemini (free key), Claude or an OpenAI model in Settings to read scanned pages.',
-      });
-    }
+    const s = await this.session(system, signal, { image: true });
     try {
       const content = [{ type: 'text', value: user }];
       for (const url of images) content.push({ type: 'image', value: await (await fetch(url)).blob() });
