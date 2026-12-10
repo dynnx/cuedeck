@@ -474,8 +474,9 @@ app.captionGap = () => {
 };
 
 // ---------- speech to text ----------
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.target !== 'panel' || msg.type !== 'stt-event' || msg.sessionId !== app.stt?.sessionId) return;
+  if (sender?.id !== chrome.runtime.id || sender.tab) return; // the offscreen document, never a web page
   if (msg.event === 'status') { app.stt.status = msg.text; app.stt.progress = msg.progress; app.renderSoft(); }
   if (msg.event === 'error') {
     toast('Transcription: ' + msg.message, { kind: 'error', timeout: 7000 });

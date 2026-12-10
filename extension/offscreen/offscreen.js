@@ -213,8 +213,10 @@ async function transcribeFile({ url, cfg, sessionId }) {
 const cancelled = new Set();
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return false;
+  // Only the side panel drives transcription; a content script (sender.tab) runs inside a web page.
+  if (sender?.id !== chrome.runtime.id || sender.tab) return false;
   (async () => {
     if (msg.type === 'stt-start') { await startLive(msg); return { ok: true }; }
     if (msg.type === 'stt-stop') { await stopLive(); return { ok: true }; }
