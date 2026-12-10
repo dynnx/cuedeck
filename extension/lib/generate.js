@@ -7,7 +7,7 @@ import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, sel
 import { normalizeVisual } from './visuals.js';
 import { makeProvider, providerLimits, parseCardsJson, ProviderError, BuiltinProvider } from './providers.js';
 import { heuristicCards, statementToCloze } from './heuristic.js';
-import { cardIssues, isStatement, mathProblem } from './quality.js';
+import { cardIssues, isStatement, mathProblem, numericAnswer } from './quality.js';
 
 // Plain-text math from weak models (x^4, 4√x, x^(-1/2)) becomes LaTeX \( … \).
 import { tidyMath } from './math.js';
@@ -441,8 +441,9 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
       const r = parseCardsJson(raw).map((x) => normalizeCard(x, null, { doc })).filter(Boolean)[0];
       if (!r?.extra) return;
       const next = { ...c, extra: r.extra };
-      // The model worked it out to a different answer: take that answer only if its working ends there.
-      if (r.back && c.type !== 'cloze' && normalizeForCompare(r.back) !== normalizeForCompare(c.back)) next.back = r.back;
+      // The model worked it out to a different answer: take that answer only if its working ends
+      // there, which can be checked only when the new answer is a number ("700 m/s²", not a sentence).
+      if (r.back && c.type !== 'cloze' && normalizeForCompare(r.back) !== normalizeForCompare(c.back) && numericAnswer({ ...c, back: r.back }) != null) next.back = r.back;
       if (needsWorking(next) || cardIssues(next).some((i) => i.code === 'math')) {
         if (next.back === c.back) return;
         const kept = { ...c, extra: r.extra }; // the new answer didn't check out: try the working with the old one
@@ -799,6 +800,8 @@ export async function rewriteCard({ card, how, settings, context, signal, onStat
       let hint = c.hint;
       if (!hint && card.hint && out.length === 1 && !hintRevealsAnswer(card.hint, cardAnswers(c.type, c.front, c.back))) hint = card.hint;
       const keep = { ...c, hint, context: card.context || '', t: card.t, image: card.image, audio: card.audio };
+      // A picture the question needs stays with the question.
+      if (card.image && card.imageSide && c.type !== 'cloze') keep.imageSide = card.imageSide;
       if (doc) keep.page = card.page; else delete keep.page;
       if (!keep.visual && card.visual && out.length === 1) keep.visual = card.visual;
       return keep;

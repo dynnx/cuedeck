@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GeminiProvider, AnthropicProvider, BuiltinProvider, releaseBuiltin } from '../extension/lib/providers.js';
-import { generateCards, warmUpCards } from '../extension/lib/generate.js';
+import { generateCards, warmUpCards, cardRun } from '../extension/lib/generate.js';
 import { DEFAULTS, mergeSettings } from '../extension/lib/settings.js';
 import { CARDS_SCHEMA } from '../extension/lib/prompts.js';
 
@@ -83,6 +83,61 @@ test('Anthropic: forced tool call returns parsed input; browser header present',
   } finally { m.restore(); }
 });
 
+test('pictures go to each API in the form it takes', async () => {
+  const { OpenAIProvider } = await import('../extension/lib/providers.js');
+  const page = 'data:image/jpeg;base64,/9j/AAAA';
+  let n = 0;
+  const m = mockFetch((url, c) => {
+    if (/googleapis/.test(url)) {
+      // The first Gemini call is refused for its output size: the retry must still carry the page.
+      if (n++ === 0) return jsonRes({ error: { message: 'maxOutputTokens is too large' } }, 400);
+      return jsonRes({ candidates: [{ content: { parts: [{ text: '{"text":"x","figures":[]}' }] }, finishReason: 'STOP' }] });
+    }
+    if (/anthropic/.test(url)) return jsonRes({ content: [{ type: 'text', text: '{}' }] });
+    return jsonRes({ choices: [{ message: { content: '{}' } }] });
+  });
+  try {
+    await new GeminiProvider({ apiKey: 'k' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    for (const call of m.calls) {
+      assert.deepEqual(call.body.contents[0].parts, [{ inlineData: { mimeType: 'image/jpeg', data: '/9j/AAAA' } }, { text: 'Read this page.' }]);
+    }
+    assert.equal(m.calls.length, 2);
+    await new AnthropicProvider({ apiKey: 'k' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    assert.deepEqual(m.calls.at(-1).body.messages[0].content, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/AAAA' } },
+      { type: 'text', text: 'Read this page.' },
+    ]);
+    // OpenAI, and Ollama / LM Studio through the same API: image_url parts with the data URL.
+    await new OpenAIProvider({ preset: 'ollama', model: 'llava' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    assert.match(m.calls.at(-1).url, /^http:\/\/localhost:11434\/v1\/chat\/completions$/);
+    assert.deepEqual(m.calls.at(-1).body.messages.at(-1).content, [
+      { type: 'text', text: 'Read this page.' },
+      { type: 'image_url', image_url: { url: page } },
+    ]);
+  } finally { m.restore(); }
+});
+
+test('Chrome built-in: a page picture goes in as an image Blob, in a session made for images', async () => {
+  let made = null, asked = null, destroyed = 0;
+  globalThis.LanguageModel = {
+    availability: async () => 'available',
+    create: async (opts) => { made = opts; return { prompt: async (msgs, o) => { asked = { msgs, o }; return '{"text":"x","figures":[]}'; }, destroy() { destroyed++; } }; },
+  };
+  try {
+    const out = await new BuiltinProvider(mergeSettings(structuredClone(DEFAULTS), {})).generate({ system: 'S', user: 'Read this page.', schema: { type: 'object' }, images: ['data:image/png;base64,iVBORw0KGgo='] });
+    assert.equal(out, '{"text":"x","figures":[]}');
+    assert.ok(made.expectedInputs.some((i) => i.type === 'image'));
+    const [msg] = asked.msgs;
+    assert.equal(msg.role, 'user');
+    assert.deepEqual(msg.content[0], { type: 'text', value: 'Read this page.' });
+    assert.equal(msg.content[1].type, 'image');
+    assert.ok(msg.content[1].value instanceof Blob);
+    assert.equal(msg.content[1].value.type, 'image/png');
+    assert.deepEqual(asked.o.responseConstraint, { type: 'object' });
+    assert.equal(destroyed, 1, 'the picture session is not kept');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: session per chunk, responseConstraint, too-long sections get split', async () => {
   const prompts = [];
   let created = 0;
@@ -146,7 +201,8 @@ function fakeNano({ state = 'available', progress = [0, 1] } = {}) {
   };
   return log;
 }
-const nanoSettings = () => { const s = mergeSettings(DEFAULTS, {}); s.provider = 'builtin'; return s; };
+// A copy: mergeSettings keeps DEFAULTS' own objects, and a test that changes s.gen would change them.
+const nanoSettings = () => { const s = mergeSettings(structuredClone(DEFAULTS), {}); s.provider = 'builtin'; return s; };
 const SEGS = [{ start: 0, end: 30, text: 'ATP is the energy currency of the cell and powers most of its work.' }];
 
 test('Chrome built-in: a model already on the computer never says "Downloading"', async () => {
@@ -235,6 +291,65 @@ test('Chrome built-in: no warm-up when the model isn\'t on the computer, or for 
   } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
 });
 
+test('Chrome built-in: a run that starts while a warm-up loads leaves one session, not two', async () => {
+  // Each create() waits until the test lets it finish, so the warm-up and the run load at once.
+  const log = fakeNano({ state: 'available' });
+  const create = globalThis.LanguageModel.create;
+  const loading = new Map(); // instructions → finish
+  globalThis.LanguageModel.create = (opts) => new Promise((resolve) => loading.set(opts.initialPrompts[0].content, () => resolve(create(opts))));
+  const settle = async () => { for (let i = 0; i < 500 && loading.size < 2; i++) await new Promise((r) => setImmediate(r)); };
+  try {
+    const meta = { title: 'Cell biology' };
+    const deep = nanoSettings(); deep.gen.mode = 'deep'; // other instructions: the run can't use the warm-up
+    const warming = warmUpCards(nanoSettings(), { segs: SEGS, meta });
+    const running = generateCards({ segs: SEGS, meta, settings: deep });
+    await settle();
+    assert.equal(loading.size, 2, 'both are loading');
+    loading.get(cardRun(nanoSettings(), { segs: SEGS, meta }).system)(); // the warm-up finishes first and keeps its session…
+    assert.equal(await warming, 'ready');
+    loading.get(cardRun(deep, { segs: SEGS, meta }).system)(); // …then the run keeps its own: the warm-up's must go
+    assert.ok((await running).length);
+    assert.equal(log.sessions.length, 2);
+    assert.equal(log.sessions[0].dead, true, 'the warm-up\'s session is freed');
+    assert.equal(log.sessions[1].dead, false, 'the run\'s session stays warm');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: cancelling a run that waits for a warm-up stops at once', async () => {
+  fakeNano({ state: 'available' });
+  const create = globalThis.LanguageModel.create;
+  const gates = [];
+  globalThis.LanguageModel.create = (opts) => new Promise((resolve) => gates.push(() => resolve(create(opts))));
+  const ticks = async (n = 50) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  try {
+    const meta = { title: 'Cell biology' };
+    const warming = warmUpCards(nanoSettings(), { segs: SEGS, meta });
+    await ticks();
+    assert.equal(gates.length, 1, 'the warm-up is loading');
+    const ac = new AbortController();
+    const running = generateCards({ segs: SEGS, meta, settings: nanoSettings(), signal: ac.signal });
+    await ticks();
+    ac.abort();
+    const ended = await Promise.race([running.then(() => 'finished', (e) => e.name), new Promise((r) => setTimeout(() => r('still waiting'), 300))]);
+    assert.equal(ended, 'AbortError');
+    gates[0]();
+    assert.equal(await warming, 'ready', 'the warm-up itself carries on');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: the kept session is freed after idle minutes even without dispose()', async (t) => {
+  const log = fakeNano({ state: 'available' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // The settings page's "Test" button calls generate() and never dispose().
+    const out = await new BuiltinProvider(nanoSettings()).generate({ system: 'Reply with JSON only.', user: 'Return {"ok": true}.' });
+    assert.ok(out);
+    assert.equal(log.sessions[0].dead, false);
+    t.mock.timers.tick(5 * 60 * 1000);
+    assert.equal(log.sessions[0].dead, true);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: unsupported browser explains what to do', async () => {
   const s = mergeSettings(DEFAULTS, {});
   s.provider = 'builtin';
@@ -287,9 +402,58 @@ test('rewriteCard "hint" returns the same card with a new hint; cardsFromText ad
     const [simpler] = await rewriteCard({ card: { ...card, hint: 'Three letters' }, how: 'simpler', settings: s });
     assert.equal(simpler.hint, 'Three letters');
     assert.equal(simpler.context, 'ctx');
+    // A picture question keeps its picture on the question side.
+    const pic = { ...card, front: 'In the diagram, what is the part labeled A?', back: 'The nucleus', t: null, page: 3, image: 'data:image/jpeg;base64,AAAA', imageSide: 'front' };
+    reply = { type: 'basic', front: 'What is part A in the diagram?', back: 'Nucleus', hint: '', extra: '', t: '3', tags: [] };
+    const [pictured] = await rewriteCard({ card: pic, how: 'simpler', settings: s });
+    assert.equal(pictured.image, pic.image);
+    assert.equal(pictured.imageSide, 'front');
+    assert.equal(pictured.page, 3);
     reply = { type: 'basic', front: 'What does chlorophyll absorb?', back: 'red and blue light', hint: 'Two colours', extra: '', t: '', tags: [] };
     const [fromText] = await cardsFromText({ text: 'Plants are green. Chlorophyll absorbs red and blue light. It reflects green.', settings: s });
     assert.equal(fromText.context, 'Chlorophyll absorbs red and blue light.');
     assert.equal(fromText.hint, 'Two colours');
+  } finally { m.restore(); }
+});
+
+test('model JSON with LaTeX in single backslashes: no card lost, no \\frac turned into a form feed', async () => {
+  const { parseCardsJson, repairJson } = await import('../extension/lib/providers.js');
+  const { parseOcr } = await import('../extension/lib/pdf-ocr.js');
+  const card = (front, back = '4', extra = '') => `{"type":"basic","front":"${front}","back":"${back}","hint":"","extra":"${extra}","t":"0:10","tags":[]}`;
+  // "\(" and "\lim" are not JSON escapes: JSON.parse refused the whole reply and the card was lost.
+  const bad = String.raw`{"cards":[${card(String.raw`What is \( \lim_{x \to 2} x^2 \)?`, String.raw`\( 4 \)`)}]}`;
+  assert.deepEqual(parseCardsJson(bad).map((c) => [c.front, c.back]), [[String.raw`What is \( \lim_{x \to 2} x^2 \)?`, String.raw`\( 4 \)`]]);
+  // "\frac", "\times", "\beta", "\rho", "\neq", "\theta" are JSON escapes (form feed, tab, …): read as LaTeX.
+  const tex = String.raw`{"cards":[${card(String.raw`Simplify \\( \frac{1}{2} \times \beta \rho \\)`, String.raw`\\( \theta \neq 0 \\)`, String.raw`<ol><li>\\( \text{m/s} \\)</li></ol>`)}]}`;
+  const [t] = parseCardsJson(tex);
+  assert.equal(t.front, String.raw`Simplify \( \frac{1}{2} \times \beta \rho \)`);
+  assert.equal(t.back, String.raw`\( \theta \neq 0 \)`);
+  assert.equal(t.extra, String.raw`<ol><li>\( \text{m/s} \)</li></ol>`);
+  // The same from an API that hands back an object (Claude's tool call).
+  assert.equal(parseCardsJson({ cards: [{ type: 'basic', front: 'What is \\( \frac{a}{b} \\)?', back: 'x' }] })[0].front, 'What is \\( \\frac{a}{b} \\)?');
+  // Prose keeps its line breaks, accents and quotes; valid JSON is left exactly as it was.
+  const prose = { cards: [{ type: 'basic', front: 'Say "café"?', back: 'Yes', extra: 'Line one\ne.g. two\tthree', hint: '', t: '', tags: [] }] };
+  assert.equal(repairJson(JSON.stringify(prose)), JSON.stringify(prose));
+  assert.deepEqual(parseCardsJson(JSON.stringify(prose)), prose.cards);
+  assert.equal(parseCardsJson(String.raw`{"cards":[${card(String.raw`Caf\u00e9 \"x\"?`)}]}`)[0].front, 'Café "x"?');
+  // A raw line break inside a string (small local models) and a cut-off reply.
+  assert.equal(parseCardsJson(`{"cards":[${card('Two\nlines?')}]}`)[0].front, 'Two\nlines?');
+  const cut = String.raw`{"cards":[${card(String.raw`What is \( \sqrt{9} \)?`, '3')},{"type":"basic","front":"What is \( \sqr`;
+  assert.deepEqual(parseCardsJson(cut).map((c) => c.front), [String.raw`What is \( \sqrt{9} \)?`]);
+  // A page read from a picture: the same.
+  assert.equal(parseOcr(String.raw`{"text":"\( v = \frac{d}{t} \)","figures":[]}`).text, String.raw`\( v = \frac{d}{t} \)`);
+});
+
+test('a local model writing LaTeX with single backslashes still makes its cards', async () => {
+  const replyText = String.raw`{"cards":[{"type":"basic","front":"What is \( \frac{d}{dx} x^2 \)?","back":"\( 2x \)","hint":"","extra":"","t":"0:05","tags":["calculus"]}]}`;
+  const m = mockFetch(() => jsonRes({ choices: [{ message: { content: replyText } }] }));
+  try {
+    const s = mergeSettings(structuredClone(DEFAULTS), {});
+    s.provider = 'openai';
+    s.providers.openai = { preset: 'ollama', model: 'llama3' };
+    const out = await generateCards({ segs: [{ start: 0, end: 30, text: 'The derivative of x squared is 2x, by the power rule.' }], settings: s });
+    assert.equal(out.length, 1);
+    assert.match(out[0].front, /\\frac\{d\}\{dx\}/);
+    assert.ok(!/[\f\t]/.test(out[0].front));
   } finally { m.restore(); }
 });

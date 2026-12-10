@@ -204,15 +204,14 @@ export class BuiltinProvider {
     clearTimeout(warm.timer);
     if (warm.session && warm.api === LM && warm.key === key) return warm.session;
     if (warm.pending?.key === key) {
-      // A warm-up for these same instructions is on its way: wait for it rather than start another.
-      const s = await warm.pending.promise.catch(() => null);
+      // A warm-up for these same instructions is on its way: wait for it rather than start another
+      // (but stop waiting when the run is cancelled; the warm-up carries on).
+      const s = await orAbort(warm.pending.promise.catch(() => null), signal);
       if (s && warm.session === s) return s;
     }
     // The new session is made before the old one goes, so Chrome keeps the model in memory.
-    const old = warm.session;
     const session = await this.session(system, signal);
-    if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
-    Object.assign(warm, { api: LM, key, session, pending: null });
+    keepWarm(LM, key, session);
     return session;
   }
   /**
@@ -236,11 +235,9 @@ export class BuiltinProvider {
         if (warm.pending?.promise === promise) warm.pending = null;
         return null; // not on the computer: a download waits for the person's click
       }
-      const old = warm.session;
       const session = await quiet.session(system);
       if (warm.pending?.promise !== promise) { session.destroy?.(); throw new Error('replaced'); }
-      if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
-      Object.assign(warm, { api: LM, key, session, pending: null });
+      keepWarm(LM, key, session);
       return session;
     })();
     warm.pending = { key, promise };
@@ -287,6 +284,8 @@ export class BuiltinProvider {
       }
     } finally {
       s.destroy?.();
+      // Freed after a few idle minutes even when the caller never calls dispose() (the next call clears it).
+      this.idle();
     }
   }
   // Gemini Nano reads pictures in recent Chrome (expectedInputs: image).
@@ -326,6 +325,25 @@ export class BuiltinProvider {
 // One on-device session shared by every run in this page (side panel, study page).
 const WARM_IDLE_MS = 5 * 60 * 1000;
 const warm = { api: null, key: '', session: null, timer: null, pending: null };
+// `promise`, or an AbortError as soon as `signal` is aborted (the promise itself carries on).
+function orAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+// Keeps `session` as the warm one and destroys the one it replaces. The one replaced is read
+// here, after the new session has loaded: another run or warm-up may have kept its own
+// meanwhile, and reading it before would leave that one loaded for good.
+function keepWarm(api, key, session) {
+  const old = warm.session;
+  if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
+  Object.assign(warm, { api, key, session, pending: null });
+}
 function dropWarm() {
   clearTimeout(warm.timer);
   try { warm.session?.destroy?.(); } catch { /* already gone */ }
@@ -537,15 +555,17 @@ export class AnthropicProvider {
 
 // ---------- tolerant JSON parsing ----------
 // Accepts: an object, a JSON string, JSON in ``` fences, a bare array, or a truncated
-// response (salvages every complete card object).
+// response (salvages every complete card object). LaTeX the model wrote with single
+// backslashes is read as it meant it (see repairJson and fixTex).
 export function parseCardsJson(out) {
-  if (out && typeof out === 'object') return Array.isArray(out) ? out : out.cards || [];
+  if (out && typeof out === 'object') return (Array.isArray(out) ? out : out.cards || []).map(fixTex);
   let text = String(out ?? '').trim();
   text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   try {
-    const j = JSON.parse(text);
-    return Array.isArray(j) ? j : j.cards || Object.values(j).find(Array.isArray) || [];
+    const j = JSON.parse(repairJson(text));
+    return (Array.isArray(j) ? j : j.cards || Object.values(j).find(Array.isArray) || []).map(fixTex);
   } catch { /* salvage below */ }
+  text = repairJson(text);
   const start = text.search(/[[{]/);
   if (start < 0) return [];
   const cards = [];
@@ -563,16 +583,73 @@ export function parseCardsJson(out) {
     else if (c === '{') {
       depth++;
       // A card object starts with one of the card keys (the outer {"cards": …} doesn't).
-      if (/^\{\s*"(type|front|back|hint|extra|t|tags)"\s*:/.test(text.slice(i, i + 40))) objStart = i;
+      if (/^\{\s*"(type|front|back|hint|extra|t|tags|figure|question)"\s*:/.test(text.slice(i, i + 40))) objStart = i;
     } else if (c === '}') {
       depth--;
       if (objStart >= 0) {
         try {
           const o = JSON.parse(text.slice(objStart, i + 1));
-          if (o && typeof o.front === 'string') { cards.push(o); objStart = -1; }
+          if (o && typeof (o.front ?? o.question) === 'string') { cards.push(fixTex(o)); objStart = -1; }
         } catch { /* keep scanning: maybe an inner object closed */ }
       }
     }
   }
   return cards;
+}
+
+/**
+ * JSON as models write it → JSON.parse can read it. Inside strings: a backslash that starts no
+ * JSON escape ("\(", "\lim", "\sqrt", the "\u" of "\underline") is the model's own backslash and
+ * is kept as one; "\'" is an apostrophe; a raw line break or tab is escaped. Valid JSON comes
+ * out unchanged.
+ */
+export function repairJson(text) {
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (!inStr) { if (c === '"') inStr = true; out += c; continue; }
+    if (c === '\\') {
+      const n = text[i + 1];
+      if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) { out += text.slice(i, i + 6); i += 5; continue; }
+      if (n === "'") { out += "'"; i++; continue; }
+      if (n !== undefined && '"\\/bfnrt'.includes(n)) { out += c + n; i++; continue; }
+      out += '\\\\';
+      continue;
+    }
+    if (c === '"') inStr = false;
+    out += c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : c;
+  }
+  return out;
+}
+
+// LaTeX commands whose first letter is also a JSON escape: "\frac" in JSON is a form feed and
+// "rac", "\times" a tab and "imes". A form feed or backspace before a letter is always such a
+// command; a tab, line break or return only before a command's name, and the short names only
+// inside \( … \), \[ … \] or $$ … $$, so "e.g." on a new line stays as it is.
+const TEX_ANYWHERE = [
+  [/\f(?=[a-zA-Z])/g, '\\f'],
+  [/\x08(?=[a-zA-Z])/g, '\\b'],
+  [/\r(?=(?:ho|ight|angle|floor|ceil)(?![a-z]))/g, '\\r'],
+  [/\t(?=(?:heta|imes|riangle|herefore)(?![a-z])|(?:ext|extbf|extit|extrm|frac|ilde)\{)/g, '\\t'],
+  [/\n(?=(?:abla|eq|otin)(?![a-z]))/g, '\\n'],
+];
+const TEX_IN_MATH = [
+  [/\t(?=(?:heta|imes|ext\w*|frac|anh?|au|o|ilde|op|riangle|herefore)(?![a-z]))/g, '\\t'],
+  [/\n(?=(?:abla|eq|e|u|ot|otin|eg|i|leq|geq|mid|exists)(?![a-z]))/g, '\\n'],
+  [/\r(?=[a-zA-Z])/g, '\\r'],
+];
+const MATH_SPAN = /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$/g;
+
+export function fixTexText(s) {
+  if (typeof s !== 'string' || !/[\f\x08\r\t\n]/.test(s)) return s;
+  for (const [re, to] of TEX_ANYWHERE) s = s.replace(re, to);
+  return s.replace(MATH_SPAN, (m) => TEX_IN_MATH.reduce((t, [re, to]) => t.replace(re, to), m));
+}
+
+function fixTex(card) {
+  if (!card || typeof card !== 'object' || Array.isArray(card)) return card;
+  const out = { ...card };
+  for (const [k, v] of Object.entries(out)) if (typeof v === 'string') out[k] = fixTexText(v);
+  return out;
 }

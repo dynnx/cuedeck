@@ -4,6 +4,7 @@
 // figure's box; the figures are cut out of the page for the cards. The pure parts (prompt,
 // parsing, boxes, ink bounds) run in Node tests; cropping needs a canvas.
 import { figureMarker, overlap } from './pdf.js';
+import { repairJson, fixTexText } from './providers.js';
 
 export const OCR_SYSTEM = `You read scanned and photographed pages for a flashcard app. You transcribe exactly what is on the page; you never answer questions, summarize or add anything.`;
 
@@ -31,19 +32,22 @@ export const OCR_SCHEMA = {
   additionalProperties: false,
 };
 
-/** The model's answer (an object, JSON, JSON in fences, or plain text) → { text, figures }. */
+/**
+ * The model's answer (an object, JSON, JSON in fences, or plain text) → { text, figures }. LaTeX
+ * written with single backslashes ("\(", "\frac") is read as meant (providers.js repairJson).
+ */
 export function parseOcr(out) {
   let o = out;
   if (typeof o === 'string') {
     const t = o.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-    try { o = JSON.parse(t); } catch {
+    try { o = JSON.parse(repairJson(t)); } catch {
       const m = /\{[\s\S]*\}/.exec(t);
-      try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+      try { o = m ? JSON.parse(repairJson(m[0])) : null; } catch { o = null; }
       if (!o) return { text: t, figures: [] }; // a model that ignored the format: its words are still the page
     }
   }
-  const text = typeof o?.text === 'string' ? o.text : '';
-  const figures = (Array.isArray(o?.figures) ? o.figures : []).map((f) => ({ box: toBox(f?.box), description: String(f?.description || '').trim() }));
+  const text = typeof o?.text === 'string' ? fixTexText(o.text) : '';
+  const figures = (Array.isArray(o?.figures) ? o.figures : []).map((f) => ({ box: toBox(f?.box), description: fixTexText(String(f?.description || '')).trim() }));
   return { text: text.replace(/\r\n?/g, '\n').trim(), figures };
 }
 

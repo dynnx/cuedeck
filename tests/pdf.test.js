@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   itemsToLines, stripRunning, isPageNumber, joinLines, linesToBlocks, buildDocument, pdfSegments,
-  cleanMetaTitle, titleFromFileName, pageLabel, readPdf, SCANNED_MESSAGE,
+  cleanMetaTitle, titleFromFileName, pageLabel, readPdf, renderPdfPages, SCANNED_MESSAGE,
 } from '../extension/lib/pdf.js';
 import { paragraphs, toPromptText, toPlainText, sliceSegments, isPaged } from '../extension/lib/transcript.js';
 import { chunkSegments, normalizeCard, generateCards, docWording, pageFromT, runMode, rewriteCard } from '../extension/lib/generate.js';
@@ -297,3 +297,22 @@ function drawingOnlyPdf() {
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return new TextEncoder().encode(out);
 }
+
+test('renderPdfPages: a page that cannot be drawn is skipped; cancelling mid-page is a cancel', async () => {
+  const bytes = readFileSync(FIXTURE);
+  const fakeDocument = (getContext) => ({ createElement: () => ({ width: 0, height: 0, getContext }) });
+  const had = globalThis.document;
+  try {
+    // No page can be drawn: nothing is handed on, and the rest of the PDF still loads.
+    globalThis.document = fakeDocument(() => { throw new Error('Canvas exceeds max size'); });
+    const seen = [];
+    await renderPdfPages(bytes, [1, 2], { each: async (n) => seen.push(n) });
+    assert.deepEqual(seen, []);
+    // Cancelled while a page is being drawn: an AbortError, not the drawing's own error.
+    const ac = new AbortController();
+    globalThis.document = fakeDocument(() => { ac.abort(); throw new Error('Worker was destroyed'); });
+    await assert.rejects(renderPdfPages(bytes, [1, 2], { signal: ac.signal, each: async () => {} }), (e) => e.name === 'AbortError');
+  } finally {
+    if (had === undefined) delete globalThis.document; else globalThis.document = had;
+  }
+});

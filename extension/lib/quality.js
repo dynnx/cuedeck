@@ -84,30 +84,60 @@ const UNITS = new Set(('m s ms kg g mg km cm mm nm um µm h hr hrs min mins sec 
   + 'mph kph ft lb lbs cal kcal ev mi yd in oz gal rad deg years year yr yrs days day weeks months seconds second minutes minute hours hour '
   + 'meters meter metres metre grams gram kilograms newtons newton joules joule watts watt liters liter litres litre moles volts amps dollars cents units $ € £').split(' '));
 const NUM_LIT = /^-?(?:\d+\.?\d*|\.\d+)$/;
+// "3*10^8", "1.99*10^(30)": scientific notation, rounded to its mantissa's last digit.
+const SCI = /^-?(\d+\.?\d*|\.\d+)\*10\^\(?([-+]?\d+)\)?$/;
 
 const decimals = (s) => { const m = /\.(\d+)/.exec(s); return m ? m[1].length : 0; };
 
-/** The value of one side of an "=", or null: plain arithmetic, or (when `unitOk`) a number and a unit. */
-function sideValue(raw, unitOk) {
-  let s = String(raw).replace(/\((,)\)/g, ',').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\$/g, ' $ ').trim();
-  if (!s || !/\d/.test(s)) return null;
-  if (!/[a-z°%$€£µω_]/i.test(s)) {
-    try {
-      const v = visuals.compileExpr(s)(0);
-      return Number.isFinite(v) ? { v, dec: NUM_LIT.test(s.replace(/\s+/g, '')) ? decimals(s) : 12, src: s } : null;
-    } catch { return null; }
-  }
-  if (!unitOk) return null;
-  const m = /^\$?\s*(-?(?:\d+\.?\d*|\.\d+))\s*(.+)$/.exec(s);
-  if (!m) return null;
-  const tokens = m[2].toLowerCase().split(/[\s/*^()·.-]+|\d+/).filter(Boolean);
-  if (!tokens.length || !tokens.every((t) => UNITS.has(t))) return null;
-  return { v: parseFloat(m[1]), dec: decimals(m[1]), src: m[1] };
+/** How far a written number may be from the exact value and still be that value rounded. */
+function roundingOf(num) {
+  const s = num.replace(/\s+/g, '');
+  if (NUM_LIT.test(s)) return 0.5 * 10 ** -decimals(s);
+  const sci = SCI.exec(s);
+  if (sci) return 0.5 * 10 ** (+sci[2] - decimals(sci[1]));
+  return 0; // an expression: exact
 }
 
-function close(a, b, approx) {
-  const tol = Math.max(1e-9 * Math.max(Math.abs(a.v), Math.abs(b.v), 1), 0.5 * 10 ** -Math.min(a.dec, b.dec) + 1e-12, approx ? 0.01 * Math.abs(b.v) : 0);
+/**
+ * The value of one side of an "=", or null: plain arithmetic, or (when `unitOk`) arithmetic and
+ * a unit after it ("3 × 10^8 m/s", "25%", "$1,250"). A unit with more numbers in it ("2 h 30
+ * min") is not read.
+ */
+function sideValue(raw, unitOk) {
+  let s = String(raw).replace(/\((,)\)/g, ',').replace(/(\d),(?=\d{3}\b)/g, '$1').trim();
+  let unit = '';
+  s = s.replace(/^([$€£])\s*/, (m, c) => { unit = c; return ''; });
+  const at = s.search(/[a-z°%$€£µω_]/i);
+  const num = (at < 0 ? s : s.slice(0, at)).trim();
+  const rest = at < 0 ? '' : s.slice(at).trim();
+  if (!num || !/\d/.test(num)) return null;
+  if (unit || rest) {
+    if (!unitOk) return null;
+    // Powers belong to the unit ("m/s^2", "cm^(3)"); any other number means it isn't one.
+    const bare = rest.replace(/\^\(?[-+]?\d+\)?/g, '');
+    if (/\d/.test(bare)) return null;
+    const tokens = bare.toLowerCase().split(/[\s/*^()·.-]+/).filter(Boolean);
+    if (!tokens.every((t) => UNITS.has(t))) return null;
+    unit = `${unit} ${tokens.join(' ')}`.trim();
+    if (!unit) return null;
+  }
+  try {
+    const v = visuals.compileExpr(num)(0);
+    return Number.isFinite(v) ? { v, tol: roundingOf(num), src: num, unit, pct: unit === '%' } : null;
+  } catch { return null; }
+}
+
+function near(a, b, approx) {
+  const tol = Math.max(1e-9 * Math.max(Math.abs(a.v), Math.abs(b.v), 1), Math.max(a.tol, b.tol) + 1e-12, approx ? 0.01 * Math.abs(b.v) : 0);
   return Math.abs(a.v - b.v) <= tol;
+}
+
+// "0.25 = 25%": a percent also matches its value as a fraction.
+function close(a, b, approx) {
+  if (near(a, b, approx)) return true;
+  if (a.pct === b.pct) return false;
+  const frac = (x) => (x.pct ? { ...x, v: x.v / 100, tol: x.tol / 100 } : x);
+  return near(frac(a), frac(b), approx);
 }
 
 const fmt = (n) => String(+n.toPrecision(8));
@@ -124,7 +154,7 @@ function tidy(src) {
   return s;
 }
 
-/** Steps of the working: [{ sides: [{v,dec,src}|null], approx }] per line of "extra". */
+/** Steps of the working: [{ sides: [{v,tol,src}|null], approx }] per line of "extra". */
 function workingLines(extra) {
   if (typeof visuals.mathText !== 'function' || typeof visuals.compileExpr !== 'function') return [];
   return visuals.mathText(extra || '').split('¦').map((line) => {
@@ -166,11 +196,22 @@ export function arithmeticProblem(c) {
   return '';
 }
 
+/** The card's answer as a number (a unit after it is allowed), or null when it isn't one. */
+export function numericAnswer(c) {
+  return c ? backValue(c)?.v ?? null : null;
+}
+
+const isYear = (v) => Number.isInteger(v) && v >= 1000 && v <= 2100;
+
 /** A calculated answer (numbers in the question, a number on the back) with no working in "extra". */
 export function missingWorking(c) {
   if (!c || c.type === 'cloze' || /=/.test(stripHtml(c.extra || ''))) return false;
-  const nums = (stripHtml(c.front || '').match(/\d[\d,]*(?:\.\d+)?/g) || []).length;
-  return nums >= 2 && !!backValue(c);
+  const nums = (stripHtml(c.front || '').match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => +n.replace(/,/g, ''));
+  if (nums.length < 2) return false;
+  const back = backValue(c);
+  if (!back) return false;
+  // A year asked about between years ("Which year between 1939 and 1945 saw D-Day?") is a date, not a sum.
+  return !(!back.unit && isYear(back.v) && nums.every(isYear));
 }
 
 // The detail when a limit or derivative the card states fails a numeric check, else ''.
