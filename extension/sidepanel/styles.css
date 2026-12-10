@@ -352,3 +352,26 @@ body.drop-pdf::after { content: "Drop the PDF to make cards from it"; position: 
 .opt-select { flex: 1; max-width: 230px; }
 .opt-hint { font-size: 11.5px; color: var(--text2); line-height: 1.35; margin-top: -2px; }
 .icon-btn.on { background: var(--bg3); color: var(--text); }
+
+/* ---------- import (import-view.js) */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+.err { color: var(--bad); }
+.faint { color: var(--text3); }
+.modal.imp textarea { width: 100%; margin-top: 8px; font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.imp-help summary { cursor: pointer; font-weight: 600; color: var(--text2); }
+.imp-help ol { margin: 6px 0 0; padding-left: 18px; }
+.imp-seps { flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; }
+.imp-seps select { height: 26px; margin-left: 4px; }
+.imp-tab-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+.imp-tab-box p { margin: 0; }
+.imp-preview:empty { display: none; }
+.imp-preview p { margin: 0 0 6px; }
+.imp-cards { display: flex; flex-direction: column; gap: 6px; }
+.imp-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg3); }
+.imp-front { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.imp-back { font-size: 12.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.imp-wrong { margin-top: 3px; }
+.imp-skipped { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; max-height: 140px; overflow: auto; }
+.imp-drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px; border: 1.5px dashed var(--border); border-radius: var(--radius); cursor: pointer; color: var(--text2); font-weight: 600; }
+.imp-drop.over, .imp-drop:hover { border-color: var(--accent); color: var(--accent); }
+.modal.imp .row > input[type=text] { flex: 1; }

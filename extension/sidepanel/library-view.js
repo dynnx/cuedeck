@@ -5,6 +5,7 @@ import { uid } from '../lib/util.js';
 import { mergeImport, replaceQuestion } from '../lib/import-merge.js';
 import { loadPhoneDecks, phoneSection } from './phone-decks-view.js';
 import { askRename } from './rename.js';
+import { openImport } from './import-view.js';
 
 export function renderLibrary(app) {
   const wrap = h('div', { class: 'stack' });
@@ -15,7 +16,10 @@ export function renderLibrary(app) {
   wrap.append(h('section', { class: 'card' },
     h('div', { class: 'lib-head' },
       h('div', { class: 'row', style: { gap: '8px', alignItems: 'baseline' } }, h('h2', {}, 'Library'), count),
-      h('button', { class: 'btn sm', title: 'Import a CueDeck backup (.json)', onclick: () => importJson(app) }, icon('upload', 14), 'Import')),
+      h('button', { class: 'btn sm', title: 'Import cards', 'aria-haspopup': 'menu', onclick: (e) => menu(e.currentTarget, [
+        { label: 'From Quizlet, Kahoot or a spreadsheet…', run: () => openImport(app, { newDeck: true }) },
+        { label: 'CueDeck backup (.json)…', run: () => importJson(app) },
+      ]) }, icon('upload', 14), 'Import')),
     h('p', { class: 'small muted' }, 'Every video you make cards from is kept here with its transcript, on this computer.'),
     searchBox), list);
   Promise.all([listSets(), loadPhoneDecks().catch(() => [])]).then(([sets, phone]) => {

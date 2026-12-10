@@ -13,6 +13,7 @@ import { openReview, cardVisual } from './review.js';
 import { renderMath, hasMath } from '../lib/math.js';
 import { shownName } from '../lib/deck-name.js';
 import { askRename } from './rename.js';
+import { openImport } from './import-view.js';
 
 const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
 // Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
@@ -33,7 +34,9 @@ export function renderCards(app) {
       h('p', { class: 'muted' }, app.tStatus === 'ready' ? 'Choose a focus and press "Make cards".' : 'Open a video and CueDeck reads its transcript.'),
       h('div', { class: 'row center' },
         h('button', { class: 'btn primary', onclick: () => app.go('create') }, 'Make cards'),
-        h('button', { class: 'btn', onclick: () => addBlank(app) }, 'Add one by hand'))));
+        h('button', { class: 'btn', onclick: () => addBlank(app) }, 'Add one by hand')),
+      h('div', { class: 'row center' },
+        h('button', { class: 'link small', onclick: () => openImport(app) }, icon('upload', 13), 'Import from Quizlet, Kahoot or a spreadsheet'))));
     return wrap;
   }
   wrap.append(nameBar(app));
@@ -52,6 +55,7 @@ export function renderCards(app) {
     h('button', { class: 'link small', onclick: () => { app.cardFilter = ''; app.render(); } }, 'Clear filter')));
   wrap.append(h('div', { class: 'row center' },
     h('button', { class: 'btn', onclick: () => addBlank(app) }, icon('create', 14), 'Add card'),
+    h('button', { class: 'btn', title: 'Add cards from Quizlet, Kahoot, Blooket, Gimkit or a spreadsheet', onclick: () => openImport(app) }, icon('upload', 14), 'Import'),
     app.tStatus === 'ready' ? h('button', { class: 'btn', onclick: () => app.go('create') }, 'Make more') : null));
   return wrap;
 }

@@ -248,7 +248,7 @@ function renderDeck(id) {
       h('button', { class: 'btn ghost icon-only', id: 'deck-rename', type: 'button', onclick: () => openRename(d), 'aria-label': 'Rename deck', title: 'Rename deck' }, icon('pencil'))),
     h('p', { class: 'muted meta' },
       [d.source.channel, plural(d.cards.length, 'note') + (cards.length !== d.cards.length ? ` · ${plural(cards.length, 'card')}` : '')].filter(Boolean).join(' · '),
-      link ? h('a', { class: 'ext', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the video', icon('external', 12)) : null));
+      link ? h('a', { class: 'ext', href: link, target: '_blank', rel: 'noopener noreferrer' }, d.source.kind === 'import' ? `Open on ${d.source.site || 'the web'}` : d.source.kind === 'page' ? 'Open the page' : 'Open the video', icon('external', 12)) : null));
 
   const nd = nextDueLine([d], now);
   const overview = h('section', { class: 'panel today' },

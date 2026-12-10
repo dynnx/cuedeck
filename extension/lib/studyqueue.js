@@ -66,7 +66,7 @@ export function deckFromSet(set) {
     id: set.id,
     title: shownName({ name: set?.name, source: { title: src.title || set?.title } }),
     deckName: set.deckName || '',
-    source: { title: src.title || '', url: src.url || '', videoId: src.videoId || '', channel: src.channel || src.site || '' },
+    source: { title: src.title || '', url: src.url || '', videoId: src.videoId || '', channel: src.channel || src.site || '', kind: src.kind || '', site: src.site || '' },
     updated: set.updatedAt || set.createdAt || 0,
     cards,
   };

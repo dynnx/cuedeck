@@ -6,6 +6,8 @@ import { paragraphs, wordCount, toPlainText, toSrt, sliceSegments, transcriptDur
 import { fmtTime, parseTime, estimateTokens } from '../lib/util.js';
 import { safeFileName } from '../lib/exporters.js';
 import { status as ankiStatus, ANKICONNECT_CODE } from '../lib/anki-connect.js';
+import { isQuizletUrl, isKahootUrl } from '../lib/importers.js';
+import { openImport } from './import-view.js';
 
 export const LANGUAGES = ['auto', 'English', 'Spanish', 'French', 'German', 'Italian', 'Portuguese', 'Dutch', 'Polish', 'Russian', 'Ukrainian',
   'Turkish', 'Arabic', 'Hebrew', 'Hindi', 'Bengali', 'Japanese', 'Korean', 'Chinese (Simplified)', 'Chinese (Traditional)', 'Vietnamese',
@@ -307,6 +309,15 @@ function sourceCard(app) {
       card.append(srcHead(app.set?.source?.title || s.title || 'Transcript', '', 'text'));
       card.append(transcriptRow(app));
       card.append(transcriptViewer(app));
+      return card;
+    }
+    const site = isQuizletUrl(app.page?.url) ? 'Quizlet' : isKahootUrl(app.page?.url) ? 'Kahoot' : null;
+    if (site) {
+      card.append(h('div', { class: 'empty-src' },
+        h('h2', {}, `A ${site} ${site === 'Quizlet' ? 'set' : 'kahoot'}`),
+        h('p', { class: 'muted' }, `Bring its ${site === 'Quizlet' ? 'terms' : 'questions'} into CueDeck as cards, to study, practice and send to Anki or your phone.`)),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'btn primary', onclick: () => openImport(app, { tab: site.toLowerCase(), newDeck: true }) }, icon('upload'), `Import this ${site === 'Quizlet' ? 'set' : 'kahoot'}`)));
       return card;
     }
     card.append(h('div', { class: 'empty-src' },
