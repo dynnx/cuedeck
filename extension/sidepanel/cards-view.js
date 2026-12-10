@@ -525,7 +525,9 @@ function clozeDisplay(html) {
 
 function editable(cls, html, placeholder, onChange, { display } = {}) {
   const el = h('div', { class: 'ed ' + cls, contentEditable: 'true', 'data-placeholder': placeholder, spellcheck: true, role: 'textbox', 'aria-label': placeholder });
-  let raw = html || '';
+  // Card text can come from an imported file or the sync file (another device): only the
+  // allowed formatting reaches innerHTML.
+  let raw = sanitizeHtml(html || '');
   // The pretty view (cloze highlights, rendered math) is only shown while the field isn't being
   // edited; on focus the raw text ({{c1::…}}, LaTeX) comes back so it can be edited.
   let prettyShown = false;

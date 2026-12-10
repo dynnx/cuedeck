@@ -29,12 +29,16 @@ export function cardHtml(text, { cloze = 0, reveal = false } = {}) {
   return math(html);
 }
 
-/** The diagram for a card's back, as HTML ('' when none). */
+/**
+ * The diagram for a card's back, as HTML ('' when none). Always drawn here from the card's data
+ * (renderVisual escapes every text): a card's ready-made `diagram` markup (sync file, imported
+ * backup) is never put on the page.
+ */
 export function diagramHtml(card) {
-  if (!visMod?.renderVisual) return typeof card.diagram === 'string' ? card.diagram : '';
+  if (!visMod?.renderVisual) return '';
   let v = null;
   try { v = capabilities.cardVisual ? visMod.cardVisual(card) : card.visual || null; } catch { v = card.visual || null; }
-  if (!v) return typeof card.diagram === 'string' ? card.diagram : '';
+  if (!v) return '';
   try { return visMod.renderVisual(v) || ''; } catch { return ''; }
 }
 

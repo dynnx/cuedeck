@@ -12,7 +12,7 @@
 // The pure parts (buildDeck, buildLocalDoc, mergeDocs) have no browser dependencies and are
 // unit-tested; the gist client takes an injectable fetch.
 import { renderVisual, cardVisual } from './visuals.js';
-import { fillTemplate, cleanDeckName } from './util.js';
+import { fillTemplate, cleanDeckName, sanitizeHtml } from './util.js';
 import { DEFAULTS } from './settings.js';
 import { phoneDecksFrom, PHONE_DECKS_KEY } from './phone-decks.js';
 
@@ -189,8 +189,10 @@ export function applyEdits(sets, edits, now = Date.now()) {
       const c = { ...copy.cards[i] };
       let diff = false;
       for (const k of EDIT_FIELDS) {
-        if (typeof e[k] !== 'string' || e[k] === (c[k] ?? '')) continue;
-        c[k] = e[k];
+        // The file is written by other devices: only the allowed formatting comes in.
+        const v = typeof e[k] === 'string' ? sanitizeHtml(e[k]) : null;
+        if (v == null || v === (c[k] ?? '')) continue;
+        c[k] = v;
         diff = true;
       }
       if (!diff) continue;
