@@ -28,7 +28,10 @@ const DAY = 24 * 3600 * 1000;
 export const KEEP_TOMBSTONES = 30 * DAY;
 export const IMAGE_MAX = 150000; // characters of one data URL
 export const IMAGES_TOTAL = 3000000; // characters of images in the whole file
-export const FILE_MAX = 8 * 1024 * 1024; // keep the whole file under this
+export const FILE_MAX = 8 * 1024 * 1024; // keep the whole file under this many bytes (UTF-8)
+
+/** Bytes of a string as UTF-8, as GitHub counts a file's size. */
+export const byteLength = (s) => new TextEncoder().encode(s).length;
 
 const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'imageSide'];
 
@@ -99,13 +102,20 @@ export function buildDeck(set, { template, budget } = {}) {
   };
 }
 
-/** The browser's side of the file: its library as decks (newest keep their images first), tombstones and design. */
+/**
+ * The browser's side of the file: its library as decks (newest keep their images first), tombstones
+ * and design. Sets without cards are not decks; they go in `empty` instead, which mergeDocs uses
+ * only to empty a deck the file already has (never written itself).
+ */
 export function buildLocalDoc(sets, { template, tombstones = {}, design, designUpdated = 0, now = Date.now() } = {}) {
   const doc = emptyDoc();
   const budget = { left: IMAGES_TOTAL };
-  const live = (sets || []).filter((s) => s && s.id && (s.cards || []).length);
+  const all = (sets || []).filter((s) => s && s.id);
+  const live = all.filter((s) => (s.cards || []).length);
   live.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   for (const s of live) doc.decks[s.id] = buildDeck(s, { template, budget });
+  doc.empty = {};
+  for (const s of all) if (!(s.cards || []).length) doc.empty[s.id] = buildDeck(s, { template });
   for (const [id, ts] of Object.entries(tombstones || {})) {
     if (doc.decks[id] || now - ts > KEEP_TOMBSTONES) continue;
     doc.decks[id] = { id, updated: ts, deleted: true };
@@ -113,6 +123,7 @@ export function buildLocalDoc(sets, { template, tombstones = {}, design, designU
   if (design) { doc.design = design; doc.designUpdated = designUpdated; }
   doc.updated = Math.max(0, ...Object.values(doc.decks).map((d) => d.updated || 0));
   delete doc.reviews; // runSync adds this browser's study progress (reviews.js), if any
+  if (!Object.keys(doc.empty).length) delete doc.empty;
   return doc;
 }
 
@@ -210,6 +221,13 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
     if (!d || (d.deleted && (d.updated || 0) < cutoff)) continue;
     decks[id] = d;
   }
+  // A set emptied here (every card deleted, in the browser or by the phone's edits) goes out with
+  // no cards when it is newer than the file's deck; otherwise its old cards would stay on the phone.
+  // A set that never had cards is not sent.
+  for (const [id, d] of Object.entries(local.empty || {})) {
+    const r = decks[id];
+    if (r && !r.deleted && (d.updated || 0) > (r.updated || 0)) decks[id] = d;
+  }
   doc.decks = decks;
 
   // Reviews belong to the app: per key the newer entry wins (browsers normally bring none).
@@ -241,16 +259,20 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   return { doc, changed };
 }
 
-/** Keep the file under FILE_MAX: drop images from the oldest decks first. */
+/**
+ * Keep the file under FILE_MAX bytes: drop images from the oldest decks first. Bytes, not
+ * characters: a library in Japanese or full of math symbols is up to 3 bytes a character, and
+ * GitHub serves a file over 10 MB only through git.
+ */
 export function fitFile(doc, max = FILE_MAX) {
   let text = JSON.stringify(doc);
-  if (text.length <= max) return text;
-  const decks = Object.values(doc.decks || {}).filter((d) => !d.deleted).sort((a, b) => (a.updated || 0) - (b.updated || 0));
+  if (byteLength(text) <= max) return text;
+  const decks = Object.values(doc.decks || {}).filter((d) => d && !d.deleted && Array.isArray(d.cards)).sort((a, b) => (a.updated || 0) - (b.updated || 0));
   for (const d of decks) {
-    if (!d.cards.some((c) => c.image)) continue;
-    d.cards = d.cards.map(({ image, ...c }) => c);
+    if (!d.cards.some((c) => c?.image)) continue;
+    d.cards = d.cards.map((c) => { if (!c?.image) return c; const { image, ...rest } = c; return rest; });
     text = JSON.stringify(doc);
-    if (text.length <= max) return text;
+    if (byteLength(text) <= max) return text;
   }
   throw new SyncError('Your library is too big to sync (over 8 MB even without pictures). Delete some old sets from the library.');
 }
@@ -282,7 +304,12 @@ export async function gh(fetchFn, token, method, path, body) {
   }
   if (res.ok) {
     const text = await res.text();
-    return { res, data: text ? JSON.parse(text) : null };
+    try {
+      return { res, data: text ? JSON.parse(text) : null };
+    } catch (e) {
+      // A Wi-Fi sign-in page or a proxy answering in GitHub's place.
+      throw new SyncError('Got an answer that isn\'t from GitHub. If this Wi-Fi needs you to sign in, do that and try again.', { cause: e, network: true });
+    }
   }
   let msg = '';
   try { msg = String((await res.json()).message || ''); } catch {}
@@ -337,10 +364,14 @@ export async function readGist(fetchFn, token, id) {
   if (!f) return { doc: null, url: data?.html_url, missingFile: true };
   let text = f.content;
   if (f.truncated || text == null) {
+    // Part of the file is not a damaged file: say "try again", never "delete it".
+    const incomplete = () => new SyncError('Couldn\'t read the whole sync file from GitHub. Try again in a minute.', { incomplete: true });
+    if (!f.raw_url) throw incomplete();
     let res;
     try { res = await fetchFn(f.raw_url, { cache: 'no-store', credentials: 'omit' }); } catch (e) { throw friendlyNetError(e); }
     if (!res.ok) throw new SyncError(`Couldn't read the sync file from GitHub (${res.status}).`, { status: res.status });
-    text = await res.text();
+    try { text = await res.text(); } catch (e) { throw friendlyNetError(e); }
+    if (+f.size > 0 && byteLength(text) < +f.size) throw incomplete();
   }
   let doc = null;
   try { doc = JSON.parse(text); } catch { throw new SyncError('The sync file on GitHub is damaged (not valid JSON). Delete cuedeck-sync.json from the gist to start over.'); }
