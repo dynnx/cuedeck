@@ -365,7 +365,8 @@ export function gradeTest(test, responses = []) {
     else {
       const text = typeof r === 'object' && r ? r.text : r;
       detail = grade(text, q.item.answer);
-      ok = detail.result === 'correct' || detail.result === 'almost' || (detail.result === 'check' && r?.self === true);
+      // { text, self: true }: "I was right" after a long answer, or over the page's grade.
+      ok = detail.result === 'correct' || detail.result === 'almost' || r?.self === true;
     }
     if (ok) score += 1;
     return { right: ok ? 1 : 0, points: 1, detail };
@@ -380,14 +381,16 @@ export const MATCH_PENALTY = 1000; // ms added for each wrong pair
 
 /**
  * A Match board: up to `pairs` items, each as two tiles (prompt and answer), shuffled.
- * Items whose answer is the same as another's are left out, so every pair is clear.
+ * Items that could be confused with one already chosen (the other side of the same card, or the
+ * same text on either side) are left out, so every pair is clear.
  * → [{ key, id, side: 'prompt'|'answer', text }]
  */
 export function matchBoard(items, { pairs = MATCH_PAIRS, rand = Math.random } = {}) {
   const chosen = [];
   for (const it of shuffle(items, rand)) {
     if (chosen.length >= pairs) break;
-    if (chosen.some((c) => sameAnswer(c.answer, it.answer) || sameAnswer(c.prompt, it.prompt))) continue;
+    // Each tile must have one partner: no two sides of one card, no answer that reads like another prompt.
+    if (chosen.some((c) => c.cardId === it.cardId || [c.answer, c.prompt].some((x) => sameAnswer(x, it.answer) || sameAnswer(x, it.prompt)))) continue;
     chosen.push(it);
   }
   const tiles = chosen.flatMap((it) => [

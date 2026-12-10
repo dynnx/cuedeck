@@ -160,6 +160,10 @@ test('Test: kinds in order, counts add up, grading', () => {
   assert.equal(g.percent, 100);
   // All empty.
   assert.equal(gradeTest(t, []).score, 0);
+  // "I was right" counts over a wrong written answer.
+  const w = buildTest(items, { count: 3, types: ['written'], seed: 5 });
+  assert.equal(gradeTest(w, ['nope', 'nope', 'nope']).score, 0);
+  assert.equal(gradeTest(w, [{ text: 'nope', self: true }, 'nope', 'nope']).score, 1);
 });
 
 test('Test: only one kind', () => {
@@ -180,6 +184,11 @@ test('Match board: pairs, no look-alike answers', () => {
   const b = tiles.find((t) => t.id === a.id && t !== a);
   assert.ok(isPair(a, b));
   assert.ok(!isPair(a, a));
+  // Never both sides of a two-way card.
+  for (let seed = 1; seed < 40; seed++) {
+    const t = matchBoard(items, { rand: rng(seed) });
+    assert.ok(!(t.some((x) => x.id === 'e|0') && t.some((x) => x.id === 'e|1')), `seed ${seed}`);
+  }
 });
 
 test('Sprint scoring', () => {

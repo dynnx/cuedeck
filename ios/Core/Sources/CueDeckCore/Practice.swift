@@ -353,7 +353,8 @@ public enum Practice {
         var chosen: [PracticeItem] = []
         for it in shuffle(items, rand) {
             if chosen.count >= pairs { break }
-            if chosen.contains(where: { QuizItems.same($0.answer, it.answer) || QuizItems.same($0.prompt, it.prompt) }) { continue }
+            // Each tile must have one partner: no two sides of one card, no answer that reads like another prompt.
+            if chosen.contains(where: { c in c.cardId == it.cardId || [c.answer, c.prompt].contains(where: { QuizItems.same($0, it.answer) || QuizItems.same($0, it.prompt) }) }) { continue }
             chosen.append(it)
         }
         let tiles = chosen.flatMap { it in
