@@ -606,7 +606,12 @@ public enum QuizExport {
         }
         let deck = "CueDeck::" + deckName.replacingOccurrences(of: "::", with: " ").trimmingCharacters(in: .whitespaces)
         var lines = ["#separator:tab", "#html:true", "#notetype column:1", "#deck column:2", "#tags column:3"]
-        for c in cards {
+        for card in cards {
+            // Anki runs card JavaScript: fields from the sync file or the on-device AI keep only
+            // the allowed formatting (CardHTML.sanitize, as the Chrome exports do).
+            let clean = CardHTML.sanitize
+            let c = Card(id: card.id, type: card.type, front: clean(card.front), back: clean(card.back), hint: clean(card.hint),
+                         extra: clean(card.extra), tags: card.tags)
             let tags = c.tags.map { $0.replacingOccurrences(of: " ", with: "_") }.joined(separator: " ")
             var extra = c.extra
             if !c.hint.isEmpty { extra = "<i>Hint: \(c.hint)</i>" + (extra.isEmpty ? "" : "<br><br>" + extra) }

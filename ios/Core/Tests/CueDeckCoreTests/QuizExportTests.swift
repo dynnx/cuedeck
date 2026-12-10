@@ -130,6 +130,15 @@ final class QuizExportTests: XCTestCase {
         XCTAssertEqual(lines[6], "Cloze\tCueDeck::Bio Cells\t\tThe {{c1::cell}} membrane\t")
     }
 
+    func testAnkiTextHasNoLiveHTML() {
+        // Anki runs card JavaScript, and these fields come from the sync file or the on-device AI.
+        let c = Card(id: "1", type: .basic, front: "<img src=x onerror=alert(1)>Q", back: "<script>alert(2)</script>A<svg onload=alert(3)>",
+                     hint: "<a href=\"javascript:alert(4)\">h</a>", extra: "<img src=x onerror=alert(5) ")
+        let text = QuizExport.anki([c], deckName: "D")
+        XCTAssertNil(text.range(of: #"<[a-z][^>]*\son[a-z]+\s*=|<script|javascript:"#, options: [.regularExpression, .caseInsensitive]), text)
+        XCTAssertTrue(text.contains("\tQ\tA"), text)
+    }
+
     func testModelWrongAnswersAdded() {
         let it = QuizItem(id: "1", question: "Q?", correct: "Paris", wrong: ["Lyon"], kind: .term, from: .deck)
         let out = QuizItems.adding(["Paris", "Marseille", "Toulouse", "Bordeaux"], to: it, max: 75)
