@@ -1,0 +1,137 @@
+/* "Teach me" lesson player (lesson.js). The stage is always dark, like an explainer video, in
+   both themes; each kind of scene has its own hue. */
+body.in-lesson { overflow: hidden; }
+.lesson-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(8, 10, 16, .55); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 18px; animation: l-fade .2s ease-out; }
+.lesson { position: relative; width: min(1180px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-float); overflow: hidden; animation: l-pop .25s cubic-bezier(.2, .8, .2, 1); }
+.lesson .row { display: flex; align-items: center; gap: 6px; }
+.l-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 10px 18px; border-bottom: 1px solid var(--border); }
+.l-head-title { font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62vw; }
+.l-count { color: var(--text2); }
+.l-body { display: flex; min-height: 0; flex: 1; }
+.l-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 18px 14px; overflow: auto; }
+.l-frame { position: relative; border-radius: 16px; overflow: hidden; background: #0c1222; }
+
+/* ---------- stage */
+.l-stage {
+  --hue: 215; position: relative; aspect-ratio: 16 / 9; max-height: 62vh; width: 100%; color: #eef2fb; display: flex; align-items: center; justify-content: center; padding: 4% 6%; overflow: hidden;
+  background: radial-gradient(120% 90% at 15% 0%, hsl(var(--hue) 60% 24%) 0%, transparent 60%), radial-gradient(90% 80% at 100% 100%, hsl(calc(var(--hue) + 40) 55% 18%) 0%, transparent 60%), #0c1222;
+  transition: background .6s ease;
+}
+.l-stage::after { content: ''; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .05) 1px, transparent 1px); background-size: 22px 22px; mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.l-stage.k-hook { --hue: 268; } .l-stage.k-explain { --hue: 215; } .l-stage.k-steps, .l-stage.k-example { --hue: 175; }
+.l-stage.k-visual { --hue: 235; } .l-stage.k-mistake { --hue: 22; } .l-stage.k-check { --hue: 145; } .l-stage.k-recap { --hue: 45; } .l-stage.k-end { --hue: 200; }
+.l-scene, .l-end, .l-problem, .l-loading { position: relative; z-index: 1; width: 100%; max-width: 860px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+.l-scene { animation: l-in .55s cubic-bezier(.2, .8, .2, 1); }
+.l-scene.same { animation: none; }
+.l-kind { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: hsl(var(--hue, 215) 90% 72%); }
+.l-title { margin: 0; font-size: clamp(22px, 3.4vw, 38px); line-height: 1.15; font-weight: 750; letter-spacing: -.01em; }
+.l-w { display: inline-block; animation: l-word .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i) * 60ms + 80ms); }
+.l-scene.same .l-w { animation: none; }
+.l-show { font-size: clamp(17px, 2.3vw, 26px); line-height: 1.4; color: #d9e1f2; max-width: 760px; animation: l-write .9s .25s cubic-bezier(.3, .7, .2, 1) backwards; }
+.l-scene.same .l-show { animation: none; }
+.l-show.big { font-size: clamp(22px, 3vw, 34px); font-weight: 650; color: #fff6dc; text-shadow: 0 0 28px hsl(45 100% 60% / .35); }
+.l-stage math { font-size: 1.08em; }
+
+/* worked steps: lines arrive one at a time, the current one lit */
+.l-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; align-items: stretch; min-width: min(560px, 100%); counter-reset: step; }
+.l-step { position: relative; counter-increment: step; padding: 8px 16px 8px 46px; border-radius: 12px; font-size: clamp(16px, 2.1vw, 24px); text-align: left; transition: opacity .4s, background .4s, transform .4s; }
+.l-step::before { content: counter(step); position: absolute; left: 12px; top: 50%; translate: 0 -50%; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: rgba(255, 255, 255, .1); color: #cfe; }
+.l-step.past { opacity: .55; background: none; }
+.l-step.now { background: hsl(var(--hue, 175) 70% 45% / .16); box-shadow: inset 3px 0 0 hsl(var(--hue, 175) 80% 60%); animation: l-line .55s cubic-bezier(.2, .8, .2, 1); }
+.l-stage.k-steps .l-step.now, .l-stage.k-example .l-step.now { --hue: 175; }
+
+.l-visual { width: min(560px, 100%); color: #e8eefc; }
+.l-visual figure { margin: 0 auto !important; }
+.l-visual .cd-fig-cap { color: #c9d3ea; }
+.l-visual svg { width: 100%; height: auto; max-height: 34vh; }
+.l-visual .cdv-a { fill: hsl(var(--hue, 235) 85% 66%); }
+.l-visual .cdv-as { stroke: hsl(var(--hue, 235) 85% 66%); }
+
+/* check question */
+.l-question { font-size: clamp(18px, 2.4vw, 28px); font-weight: 650; line-height: 1.3; }
+.l-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; width: 100%; max-width: 720px; }
+.l-choice { display: flex; align-items: center; gap: 10px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); color: inherit; font: inherit; font-size: 16px; cursor: pointer; animation: l-word .45s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i) * 80ms + 200ms); transition: background .15s, border-color .15s, transform .15s; }
+.l-choice:hover:not(:disabled) { background: rgba(255, 255, 255, .12); transform: translateY(-1px); }
+.l-choice:focus-visible { outline: 2px solid #8fd1ff; outline-offset: 2px; }
+.l-choice kbd { font: 600 11px/1 ui-monospace, monospace; padding: 4px 6px; border-radius: 6px; background: rgba(255, 255, 255, .12); color: #cfe; }
+.l-choice.right { background: rgba(48, 209, 88, .22); border-color: #30d158; }
+.l-choice.wrong { background: rgba(255, 69, 58, .2); border-color: #ff453a; }
+.l-choice:disabled { cursor: default; }
+.l-scene.same .l-choice { animation: none; }
+.l-verdict { margin: 0; font-weight: 650; animation: l-word .35s ease-out; }
+.l-verdict.ok { color: #5be584; } .l-verdict.bad { color: #ff8a80; }
+.l-sparkle { position: absolute; left: 50%; top: 55%; z-index: 2; pointer-events: none; }
+.l-sparkle i { position: absolute; width: 8px; height: 8px; border-radius: 2px; background: hsl(var(--h) 90% 65%); animation: l-burst .85s cubic-bezier(.2, .8, .2, 1) forwards; }
+
+/* end, "one like it", loading */
+.l-end-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
+.l-stage .btn { background: rgba(255, 255, 255, .1); color: #eef2fb; border-color: rgba(255, 255, 255, .16); }
+.l-stage .btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.l-stage .btn.ghost { background: transparent; }
+.l-input { min-width: 220px; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(0, 0, 0, .25); color: #fff; font: inherit; font-size: 16px; }
+.l-problem .row { justify-content: center; }
+.l-warn { color: #ffcf70; }
+.l-loading { color: #c9d3ea; }
+.lesson .spinner { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: l-spin .8s linear infinite; vertical-align: -3px; opacity: .8; }
+
+/* captions under the picture */
+.l-caption { padding: 10px 18px 12px; min-height: 48px; font-size: 16px; line-height: 1.45; color: #9aa6c0; background: #0a0f1c; text-align: center; }
+.l-caption span { transition: color .15s; }
+.l-caption span.said { color: #f4f7ff; }
+.l-status { min-height: 18px; font-size: 12.5px; color: var(--text2); text-align: center; }
+.lesson.recording .l-frame { box-shadow: 0 0 0 2px #ff453a; }
+
+/* progress and controls */
+.l-bar { display: flex; gap: 3px; height: 6px; border-radius: 3px; }
+.l-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.l-tick { flex: 1; border: 0; padding: 0; border-radius: 3px; background: var(--bg3); cursor: pointer; transition: background .2s; }
+.l-tick.done { background: color-mix(in srgb, var(--accent) 55%, var(--bg3)); }
+.l-tick.now { background: var(--accent); }
+.l-controls { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.l-btn { display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font: 600 13px/1 inherit; cursor: pointer; }
+.l-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.l-btn:disabled { opacity: .4; cursor: default; }
+.l-btn.off { opacity: .5; text-decoration: line-through; }
+.l-btn.play { width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: #fff; border-color: transparent; }
+.l-pause { width: 14px; height: 16px; border-left: 4px solid #fff; border-right: 4px solid #fff; }
+.l-rate, .l-voice { height: 36px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); padding: 0 8px; font: inherit; font-size: 13px; }
+.l-voice { max-width: 190px; }
+.l-menu { position: fixed; z-index: 70; min-width: 210px; padding: 4px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--border); box-shadow: var(--shadow-float); display: flex; flex-direction: column; }
+.l-menu button { text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.l-menu button:hover, .l-menu button:focus-visible { background: var(--accent-soft); outline: none; }
+
+/* tutor */
+.l-side { width: 320px; flex-shrink: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.l-side-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 8px 14px; }
+.l-chat { flex: 1; overflow: auto; padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 160px; }
+.l-chat .msg { max-width: 88%; padding: 8px 11px; border-radius: 12px; font-size: 14px; line-height: 1.4; animation: l-word .25s ease-out; }
+.l-chat .msg.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.l-chat .msg.ai { align-self: flex-start; background: var(--bg3); border-bottom-left-radius: 4px; }
+.l-chat .msg.err { color: var(--bad); }
+.l-ask { display: flex; gap: 6px; align-items: flex-end; padding: 10px 12px 12px; border-top: 1px solid var(--border); }
+.l-ask textarea { flex: 1; resize: none; border-radius: 10px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); padding: 8px 10px; font: inherit; font-size: 14px; }
+
+/* "Teach me" buttons elsewhere on the page */
+.teach-btn { gap: 6px; }
+.p-teach { margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .lesson-wrap { padding: 0; }
+  .lesson { border-radius: 0; height: 100%; }
+  .l-side { position: absolute; inset: 52px 0 0 auto; width: min(340px, 100%); z-index: 3; box-shadow: var(--shadow-float); }
+  .l-stage { aspect-ratio: auto; min-height: 56vh; }
+}
+
+@keyframes l-fade { from { opacity: 0; } }
+@keyframes l-pop { from { opacity: 0; transform: scale(.97) translateY(8px); } }
+@keyframes l-in { from { opacity: 0; transform: translateY(14px) scale(.985); filter: blur(4px); } }
+@keyframes l-word { from { opacity: 0; transform: translateY(10px); } }
+@keyframes l-write { from { clip-path: inset(0 100% 0 0); opacity: .3; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes l-line { from { opacity: 0; transform: translateX(-14px); } }
+@keyframes l-burst { from { transform: rotate(var(--a)) translateX(0) scale(1); opacity: 1; } to { transform: rotate(var(--a)) translateX(var(--d)) scale(.3); opacity: 0; } }
+@keyframes l-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .lesson-wrap, .lesson, .l-scene, .l-w, .l-show, .l-step.now, .l-choice, .l-verdict, .l-chat .msg { animation: none !important; }
+  .l-stage { transition: none; }
+}
+.teach-row { display: flex; justify-content: center; margin-top: 6px; }

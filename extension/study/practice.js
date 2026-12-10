@@ -12,6 +12,7 @@ import {
 import { studyCards } from '../lib/studyqueue.js';
 import { h, icon, plural } from './dom.js';
 import { renderFace, promptHtml, answerHtml } from './render.js';
+import { openLesson } from './lesson.js';
 
 export const MODES = [
   { id: 'flashcards', name: 'Flashcards', blurb: 'Flip through, sort into know and still learning', icon: 'cards' },
@@ -20,6 +21,7 @@ export const MODES = [
   { id: 'test', name: 'Test', blurb: 'A practice test, graded, with true/false, choice, written and matching', icon: 'test' },
   { id: 'match', name: 'Match', blurb: 'Pair prompts and answers against the clock', icon: 'match' },
   { id: 'sprint', name: 'Sprint', blurb: '60 seconds of quick choices. Streaks multiply points', icon: 'bolt' },
+  { id: 'lesson', name: 'Lessons', blurb: 'Short animated lessons that teach each card, read aloud', icon: 'play' },
 ];
 const modeById = (id) => MODES.find((m) => m.id === id) || null;
 
@@ -106,7 +108,7 @@ export async function startPractice(ctx, mode) {
   document.body.classList.add('practicing');
   buildChrome();
   if (!all.length) { stage(emptyNote('This deck has no cards to practice.')); return; }
-  ({ flashcards: runFlashcards, learn: runLearn, write: runWrite, test: runTest, match: runMatch, sprint: runSprint })[m.id]();
+  ({ flashcards: runFlashcards, learn: runLearn, write: runWrite, test: runTest, match: runMatch, sprint: runSprint, lesson: runLessons })[m.id]();
 }
 
 /** Items for this run: all, or starred only when that is on and any are starred. */
@@ -270,7 +272,7 @@ function ask(it, kind, items, done, { label } = {}) {
       if (settled) return;
       btns.forEach((b, j) => { b.disabled = true; if (j === correct) b.classList.add('right'); else if (j === i) b.classList.add('wrong'); });
       const right = i === correct;
-      fb.replaceChildren(right ? goodNote() : badNote(`The answer: ${it.answer}`));
+      fb.replaceChildren(right ? goodNote() : badNote(`The answer: ${it.answer}`, it));
       finish(right, !right);
     };
     stage(card, h('div', { class: 'opts', role: 'group', 'aria-label': 'Answers' }, btns), fb);
@@ -287,7 +289,7 @@ function ask(it, kind, items, done, { label } = {}) {
       t.disabled = f.disabled = true;
       (v ? t : f).classList.add(right ? 'right' : 'wrong');
       if (!right) (q.truth ? t : f).classList.add('right');
-      fb.replaceChildren(right ? goodNote() : badNote(q.truth ? 'It was true.' : `False. The answer: ${it.answer}`));
+      fb.replaceChildren(right ? goodNote() : badNote(q.truth ? 'It was true.' : `False. The answer: ${it.answer}`, it));
       finish(right, !right);
     };
     const t = h('button', { class: 'opt tf', type: 'button', onclick: () => tf(true) }, h('kbd', {}, 'T'), h('span', {}, 'True'));
@@ -308,7 +310,7 @@ function ask(it, kind, items, done, { label } = {}) {
       if (shown) return;
       shown = true;
       stage(card, h('div', { class: 'p-reveal' }, h('span', { class: 'face-kind' }, 'Answer'), h('div', { class: 'p-a', html: answerOf(it) })), fb);
-      const no = h('button', { class: 'btn lg', type: 'button', onclick: () => { fb.replaceChildren(badNote('It comes back later.')); finish(false, false); } }, 'Didn\'t know', h('kbd', {}, '1'));
+      const no = h('button', { class: 'btn lg', type: 'button', onclick: () => { fb.replaceChildren(badNote('It comes back later.', it)); finish(false, false); } }, 'Didn\'t know', h('kbd', {}, '1'));
       const yes = h('button', { class: 'btn primary lg', type: 'button', onclick: () => { fb.replaceChildren(goodNote()); finish(true, false); } }, 'Knew it', h('kbd', { class: 'on-accent' }, '2'));
       foot(no, yes);
       P.onKey = (e) => { if (e.key === '1') { e.preventDefault(); no.click(); return true; } if (e.key === '2' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); yes.click(); return true; } return false; };
@@ -349,7 +351,7 @@ function ask(it, kind, items, done, { label } = {}) {
     const over = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { P.override = true; over.replaceWith(h('span', { class: 'small good' }, 'Counted as right')); } }, 'I was right');
     fill(fb, h('div', { class: 'compare' },
       typed.trim() ? h('div', {}, h('span', { class: 'face-kind' }, 'You wrote'), h('p', { class: 'struck' }, typed)) : null,
-      h('div', {}, h('span', { class: 'face-kind' }, 'The answer'), h('div', { class: 'p-right', html: answerOf(it) }))), typed.trim() ? over : null);
+      h('div', {}, h('span', { class: 'face-kind' }, 'The answer'), h('div', { class: 'p-right', html: answerOf(it) }))), h('div', { class: 'row p-after' }, typed.trim() ? over : null, teachBtn(it)));
     finish(false, true);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !settled) { e.preventDefault(); e.stopPropagation(); submit(); } });
@@ -360,7 +362,54 @@ function ask(it, kind, items, done, { label } = {}) {
   setTimeout(() => input.focus(), 0);
 }
 const goodNote = () => h('div', { class: 'note-good' }, icon('check', 14), pickPraise());
-const badNote = (text) => h('div', { class: 'note-bad' }, h('b', {}, 'Not quite. '), text);
+const badNote = (text, it) => h('div', { class: 'note-bad' }, h('b', {}, 'Not quite. '), text, it ? teachBtn(it) : null);
+
+// ======================================================================= lessons ("Teach me")
+
+/** The lesson player for practice items: each card once, with the deck's other answers. */
+function lessonQueue(items) {
+  const seen = new Set();
+  const answers = P.all.map((x) => x.answer);
+  return items.filter((it) => it.card && !seen.has(it.cardId) && seen.add(it.cardId)).map((it) => ({
+    card: it.card,
+    deck: P.ctx.decks.find((d) => d.id === it.deckId)?.title || '',
+    pool: answers.filter((a) => a !== it.answer).slice(0, 60),
+  }));
+}
+function teach(it) {
+  const [item] = lessonQueue([it]);
+  if (item) openLesson(item);
+}
+function teachBtn(it, label = 'Teach me this') {
+  if (!it?.card || P?.mode === 'sprint') return null;
+  return h('button', { class: 'btn ghost sm p-teach', type: 'button', onclick: (e) => { e.stopPropagation(); teach(it); } }, icon('play', 12), label);
+}
+
+function runLessons() {
+  const items = pool();
+  const queue = lessonQueue(items);
+  setProgress(0);
+  const play = (i) => openLesson({ ...queue[i], queue });
+  const search = h('input', { type: 'search', class: 'l-search', placeholder: 'Find a card', 'aria-label': 'Find a card' });
+  const list = h('ol', { class: 'lesson-list' });
+  const paint = () => {
+    const q = search.value.trim().toLowerCase();
+    list.replaceChildren(...queue.map((x, i) => [x, i]).filter(([x]) => !q || (x.card.front + ' ' + x.card.back).toLowerCase().includes(q)).slice(0, 200).map(([x, i]) => {
+      const it = items.find((y) => y.cardId === x.card.id);
+      return h('li', {}, h('button', { class: 'lesson-row', type: 'button', onclick: () => play(i) },
+        h('span', { class: 'lr-n num' }, i + 1), h('span', { class: 'lr-q', html: promptOf(it) }), h('span', { class: 'lr-go' }, icon('play', 12), 'Teach'))); }));
+  };
+  search.addEventListener('input', paint);
+  paint();
+  stage(h('div', { class: 'done intro' },
+    h('div', { class: 'done-mark' }, icon('play', 22)),
+    h('h2', {}, 'Lessons'),
+    h('p', { class: 'muted' }, 'A short animated lesson for each card: the idea, worked steps, a picture where it helps, a common mistake and a quick check, read aloud. Your AI writes them (free with Gemini); without one, CueDeck makes a simple lesson from the card.')),
+  queue.length > 8 ? search : null, list);
+  const all = h('button', { class: 'btn primary lg', type: 'button', onclick: () => play(0) }, `Play all ${queue.length}`, h('kbd', { class: 'on-accent' }, 'Enter'));
+  foot(all);
+  P.onKey = (e, inField) => { if (!inField && e.key === 'Enter') { e.preventDefault(); all.click(); return true; } return false; };
+}
 const PRAISE = ['Right!', 'Nice.', 'Correct.', 'You got it.', 'Exactly.', 'Yes!'];
 const pickPraise = () => PRAISE[Math.floor(Math.random() * PRAISE.length)];
 
@@ -657,7 +706,7 @@ function showResults(test, resp, items) {
         h('div', { class: 'tr-row' }, h('span', { class: 'face-kind' }, 'You'), h('span', { class: good ? 'p-right' : 'struck' }, yours)),
         good ? null : h('div', { class: 'tr-row' }, h('span', { class: 'face-kind' }, 'Answer'), h('span', { class: 'p-right' }, right)),
         check ? h('p', { class: 'small muted' }, 'Too long to grade. Were you right?') : null,
-        canOverride ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { resp[i] = { text: yours, self: true }; redraw(); paintScore(); } }, 'I was right') : null);
+        canOverride || !good ? h('div', { class: 'row p-after' }, canOverride ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { resp[i] = { text: yours, self: true }; redraw(); paintScore(); } }, 'I was right') : null, good ? null : teachBtn(q.item, 'Teach me')) : null);
     };
     redraw();
     return holder;
@@ -819,7 +868,7 @@ function runSprint() {
           h('div', { class: 'sum-cell' }, h('b', { class: 'num bad' }, wrong), h('span', {}, 'Missed')),
           h('div', { class: 'sum-cell' }, h('b', { class: 'num' }, best), h('span', {}, 'Best streak')))),
       missed.length ? h('ul', { class: 'round-list' }, [...new Map(missed.map((m) => [m.id, m])).values()].map((m) => h('li', { class: 'miss' },
-        h('span', { class: 'rl-mark' }, icon('x', 14)), h('span', { class: 'rl-q', html: promptOf(m) }), h('span', { class: 'rl-a', html: answerOf(m) })))) : null);
+        h('span', { class: 'rl-mark' }, icon('x', 14)), h('span', { class: 'rl-q', html: promptOf(m) }), h('span', { class: 'rl-a', html: answerOf(m) }), m.card ? h('button', { class: 'btn ghost sm p-teach', type: 'button', onclick: () => teach(m) }, icon('play', 12), 'Teach') : null))) : null);
       const again = h('button', { class: 'btn primary lg', type: 'button', onclick: play }, 'Play again', h('kbd', { class: 'on-accent' }, 'Enter'));
       foot(again);
       P.onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); again.click(); return true; } return false; };

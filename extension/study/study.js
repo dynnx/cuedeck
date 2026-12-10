@@ -18,6 +18,7 @@ import { answerTime, sessionSummary } from './summary.js';
 import { CHANGE_KEY, editProblem, applyEdit, removeCard, restoreCard } from './edit.js';
 import { renameSet, renameNote, NAME_MAX } from '../lib/deck-name.js';
 import { MODES, startPractice, stopPractice, practicing, practiceKey, practiceStats, loadPractice } from './practice.js';
+import { openLesson, lessonOpen } from './lesson.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -319,6 +320,7 @@ function practicePanel(key, decks, title = 'Practice') {
     test: 'Graded practice test',
     match: st.match ? `Best ${(st.match / 1000).toFixed(1)}s` : 'No time yet',
     sprint: st.sprint ? `Best ${st.sprint.toLocaleString()}` : 'No score yet',
+    lesson: 'Animated, read aloud',
   };
   const tiles = MODES.map((m, i) => h('a', { class: `mode-tile mt-${m.id}`, href: `#practice=${encodeURIComponent(key)}&mode=${m.id}`, title: m.blurb },
     h('span', { class: 'mt-icon' }, icon(m.icon, 18)),
@@ -522,9 +524,18 @@ function drawCard() {
       class: `rate r${g}`, type: 'button', onclick: () => answer(g), 'aria-keyshortcuts': String(g),
       'aria-label': `${RATING_TITLES[g]}, next in ${ivlLabel(prev[g])}`,
     }, h('span', { class: 'rate-ivl num' }, ivlLabel(prev[g])), h('span', { class: 'rate-name' }, RATING_TITLES[g]), h('kbd', {}, g)));
-    ab.replaceChildren(h('div', { class: 'answer-inner rates' }, btns));
+    const teach = h('button', { class: 'btn ghost sm teach-btn', type: 'button', onclick: () => teachCard(s.card), 'aria-keyshortcuts': 'L', title: 'A short animated lesson on this card (L)' }, icon('play', 13), 'Teach me', h('kbd', {}, 'L'));
+    ab.replaceChildren(h('div', { class: 'answer-inner rates' }, btns), h('div', { class: 'teach-row' }, teach));
     main.focus({ preventScroll: true });
   }
+}
+
+/** "Teach me" on a study card: its lesson, with the deck's other answers for the offline check question. */
+function teachCard(sc) {
+  if (!sc?.card) return;
+  const d = deckOf(sc);
+  const pool = (d?.cards || []).filter((c) => c.id !== sc.card.id).slice(0, 60).map((c) => plainSides({ card: c, ord: 0 }).answer).filter(Boolean);
+  openLesson({ card: sc.card, deck: d?.title || '', pool, onClose: () => main.focus({ preventScroll: true }) });
 }
 
 function drawDone() {
@@ -989,7 +1000,7 @@ function refresh() {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]') || lessonOpen()) return;
   if (practicing()) { practiceKey(e); return; }
   const inField = e.target.closest?.('input, textarea, select, [contenteditable]');
   if (inField) return;
@@ -1009,6 +1020,7 @@ document.addEventListener('keydown', (e) => {
       if (k === ' ' || k === 'Enter') { e.preventDefault(); reveal(); } else if (k === 'h' || k === 'H') { e.preventDefault(); showHint(); }
       return;
     }
+    if (k === 'l' || k === 'L') { e.preventDefault(); teachCard(session.card); return; }
     if (k >= '1' && k <= '4') { e.preventDefault(); answer(+k); } else if (k === ' ' || k === 'Enter') { e.preventDefault(); answer(Rating.good); }
     return;
   }

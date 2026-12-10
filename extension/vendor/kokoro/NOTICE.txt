@@ -1,0 +1,8 @@
+Kokoro text-to-speech, used by "Teach me" lessons for a natural on-device voice.
+
+kokoro.js      kokoro-js 1.2.1, Apache-2.0 (LICENSE-kokoro-js.txt), https://github.com/hexgrad/kokoro
+phonemizer.js  phonemizer 1.2.1, Apache-2.0 (LICENSE-phonemizer.txt), https://github.com/xenova/phonemizer
+               It is built from eSpeak NG (https://github.com/espeak-ng/espeak-ng), which is GPL-3.0-or-later.
+
+The model (onnx-community/Kokoro-82M-v1.0-ONNX, Apache-2.0) and its voices are downloaded from
+Hugging Face the first time the voice is chosen, then kept in the browser's cache.

@@ -48,7 +48,7 @@ const shot = async (n) => { await st.waitForTimeout(350); return st.screenshot({
 // ---- deck page tiles
 await st.goto(base + '#deck=pr-e2e');
 await st.locator('.practice-panel').waitFor({ timeout: 10000 });
-check('P1 deck page shows six practice modes', (await st.locator('.mode-tile').count()) === 6);
+check('P1 deck page shows seven practice modes', (await st.locator('.mode-tile').count()) === 7);
 await shot('deck');
 
 // ---- Learn: answer every question right until all mastered
