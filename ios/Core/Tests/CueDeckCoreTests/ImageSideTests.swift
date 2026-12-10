@@ -80,3 +80,41 @@ final class ImageSideTests: XCTestCase {
         XCTAssertTrue(text.contains("[Figure 2: A]"))
     }
 }
+
+// A browser over the file's size limit leaves out the pictures of whole decks, phone decks included,
+// and marks them `imagesDropped` (fitDoc in sync.js). The phone must not put them back on every sync.
+extension SyncTests {
+    func testPicturesABrowserLeftOutStayOutOfTheFileUntilTheDeckChanges() async throws {
+        let pic = "data:image/jpeg;base64,AAAA"
+        func deck(_ updated: Double, front: String = "Label part A") -> [String: Any] {
+            PhoneDecks.entry(id: "ios-p", title: "Cells", cards: [DraftCard(type: .basic, front: front, back: "Nucleus", page: 2,
+                                                                             image: pic, imageFront: true)], updated: updated)
+        }
+        var dropped = deck(50)
+        dropped["cards"] = (dropped["cards"] as! [[String: Any]]).map { var c = $0; c.removeValue(forKey: "image"); return c }
+        dropped["imagesDropped"] = true
+        let gh = MockGitHub()
+        let text = String(decoding: try file(["ios-p": dropped]).data(), as: UTF8.self)
+        gh.gists = [["id": "g", "files": [GistClient.file: ["content": text]]]]
+        let client = GistClient(token: "t", http: gh)
+
+        // Same deck: the file keeps its copy, the phone keeps its pictures, nothing is written.
+        for now in [60.0, 70] {
+            let res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], phone: ["ios-p": deck(50)], now: now)
+            XCTAssertFalse(res.wrote)
+            XCTAssertEqual(((res.phone["ios-p"]?["cards"] as? [[String: Any]])?.first)?["image"] as? String, pic)
+            let shown = PhoneDecks.visible(doc: try XCTUnwrap(res.doc), phone: res.phone, now: now)
+            XCTAssertEqual(shown.first?.cards.first?.image, pic, "the phone still shows its own picture")
+            XCTAssertTrue(shown.first?.cards.first?.imageFront ?? false)
+        }
+        let m = PhoneDecks.merge(local: ["ios-p": deck(50)], remoteDecks: ["ios-p": dropped], now: 60)
+        XCTAssertTrue(PhoneDecks.same(m.decks, ["ios-p": dropped]))
+
+        // A deck that changed on the phone goes out whole again.
+        let res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], phone: ["ios-p": deck(80, front: "Label part B")], now: 90)
+        XCTAssertTrue(res.wrote)
+        let out = try XCTUnwrap((try written(gh).raw["decks"] as? [String: Any])?["ios-p"] as? [String: Any])
+        XCTAssertNil(out["imagesDropped"])
+        XCTAssertEqual(((out["cards"] as? [[String: Any]])?.first)?["image"] as? String, pic)
+    }
+}

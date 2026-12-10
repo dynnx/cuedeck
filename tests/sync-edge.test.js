@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildDeck, buildLocalDoc, mergeDocs, syncNow, readGist, fitFile, applyEdits, editTarget, retryDelay, scheduleSync, gh as ghFetch,
+  buildDeck, buildLocalDoc, mergeDocs, syncNow, readGist, fitFile, fitDoc, applyEdits, editTarget, retryDelay, scheduleSync, gh as ghFetch,
   FILE, FORMAT, VERSION, KEEP_TOMBSTONES, SyncError, seenAt, MAX_AHEAD,
 } from '../extension/lib/sync.js';
 import { DEFAULTS } from '../extension/lib/settings.js';
@@ -293,6 +293,66 @@ test('fitFile copes with tombstones and decks without a card list (from a newer 
   const doc = { format: FORMAT, decks: { t: { id: 't', updated: 1, deleted: true }, odd: { id: 'odd', updated: 2 }, a: { id: 'a', updated: 3, cards: [{ id: '1', image: 'data:image/png;base64,' + 'A'.repeat(500) }] } } };
   const text = fitFile(doc, 300);
   assert.equal(JSON.parse(text).decks.a.cards[0].image, undefined);
+});
+
+test('fitDoc drops whole decks\' pictures, oldest first and by id on a tie, marks them, and leaves the doc it was given alone', () => {
+  const pic = 'data:image/png;base64,' + 'A'.repeat(2000);
+  const deck = (id, updated) => ({ id, updated, cards: [{ id: id + '1', front: 'Q', image: pic, imageSide: 'front' }, { id: id + '2', front: 'R' }] });
+  const doc = { format: FORMAT, decks: { b: deck('b', 1), a: deck('a', 1), c: deck('c', 2) } };
+  const before = JSON.stringify(doc);
+  const { doc: out, text } = fitDoc(doc, before.length - 1500);
+  assert.equal(JSON.stringify(doc), before, 'the merged doc is not changed in place');
+  assert.deepEqual(JSON.parse(text), out);
+  assert.equal(out.decks.a.imagesDropped, true, 'a tie on `updated` goes to the smaller id, on every device');
+  assert.equal(out.decks.a.cards[0].image, undefined);
+  assert.equal(out.decks.a.cards[0].imageSide, 'front', 'the card is otherwise as it was');
+  assert.ok(out.decks.b.cards[0].image && !out.decks.b.imagesDropped);
+  assert.ok(out.decks.c.cards[0].image && !out.decks.c.imagesDropped);
+  assert.equal(fitDoc(doc).doc, doc, 'under the limit: the same doc, nothing marked');
+});
+
+test('over the size limit, two browsers syncing in turn drop the same pictures and the file stops changing', async () => {
+  const pic = (n) => 'data:image/png;base64,' + 'A'.repeat(n);
+  const mk = (id, daysAgo) => set(id, [card(id + '-1', { image: pic(3000) }), card(id + '-2', { image: pic(3000), imageSide: 'front' })], { updatedAt: NOW - daysAgo * DAY });
+  const libA = [mk('a1', 9), mk('a2', 5), mk('a3', 1)];
+  const libB = [mk('b1', 8), mk('b2', 4), mk('b3', 2)];
+  // A deck made on the iPhone, with pictures, that both browsers carry.
+  const phone = { ...buildDeck(mk('ios-p', 7)), id: 'ios-p', origin: 'iphone' };
+  const gh = fakeGitHub({ gists: [ours(fileDoc({ decks: { 'ios-p': phone } }))] });
+  // Room for about four of the seven decks' pictures.
+  const full = JSON.stringify(mergeDocs(buildLocalDoc([...libA, ...libB], { now: NOW, design: settings().design, designUpdated: NOW }), fileDoc({ decks: { 'ios-p': phone } }), NOW).doc);
+  const fileMax = bytes(full) - 3 * 6000 + 500;
+  const stA = memStorage({ gistId: 'g' }), stB = memStorage({ gistId: 'g' });
+  const files = [];
+  for (let i = 0; i < 8; i++) {
+    const [sets, storage] = i % 2 ? [libB, stB] : [libA, stA];
+    await run(gh, { sets, storage, fileMax, now: NOW + i * 60000 });
+    files.push(gh.gists[0].files[FILE].content);
+  }
+  const doc = JSON.parse(files.at(-1));
+  assert.ok(bytes(files.at(-1)) <= fileMax);
+  const dropped = Object.keys(doc.decks).filter((id) => doc.decks[id].imagesDropped).sort();
+  assert.deepEqual(dropped, ['a1', 'b1', 'ios-p'], 'the oldest decks, whoever made them');
+  for (const id of dropped) assert.ok(doc.decks[id].cards.every((c) => !c.image));
+  for (const id of ['a2', 'a3', 'b2', 'b3']) assert.ok(doc.decks[id].cards.every((c) => c.image), id + ' keeps its pictures');
+  // Each browser writes its own decks once (B also its newer card look); after that nobody writes.
+  const writes = gh.writes().length;
+  assert.ok(writes <= 3, `${writes} writes`);
+  assert.equal(new Set(files.slice(3)).size, 1, 'the file stopped changing');
+  // A change to a deck that lost its pictures brings them back; the oldest unchanged deck loses its
+  // own instead, and the file settles again.
+  const a1 = { ...libA[0], updatedAt: NOW + DAY / 2, cards: [...libA[0].cards, card('a1-3')] };
+  const libA2 = [a1, libA[1], libA[2]];
+  const after = [];
+  for (let i = 0; i < 6; i++) {
+    const [sets, storage] = i % 2 ? [libB, stB] : [libA2, stA];
+    await run(gh, { sets, storage, fileMax, now: NOW + DAY + i * 60000 });
+    after.push(gh.gists[0].files[FILE].content);
+  }
+  const doc2 = JSON.parse(after.at(-1));
+  assert.ok(doc2.decks.a1.cards.some((c) => c.image) && !doc2.decks.a1.imagesDropped, 'the changed deck has its pictures again');
+  assert.ok(bytes(after.at(-1)) <= fileMax);
+  assert.equal(new Set(after.slice(1)).size, 1, 'one write, then no more');
 });
 
 test('a big file is read whole from raw_url; an incomplete read is a retry, never "delete the file"', async () => {
