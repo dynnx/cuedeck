@@ -201,7 +201,7 @@ function fakeNano({ state = 'available', progress = [0, 1] } = {}) {
   };
   return log;
 }
-// A copy: mergeSettings keeps DEFAULTS' own objects, and a test that changes s.gen would change them.
+// Fresh settings for each test (mergeSettings copies DEFAULTS, so changing s.gen changes only this copy).
 const nanoSettings = () => { const s = mergeSettings(structuredClone(DEFAULTS), {}); s.provider = 'builtin'; return s; };
 const SEGS = [{ start: 0, end: 30, text: 'ATP is the energy currency of the cell and powers most of its work.' }];
 

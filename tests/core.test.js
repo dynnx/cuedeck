@@ -281,6 +281,31 @@ test('heuristic hints', () => {
   assert.equal(hintFor('ox'), '');
 });
 
+test('settings: editing merged settings never changes DEFAULTS or what was stored', () => {
+  const deepFreeze = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') deepFreeze(v); return Object.freeze(o); };
+  const frozen = deepFreeze(structuredClone(DEFAULTS));
+  // A new person (nothing stored): every inner object is their own, so the edits the settings
+  // page makes work, and they don't throw on (or change) the frozen defaults.
+  const s = mergeSettings(frozen, {});
+  s.gen.count = 99;
+  s.providers.gemini.apiKey = 'k';
+  s.design.accent = '#ff0000';
+  assert.equal(frozen.gen.count, DEFAULTS.gen.count);
+  assert.equal(frozen.providers.gemini.apiKey, '');
+  assert.notEqual(s.providers, frozen.providers);
+  // Stored settings: merged in, and the result doesn't share objects with them either.
+  const stored = { gen: { count: 5 }, extra: { a: [1] } };
+  const m = mergeSettings(frozen, stored);
+  assert.equal(m.gen.count, 5);
+  assert.equal(m.gen.density, DEFAULTS.gen.density);
+  m.extra.a.push(2);
+  assert.deepEqual(stored.extra.a, [1]);
+  // The real DEFAULTS stays as it was after a merge and an edit.
+  const before = JSON.stringify(DEFAULTS);
+  mergeSettings(DEFAULTS, {}).gen.mode = 'deep';
+  assert.equal(JSON.stringify(DEFAULTS), before);
+});
+
 // ---------- full pipeline with a mocked OpenAI-compatible server ----------
 function settingsFor(gen = {}) {
   const s = mergeSettings(DEFAULTS, {});

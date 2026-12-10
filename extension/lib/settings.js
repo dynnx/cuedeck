@@ -68,10 +68,13 @@ export const DEFAULTS = {
   },
 };
 
+// A new object all the way down: editing the result never changes `base` (DEFAULTS) or `over`
+// (the stored settings).
 function merge(base, over) {
-  if (Array.isArray(base) || typeof base !== 'object' || base === null) return over === undefined ? base : over;
-  const out = { ...base };
-  for (const k of Object.keys(over || {})) out[k] = k in base ? merge(base[k], over[k]) : over[k];
+  if (Array.isArray(base) || typeof base !== 'object' || base === null) return structuredClone(over === undefined ? base : over);
+  const out = {};
+  for (const k of Object.keys(base)) out[k] = merge(base[k], over?.[k]);
+  for (const k of Object.keys(over || {})) if (!(k in base)) out[k] = structuredClone(over[k]);
   return out;
 }
 
