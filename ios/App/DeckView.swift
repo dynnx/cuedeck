@@ -11,6 +11,7 @@ struct DeckView: View {
     @State private var deleting: CardEditTarget?
     @State private var exporting = false
     @State private var renaming: Deck?
+    @State private var practicing: PracticeTarget?
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -61,6 +62,7 @@ struct DeckView: View {
         .sheet(item: $preview) { c in CardPreview(card: c, deck: deck) }
         .sheet(item: $editing) { t in CardEditView(target: t) }
         .deleteCardDialog($deleting)
+        .fullScreenCover(item: $practicing) { t in PracticeView(target: t) }
     }
 
     @ViewBuilder
@@ -83,6 +85,7 @@ struct DeckView: View {
             }
             .padding(.vertical, 6)
         }
+        PracticeSection(deck: deck) { mode in practicing = PracticeTarget(deckId: deck.id, mode: mode) }
         Section("Progress") { ProgressRows(deck: deck) }
         if deck.source.kind == "pdf" {
             Section("Source") {
