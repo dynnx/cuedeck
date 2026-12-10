@@ -344,3 +344,26 @@ test('every calculated answer comes out with its working, without clicking "Show
   assert.match(off.cards[0].extra, /<ol>/);
   assert.match(systemPrompt({ includeExtra: false }), /except on a calculated answer: there it holds the working/);
 });
+
+test('working in the note: scientific notation, percents and mixed units are read as written', async () => {
+  const { arithmeticProblem, missingWorking, cardIssues } = await import('../extension/lib/quality.js');
+  const card = (back, extra, front = 'Light has frequency 5 × 10^14 Hz and wavelength 6 × 10^-7 m. What is its speed?') => ({ type: 'basic', front, back, extra });
+  // "3 × 10^8 m/s" is 300 000 000, not 3.
+  const light = '\\( c = f\\lambda = 5 \\times 10^{14} \\times 6 \\times 10^{-7} = 3 \\times 10^{8}\\ \\text{m/s} \\)';
+  assert.equal(arithmeticProblem(card('3 × 10^8 m/s', light)), '');
+  assert.deepEqual(cardIssues(card('3 × 10^8 m/s', light)).map((i) => i.code), []);
+  assert.match(arithmeticProblem(card('3 × 10^7 m/s', light)), /ends at 300000000, but the answer says 30000000/);
+  // A rounded mantissa is rounding, not a mistake.
+  const sun = 'M = 4 × 9.87 × (1.496 × 10^11)^3 / (6.674 × 10^-11 × (3.156 × 10^7)^2) = 1.99 × 10^30 kg';
+  assert.equal(arithmeticProblem(card('1.99 × 10^30 kg', sun, 'Mass of the sun from r = 1.496 × 10^11 m and T = 3.156 × 10^7 s?')), '');
+  // A percent equals its fraction.
+  const pass = 'What percent of 60 students passed if 15 did?';
+  assert.equal(arithmeticProblem(card('25%', 'Fraction = 15/60 = 0.25 = 25%', pass)), '');
+  assert.equal(arithmeticProblem(card('25%', '<ol><li>Percent = 15/60 × 100</li><li>Percent = 25</li></ol>', pass)), '');
+  assert.match(arithmeticProblem(card('25%', 'Fraction = 15/60 = 0.35 = 35%', pass)), /15\/60 comes to 0.25, not 0.35/);
+  // "2 h 30 min" is not 2 of something.
+  assert.equal(arithmeticProblem(card('2 h 30 min', 't = 150/60 = 2.5 h', 'A 150 km trip at 60 km/h takes how long?')), '');
+  // A year between years is a date, not a calculation; years worked out from numbers still are.
+  assert.equal(missingWorking(card('1944', '', 'Which year between 1939 and 1945 saw D-Day?')), false);
+  assert.equal(missingWorking(card('2045', '', 'A town of 2000 people in 2020 doubles every 25 years. In which year does it reach 4000?')), true);
+});
