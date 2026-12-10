@@ -260,6 +260,41 @@ test('Chrome built-in: a run that starts while a warm-up loads leaves one sessio
   } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
 });
 
+test('Chrome built-in: cancelling a run that waits for a warm-up stops at once', async () => {
+  fakeNano({ state: 'available' });
+  const create = globalThis.LanguageModel.create;
+  const gates = [];
+  globalThis.LanguageModel.create = (opts) => new Promise((resolve) => gates.push(() => resolve(create(opts))));
+  const ticks = async (n = 50) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  try {
+    const meta = { title: 'Cell biology' };
+    const warming = warmUpCards(nanoSettings(), { segs: SEGS, meta });
+    await ticks();
+    assert.equal(gates.length, 1, 'the warm-up is loading');
+    const ac = new AbortController();
+    const running = generateCards({ segs: SEGS, meta, settings: nanoSettings(), signal: ac.signal });
+    await ticks();
+    ac.abort();
+    const ended = await Promise.race([running.then(() => 'finished', (e) => e.name), new Promise((r) => setTimeout(() => r('still waiting'), 300))]);
+    assert.equal(ended, 'AbortError');
+    gates[0]();
+    assert.equal(await warming, 'ready', 'the warm-up itself carries on');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: the kept session is freed after idle minutes even without dispose()', async (t) => {
+  const log = fakeNano({ state: 'available' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // The settings page's "Test" button calls generate() and never dispose().
+    const out = await new BuiltinProvider(nanoSettings()).generate({ system: 'Reply with JSON only.', user: 'Return {"ok": true}.' });
+    assert.ok(out);
+    assert.equal(log.sessions[0].dead, false);
+    t.mock.timers.tick(5 * 60 * 1000);
+    assert.equal(log.sessions[0].dead, true);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: unsupported browser explains what to do', async () => {
   const s = mergeSettings(DEFAULTS, {});
   s.provider = 'builtin';

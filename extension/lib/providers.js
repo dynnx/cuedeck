@@ -204,8 +204,9 @@ export class BuiltinProvider {
     clearTimeout(warm.timer);
     if (warm.session && warm.api === LM && warm.key === key) return warm.session;
     if (warm.pending?.key === key) {
-      // A warm-up for these same instructions is on its way: wait for it rather than start another.
-      const s = await warm.pending.promise.catch(() => null);
+      // A warm-up for these same instructions is on its way: wait for it rather than start another
+      // (but stop waiting when the run is cancelled; the warm-up carries on).
+      const s = await orAbort(warm.pending.promise.catch(() => null), signal);
       if (s && warm.session === s) return s;
     }
     // The new session is made before the old one goes, so Chrome keeps the model in memory.
@@ -283,6 +284,8 @@ export class BuiltinProvider {
       }
     } finally {
       s.destroy?.();
+      // Freed after a few idle minutes even when the caller never calls dispose() (the next call clears it).
+      this.idle();
     }
   }
   // Gemini Nano reads pictures in recent Chrome (expectedInputs: image).
@@ -322,6 +325,17 @@ export class BuiltinProvider {
 // One on-device session shared by every run in this page (side panel, study page).
 const WARM_IDLE_MS = 5 * 60 * 1000;
 const warm = { api: null, key: '', session: null, timer: null, pending: null };
+// `promise`, or an AbortError as soon as `signal` is aborted (the promise itself carries on).
+function orAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 // Keeps `session` as the warm one and destroys the one it replaces. The one replaced is read
 // here, after the new session has loaded: another run or warm-up may have kept its own
 // meanwhile, and reading it before would leave that one loaded for good.
