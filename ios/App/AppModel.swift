@@ -22,7 +22,8 @@ final class AppModel {
     private(set) var hasToken = false
     /// Decks made on this phone (and other iPhones, after a sync): `ios-` id → deck entry or tombstone.
     private(set) var phoneDecks: [String: [String: Any]] = [:]
-    /// Edits of browser decks' cards not yet in the gist ("<deckId>/<cardId>" → entry, see CardEdits).
+    /// Edits of browser decks' cards, and their renames, not yet in the gist ("<deckId>/<cardId>"
+    /// or "<deckId>/#title" → entry, see CardEdits).
     private(set) var pendingEdits: [String: [String: Any]] = [:]
     /// A PDF handed to the app ("Open in CueDeck"), waiting for the import screen.
     var openedPDF: URL?
@@ -132,6 +133,28 @@ final class AppModel {
         apply(doc)
         changed()
         Task { await sync() }
+    }
+
+    // MARK: Renaming decks
+
+    /// Renames a deck; an empty name goes back to the source's title. A phone deck changes in
+    /// place. A browser deck's new name goes to the gist under `edits` ("<deckId>/#title"), shows
+    /// here straight away, and Chrome saves it into the set on its next sync.
+    func renameDeck(_ id: String, to title: String) {
+        let now = nowMs().rounded()  // whole ms, as the browsers write
+        if PhoneDecks.isPhoneId(id) {
+            guard let entry = phoneDecks[id], !PhoneDecks.deleted(entry) else { return }
+            phoneDecks[id] = PhoneDecks.rename(entry, title: title, updated: now)
+            savePhoneDecks()
+        } else {
+            guard let deck = doc.decks.first(where: { $0.id == id }) else { return }
+            let key = CardEdits.titleKey(deck: id)
+            let previous = [pendingEdits[key], CardEdits.read(doc.raw["edits"])[key]].compactMap { $0 }
+            let stamp = CardEdits.renameStamp(now: now, deckUpdated: deck.updated, previous: previous)
+            pendingEdits[key] = CardEdits.rename(title: title, updated: stamp)
+            savePendingEdits()
+        }
+        changedCards()
     }
 
     // MARK: Editing cards

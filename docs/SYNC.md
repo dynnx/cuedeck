@@ -123,6 +123,18 @@ newer `updated` wins. The phone keeps unsent edits until a write succeeds and sh
 file edits over the browser deck straight away. Phone-made `ios-` decks are edited in place instead
 (a new deck entry with a newer `updated`).
 
+**Renaming a browser deck on the iPhone** uses the same entries and rules: key
+`"<deckId>/#title"`, value `{ "title": "New name", "updated": <ms> }` with no deck or card fields.
+An empty `title` means "back to the source's title". The phone writes the name trimmed, as plain
+text (anything that looks like a tag and any control characters taken out, spaces collapsed), with
+no `::` (Anki's deck separator becomes a space) and at most 200 characters (UTF-16 units, no
+character split). `updated` is now, but at least 1 ms after the deck's `updated` and after the
+rename it replaces (each taken as in "A clock far ahead"), so a rename still counts when another
+device's clock is a little ahead. Until a browser applies it, the phone shows the new name (an
+empty one as `source.title`) wherever the deck's name appears: the deck list, the deck screen,
+study and the export file names. A rename from the file is cleaned the same way before it is
+shown. Once the browser's deck entry is newer than the rename, its `title` is shown again.
+
 A browser, on each sync (`applyEdits` in `extension/lib/sync.js`), before it builds its decks:
 
 - An entry whose deck is in its library and whose `updated` is newer than the set's `updatedAt`
@@ -190,6 +202,10 @@ the one exception to "browsers own `decks`": the phone owns these entries, and o
   `updated` wins and on a tie the tombstone wins, then writes the file. Browser entries are left
   exactly as they are. Without a CueDeck file, the phone starts one (in Subling's gist if there is
   one, else in a new secret gist) only when it has a deck to put there.
+- Renaming a phone deck on the phone changes its entry in place: `title` and `deck`
+  (`CueDeck::<title>`) change and `updated` is now, at least 1 ms after the entry's own. The name is
+  cleaned as for a browser deck's rename (above); an empty one goes back to `source.title`, which
+  itself stays as it was.
 - Deleting a phone deck on the phone writes `{ "id", "updated", "deleted": true }`; tombstones
   older than 30 days are dropped, as for browser decks. Browser decks can't be deleted on the phone.
 - Browsers carry `ios-` decks through untouched: `mergeDocs` keeps decks that exist only on the

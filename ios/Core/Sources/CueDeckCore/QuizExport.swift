@@ -615,7 +615,7 @@ public enum QuizExport {
             return s.unicodeScalars.contains { $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\"" }
                 ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
         }
-        let deck = "CueDeck::" + deckName.replacingOccurrences(of: "::", with: " ").trimmingCharacters(in: .whitespaces)
+        let deck = ankiDeck(deckName)
         var lines = ["#separator:tab", "#html:true", "#notetype column:1", "#deck column:2", "#tags column:3"]
         for card in cards {
             // Anki runs card JavaScript: fields from the sync file or the on-device AI keep only
@@ -636,6 +636,17 @@ public enum QuizExport {
             }
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The Anki deck a deck's cards go to: "CueDeck::<name>", one level, as Chrome's cleanDeckName
+    /// leaves a name: "::" in the name, quotes, tabs and line breaks become spaces, spaces collapse,
+    /// at most 120 characters. No name: "CueDeck".
+    public static func ankiDeck(_ name: String) -> String {
+        let part = name.replacingOccurrences(of: "::", with: " ")
+            .replacingOccurrences(of: #"["\s]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        let cut = String(part.prefix(120)).trimmingCharacters(in: .whitespaces)
+        return cut.isEmpty ? "CueDeck" : "CueDeck::" + cut
     }
 
     /// A file name from a deck name: letters, digits, spaces and dashes.

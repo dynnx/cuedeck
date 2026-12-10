@@ -38,6 +38,8 @@ Close the line to hide it until the next version. Releases are built by `.github
 
 **Editing on iPhone.** Long-press a card in the app to edit or delete it. Changes to decks made in Chrome are sent through the sync file and applied by Chrome on its next sync.
 
+**Renaming on iPhone.** Long-press a deck in the list (or tap the deck's title) and choose **Rename**. A deck made in Chrome gets the new name in Chrome on its next sync.
+
 **Pictures on iPhone.** When the app reads scanned or photographed pages, it also finds the diagrams, graphs and pictures on them. A card that asks about one ("What is labeled A?") shows it with the question; other cards show their picture with the answer. Before you save the cards you can put a picture from the pages on a card, or switch **Show with the question** off. Picture questions made in Chrome look the same in the app.
 
 **Calculated answers on iPhone.** With Apple Intelligence, a card whose answer is worked out from numbers gets the working added (formula, numbers, result). The app checks that arithmetic; a card whose working is missing or doesn't add up is marked **Check answer** before you save it.
