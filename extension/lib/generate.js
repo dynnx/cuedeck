@@ -423,20 +423,30 @@ function issuesToRepair(c) {
 // without it after the section's repair get the same rewrite as their "Show the working"
 // button, automatically. Only the working is taken (and a corrected answer that the new working
 // ends in); a reply whose working doesn't check out leaves the card as it was, flagged.
+// Chrome's on-device model takes one card at a time and can be slow, so there a section spends
+// at most WORKING_BUILTIN_BUDGET_MS on this, on at most WORKING_BUILTIN_MAX cards (each call
+// also stops after WORKING_BUILTIN_MS). Cards left over keep their "Show the working" button.
 const WORKING_MAX = 16;
+const WORKING_BUILTIN_MAX = 4;
 const WORKING_BUILTIN_MS = 20000;
+const WORKING_BUILTIN_BUDGET_MS = 45000;
 const needsWorking = (c) => cardIssues(c).some((i) => i.code === 'steps' || (i.code === 'math' && i.fix === 'steps'));
 
-export async function addWorking(cards, { provider, builtin = false, system, schema, signal, doc = false } = {}) {
-  const todo = cards.filter(needsWorking).slice(0, WORKING_MAX);
+export async function addWorking(cards, { provider, builtin = false, system, schema, signal, doc = false, budgetMs } = {}) {
+  const todo = cards.filter(needsWorking).slice(0, builtin ? WORKING_BUILTIN_MAX : WORKING_MAX);
   if (!todo.length || !provider || signal?.aborted) return cards;
+  const budget = budgetMs ?? (builtin ? WORKING_BUILTIN_BUDGET_MS : 0);
+  const deadline = budget ? Date.now() + budget : Infinity;
   const word = wordFor(doc);
   const done = new Map();
   const one = async (c) => {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
     const ac = new AbortController();
     const stop = () => ac.abort();
     signal?.addEventListener?.('abort', stop);
-    const timer = builtin ? setTimeout(stop, WORKING_BUILTIN_MS) : null;
+    const ms = Math.min(builtin ? WORKING_BUILTIN_MS : Infinity, left);
+    const timer = Number.isFinite(ms) ? setTimeout(stop, ms) : null;
     try {
       const raw = await provider.generate({ system, user: word(rewritePrompt({ ...c, tLabel: doc ? String(c.page ?? '') : c.t != null ? fmtTime(c.t) : '' }, 'steps')), schema, signal: ac.signal });
       const r = parseCardsJson(raw).map((x) => normalizeCard(x, null, { doc })).filter(Boolean)[0];
@@ -464,7 +474,7 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
   const lanes = builtin ? 1 : 3;
   const queue = [...todo];
   await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
-    while (queue.length && !signal?.aborted) await one(queue.shift());
+    while (queue.length && !signal?.aborted && Date.now() < deadline) await one(queue.shift());
   }));
   if (signal?.aborted) throw abortError();
   return cards.map((c) => done.get(c) || c);

@@ -410,3 +410,40 @@ test('notes turned off: a calculated answer still gets its working (the prompt a
     assert.ok(!cardIssues(out[0]).some((i) => i.code === 'steps'));
   } finally { m.restore(); }
 });
+
+test('working added afterwards: Chrome built-in AI has a per-section budget; services do not', async () => {
+  const { addWorking } = await import('../extension/lib/generate.js');
+  const { missingWorking } = await import('../extension/lib/quality.js');
+  const cards = Array.from({ length: 10 }, (_, i) => {
+    const d = 100 + i * 20;
+    return { id: `c${i}`, type: 'basic', front: `A car drives ${d} km in 2 hours. What is its average speed?`, back: `${d / 2} km/h`, hint: '', extra: '', t: i * 10, tags: [] };
+  });
+  assert.ok(cards.every((c) => missingWorking(c)), 'every card is missing its working');
+  const answering = () => {
+    const p = { calls: 0, generate: async ({ user }) => {
+      p.calls++;
+      const d = Number(/drives (\d+) km/.exec(user)[1]);
+      return JSON.stringify({ cards: [{ type: 'basic', front: 'x', back: `${d / 2} km/h`, hint: '', extra: `<ol><li>\\( v = \\frac{${d}}{2} \\)</li><li>\\( v = ${d / 2}\\ \\text{km/h} \\)</li></ol>`, t: '', tags: [] }] });
+    } };
+    return p;
+  };
+  // Built-in: a few cards only (one at a time on a slow model); the rest keep their button.
+  const nano = answering();
+  const a = await addWorking(cards, { provider: nano, builtin: true, system: 'S' });
+  assert.equal(nano.calls, 4);
+  assert.equal(a.filter((c) => /<ol>/.test(c.extra)).length, 4);
+  // Services: every card (up to 16).
+  const cloud = answering();
+  const b = await addWorking(cards, { provider: cloud, system: 'S' });
+  assert.equal(cloud.calls, 10);
+  assert.ok(b.every((c) => /<ol>/.test(c.extra)));
+  // A model that never answers: the whole pass ends when the section's budget runs out,
+  // not after 20 s per card.
+  let calls = 0;
+  const stuck = { generate: ({ signal }) => { calls++; return new Promise((_, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))); } };
+  const t0 = Date.now();
+  const c = await addWorking(cards, { provider: stuck, builtin: true, system: 'S', budgetMs: 80 });
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+  assert.equal(calls, 1, 'no new call starts once the budget is spent');
+  assert.deepEqual(c, cards);
+});
