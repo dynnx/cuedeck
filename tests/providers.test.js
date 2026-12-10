@@ -83,6 +83,61 @@ test('Anthropic: forced tool call returns parsed input; browser header present',
   } finally { m.restore(); }
 });
 
+test('pictures go to each API in the form it takes', async () => {
+  const { OpenAIProvider } = await import('../extension/lib/providers.js');
+  const page = 'data:image/jpeg;base64,/9j/AAAA';
+  let n = 0;
+  const m = mockFetch((url, c) => {
+    if (/googleapis/.test(url)) {
+      // The first Gemini call is refused for its output size: the retry must still carry the page.
+      if (n++ === 0) return jsonRes({ error: { message: 'maxOutputTokens is too large' } }, 400);
+      return jsonRes({ candidates: [{ content: { parts: [{ text: '{"text":"x","figures":[]}' }] }, finishReason: 'STOP' }] });
+    }
+    if (/anthropic/.test(url)) return jsonRes({ content: [{ type: 'text', text: '{}' }] });
+    return jsonRes({ choices: [{ message: { content: '{}' } }] });
+  });
+  try {
+    await new GeminiProvider({ apiKey: 'k' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    for (const call of m.calls) {
+      assert.deepEqual(call.body.contents[0].parts, [{ inlineData: { mimeType: 'image/jpeg', data: '/9j/AAAA' } }, { text: 'Read this page.' }]);
+    }
+    assert.equal(m.calls.length, 2);
+    await new AnthropicProvider({ apiKey: 'k' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    assert.deepEqual(m.calls.at(-1).body.messages[0].content, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/AAAA' } },
+      { type: 'text', text: 'Read this page.' },
+    ]);
+    // OpenAI, and Ollama / LM Studio through the same API: image_url parts with the data URL.
+    await new OpenAIProvider({ preset: 'ollama', model: 'llava' }).generate({ system: 'S', user: 'Read this page.', images: [page] });
+    assert.match(m.calls.at(-1).url, /^http:\/\/localhost:11434\/v1\/chat\/completions$/);
+    assert.deepEqual(m.calls.at(-1).body.messages.at(-1).content, [
+      { type: 'text', text: 'Read this page.' },
+      { type: 'image_url', image_url: { url: page } },
+    ]);
+  } finally { m.restore(); }
+});
+
+test('Chrome built-in: a page picture goes in as an image Blob, in a session made for images', async () => {
+  let made = null, asked = null, destroyed = 0;
+  globalThis.LanguageModel = {
+    availability: async () => 'available',
+    create: async (opts) => { made = opts; return { prompt: async (msgs, o) => { asked = { msgs, o }; return '{"text":"x","figures":[]}'; }, destroy() { destroyed++; } }; },
+  };
+  try {
+    const out = await new BuiltinProvider(mergeSettings(structuredClone(DEFAULTS), {})).generate({ system: 'S', user: 'Read this page.', schema: { type: 'object' }, images: ['data:image/png;base64,iVBORw0KGgo='] });
+    assert.equal(out, '{"text":"x","figures":[]}');
+    assert.ok(made.expectedInputs.some((i) => i.type === 'image'));
+    const [msg] = asked.msgs;
+    assert.equal(msg.role, 'user');
+    assert.deepEqual(msg.content[0], { type: 'text', value: 'Read this page.' });
+    assert.equal(msg.content[1].type, 'image');
+    assert.ok(msg.content[1].value instanceof Blob);
+    assert.equal(msg.content[1].value.type, 'image/png');
+    assert.deepEqual(asked.o.responseConstraint, { type: 'object' });
+    assert.equal(destroyed, 1, 'the picture session is not kept');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
 test('Chrome built-in: session per chunk, responseConstraint, too-long sections get split', async () => {
   const prompts = [];
   let created = 0;
