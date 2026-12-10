@@ -126,6 +126,85 @@ final class QuizExportTests: XCTestCase {
         let deck = Deck(json: entry)!
         XCTAssertEqual(deck.cards[0].wrong, ["B", "C"])
     }
+
+    /// RFC 4180 rows (quoted cells, "" for a quote, CRLF or LF between rows), as tests/exports-edge.test.js.
+    func parseCSV(_ text: String) -> [[String]] {
+        var rows: [[String]] = [], row: [String] = [], cell = "", quoted = false
+        let c = Array(text.unicodeScalars)
+        var i = 0
+        while i < c.count {
+            let ch = c[i]
+            if quoted {
+                if ch == "\"" && i + 1 < c.count && c[i + 1] == "\"" { cell.unicodeScalars.append("\""); i += 1 }
+                else if ch == "\"" { quoted = false } else { cell.unicodeScalars.append(ch) }
+            } else if ch == "\"" { quoted = true }
+            else if ch == "," { row.append(cell); cell = "" }
+            else if ch == "\r" {}
+            else if ch == "\n" { row.append(cell); rows.append(row); row = []; cell = "" }
+            else { cell.unicodeScalars.append(ch) }
+            i += 1
+        }
+        if !cell.isEmpty || !row.isEmpty { row.append(cell); rows.append(row) }
+        return rows
+    }
+
+    func testCSVFormulasKeptAsTextNumbersStayNumbers() {
+        let items = [
+            QuizItem(id: "1", question: #"=HYPERLINK("http://evil.example","click")"#, correct: "@SUM(A1:A9)",
+                     wrong: ["+cmd|' /C calc'!A0", "-2+3", "=1+1"], kind: .term),
+            QuizItem(id: "2", question: "What is 5 − 8?", correct: "-3", wrong: ["3", "+3", "-13"], kind: .number),
+            QuizItem(id: "3", question: "Slope of y = −2x?", correct: "−2", wrong: ["2", "-0.5"], kind: .number),
+            QuizItem(id: "4", question: "Big number?", correct: "1,200", wrong: ["+12.5%", "-1,000.25"], kind: .number),
+        ]
+        for text in [QuizExport.gimkit(items), QuizExport.blooket(items), QuizExport.csv(items)] {
+            for c in parseCSV(text).dropFirst(2).flatMap({ $0 }) where !c.isEmpty {
+                let formula = c.range(of: #"^[=+\-@]"#, options: .regularExpression) != nil
+                let number = c.range(of: #"^[+-]?[0-9][0-9,]*(\.[0-9]+)?%?$"#, options: .regularExpression) != nil
+                XCTAssertTrue(!formula || number, "runs as a formula: \(c)")
+            }
+        }
+        let g = parseCSV(QuizExport.gimkit(items))
+        XCTAssertEqual(g[2], [#"'=HYPERLINK("http://evil.example","click")"#, "'@SUM(A1:A9)", "'+cmd|' /C calc'!A0", "'-2+3", "'=1+1"])
+        XCTAssertEqual(g[3], ["What is 5 − 8?", "-3", "3", "+3", "-13"], "plain numbers are left alone")
+        XCTAssertEqual(Array(g[4].prefix(2)), ["Slope of y = −2x?", "−2"], "a Unicode minus is not a formula")
+        XCTAssertEqual(g[5], ["Big number?", "1,200", "+12.5%", "-1,000.25", ""])
+        XCTAssertEqual(QuizExport.csvCell("-3\n"), "\"'-3\n\"", "a number with a line break after it is not a plain number")
+        XCTAssertEqual(QuizExport.csvCell("\tx"), "'\tx", "as exporters.js: the quote mark comes first, so no quotes are needed")
+    }
+
+    func testCSVCarriageReturnsStayInTheirCell() {
+        let it = QuizItem(id: "1", question: "Line\r\nbreak\rhere", correct: "a\rb", wrong: [" padded ", "line\r\nbreak"], kind: .term)
+        let g = parseCSV(QuizExport.gimkit([it]))
+        XCTAssertEqual(g.count, 3)
+        XCTAssertEqual(g[2], ["Line break here", "a b", "padded", "line break", ""])
+        XCTAssertEqual(QuizExport.quizlet([it]), "Line break here\ta b\n")
+    }
+
+    func testNoMoreThanFourAnswers() {
+        let many = QuizItem(id: "1", question: "Which is a noble gas?", correct: "Neon",
+                            wrong: ["Oxygen", "Nitrogen", "Carbon", "Iron", "Gold"], kind: .term)
+        let (options, correct) = QuizItems.arrange(many)
+        XCTAssertLessThanOrEqual(options.count, 4)
+        XCTAssertEqual(options[correct], "Neon")
+        let k = QuizExport.kahootRows([many])[9]!
+        XCTAssertFalse(k.contains { $0.col > "H" })
+        guard let h = k.first(where: { $0.col == "H" }), case .number(let n) = h.value else { return XCTFail("no correct answer cell") }
+        XCTAssertTrue((1...4).contains(n))
+        let answer = k.first { $0.col == String(Array("CDEF")[n - 1]) }
+        if case .text(let t)? = answer?.value { XCTAssertEqual(t, "Neon") } else { XCTFail("correct answer not in C–F") }
+        let b = parseCSV(QuizExport.blooket([many]))[2]
+        XCTAssertEqual(b[2 + Int(b[7])! - 1], "Neon")
+        XCTAssertEqual(b[6], "20", "the time limit stays in its column")
+    }
+
+    func testAnkiUnitSeparatorDoesNotShiftFields() {
+        let lines = QuizExport.anki([card("1", "Front\u{1f}with separator", "Back ∑ 🧪", type: .basic)], deckName: "D")
+            .components(separatedBy: "\n")
+        XCTAssertEqual(lines[5], "Basic\tCueDeck::D\t\tFront with separator\tBack ∑ 🧪")
+        XCTAssertFalse(lines.joined().unicodeScalars.contains("\u{1f}"))
+        let cr = QuizExport.anki([card("2", "Line 1\rLine 2", "A")], deckName: "D").components(separatedBy: "\n")
+        XCTAssertEqual(cr[5], "Basic\tCueDeck::D\t\t\"Line 1\rLine 2\"\tA", "a carriage return is quoted, as exporters.js does")
+    }
 }
 
 final class AssignmentTextTests: XCTestCase {

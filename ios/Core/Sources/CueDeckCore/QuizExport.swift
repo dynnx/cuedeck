@@ -385,8 +385,10 @@ public enum QuizItems {
 
     /// The 2–4 options in a stable order, with the correct one's index (0-based).
     public static func arrange(_ item: QuizItem) -> (options: [String], correct: Int) {
-        let pos = Int(hash(item.question + "|" + item.correct) % UInt64(item.wrong.count + 1))
-        var options = item.wrong
+        // The games take 4 answers: more wrong ones would push the correct answer out of the sheet.
+        let wrong = Array(item.wrong.prefix(3))
+        let pos = Int(hash(item.question + "|" + item.correct) % UInt64(wrong.count + 1))
+        var options = wrong
         options.insert(item.correct, at: pos)
         return (options, pos)
     }
@@ -503,7 +505,18 @@ public enum QuizExport {
             .replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
 
-    static func csvCell(_ s: String) -> String {
+    // A cell starting with = + - or @ runs as a formula when the file is opened in Excel, Numbers or
+    // Google Sheets, and card text comes from videos, scans and AI (a HYPERLINK or DDE call would run
+    // too). A leading ' keeps it text; spreadsheets don't show it. Plain numbers ("-3", "+2.5") stay
+    // as they are. Same rule as csvCell in exporters.js.
+    static let formulaStart = #"^[=+\-@\t\r]"#
+    static let plainNumber = #"^[+-]?[0-9][0-9,]*(\.[0-9]+)?%?\z"#
+
+    static func csvCell(_ raw: String) -> String {
+        var s = raw
+        if s.range(of: formulaStart, options: .regularExpression) != nil && s.range(of: plainNumber, options: .regularExpression) == nil {
+            s = "'" + s
+        }
         let needs = s.unicodeScalars.contains { $0 == "\"" || $0 == "," || $0 == "\r" || $0 == "\n" }
             || s.first?.isWhitespace == true || s.last?.isWhitespace == true
         return needs ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
@@ -593,8 +606,11 @@ public enum QuizExport {
     /// them): File → Import picks the note type, deck and tags columns from the header. Card HTML
     /// and \( \) math stay as they are; Anki shows both.
     public static func anki(_ cards: [Card], deckName: String) -> String {
-        func cell(_ s: String) -> String {
-            s.unicodeScalars.contains { $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\"" }
+        func cell(_ raw: String) -> String {
+            // \u{1f} separates the fields in Anki's database: one inside a field would shift every
+            // field after it (as apkg.js).
+            let s = raw.replacingOccurrences(of: "\u{1f}", with: " ")
+            return s.unicodeScalars.contains { $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\"" }
                 ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
         }
         let deck = "CueDeck::" + deckName.replacingOccurrences(of: "::", with: " ").trimmingCharacters(in: .whitespaces)
