@@ -15,6 +15,9 @@ struct SourceDocument: Sendable {
     var pages: [PageText]
     /// The PDF on disk, for reading scanned pages (nil for camera scans, which are read at once).
     var fileURL: URL?
+    /// Diagrams, graphs and pictures found on photographed or scanned pages, numbered through
+    /// the document; the page text has a "[Figure n: …]" marker where each one is.
+    var figures: [PageFigure] = []
 
     var pageCount: Int { pages.count }
 }
@@ -73,7 +76,11 @@ enum PDFReader {
             let box = page.bounds(for: .mediaBox)
             let scale = 2000 / max(box.width, box.height, 1)
             let image = page.thumbnail(of: CGSize(width: box.width * scale, height: box.height * scale), for: .mediaBox)
-            if let cg = image.cgImage { out.pages[n - 1].text = try await OCR.text(cg) }
+            if let cg = image.cgImage {
+                let read = try await PageScan.read(cg, page: n, firstFigure: out.figures.count + 1)
+                out.pages[n - 1].text = read.text
+                out.figures += read.figures
+            }
         }
         return out
     }
@@ -96,14 +103,109 @@ extension UIImage {
 enum OCR {
     /// Vision's accurate text recognition, lines top to bottom.
     static func text(_ image: CGImage) async throws -> String {
+        try await lines(image).map(\.text).joined(separator: "\n")
+    }
+
+    /// The lines Vision reads, in its reading order, each with its box (0–1, top left origin).
+    static func lines(_ image: CGImage) async throws -> [TextLine] {
         try await Task.detached(priority: .userInitiated) {
             let req = VNRecognizeTextRequest()
             req.recognitionLevel = .accurate
             req.usesLanguageCorrection = true
             try VNImageRequestHandler(cgImage: image).perform([req])
-            return (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            return (req.results ?? []).compactMap { o in
+                guard let s = o.topCandidates(1).first?.string else { return nil }
+                let b = o.boundingBox // bottom left origin
+                return TextLine(box: Box(x: b.minX, y: 1 - b.maxY, w: b.width, h: b.height), text: s)
+            }
         }.value
     }
+}
+
+/// A figure cut out of a page, ready to put on a card.
+struct PageFigure: Identifiable, Hashable, Sendable {
+    /// Its number in the document: the n of "[Figure n]".
+    var number: Int
+    var page: Int
+    var labels: [String]
+    /// A JPEG data URL, small enough to sync (docs/SYNC.md: up to 150 000 characters).
+    var dataURL: String
+    var id: Int { number }
+}
+
+/// A photographed or scanned page: its text, and the figures on it.
+enum PageScan {
+    static func read(_ image: CGImage, page: Int, firstFigure: Int) async throws -> (text: String, figures: [PageFigure]) {
+        let lines = try await OCR.lines(image)
+        let found = await Task.detached(priority: .userInitiated) { FigureCrop.find(image, lines: lines) }.value
+        let numbers = found.indices.map { firstFigure + $0 }
+        let text = Figures.pageText(lines: lines, figures: found.map(\.0), numbers: numbers)
+        let figures = zip(found, numbers).map { f, n in PageFigure(number: n, page: page, labels: f.0.labels, dataURL: f.1) }
+        return (text, figures)
+    }
+}
+
+enum FigureCrop {
+    /// Largest side of a figure on a card, in pixels, and the most characters its data URL may take.
+    static let maxSide: CGFloat = 1000
+    static let maxChars = 110_000
+
+    /// The figures on a page, each with its picture as a data URL.
+    static func find(_ image: CGImage, lines: [TextLine]) -> [(FoundFigure, String)] {
+        let scale = min(1, 300 / CGFloat(max(image.width, image.height)))
+        let w = max(1, Int(CGFloat(image.width) * scale)), h = max(1, Int(CGFloat(image.height) * scale))
+        var rgba = [UInt8](repeating: 255, count: w * h * 4)
+        let drawn = rgba.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return [] }
+        var gray = [UInt8](repeating: 0, count: w * h), chroma = [UInt8](repeating: 0, count: w * h)
+        for i in 0..<(w * h) {
+            let r = Int(rgba[i * 4]), g = Int(rgba[i * 4 + 1]), b = Int(rgba[i * 4 + 2])
+            gray[i] = UInt8((r * 299 + g * 587 + b * 114) / 1000)
+            chroma[i] = UInt8(max(r, g, b) - min(r, g, b))
+        }
+        // The bitmap's rows start at the top, like the boxes.
+        return Figures.find(width: w, height: h, gray: gray, chroma: chroma, text: lines).compactMap { f in
+            crop(image, f.box).map { (f, $0) }
+        }
+    }
+
+    /// The box (with a little margin) cut from the full picture, as a JPEG data URL.
+    static func crop(_ image: CGImage, _ box: Box) -> String? {
+        let b = box.grownForCrop.clamped
+        let W = CGFloat(image.width), H = CGFloat(image.height)
+        let rect = CGRect(x: b.x * W, y: b.y * H, width: b.w * W, height: b.h * H).integral
+        guard rect.width >= 16, rect.height >= 16, let cut = image.cropping(to: rect) else { return nil }
+        var side = min(maxSide, max(rect.width, rect.height))
+        while side >= 240 {
+            let s = side / max(rect.width, rect.height)
+            let size = CGSize(width: (rect.width * s).rounded(), height: (rect.height * s).rounded())
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let small = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+                UIImage(cgImage: cut).draw(in: CGRect(origin: .zero, size: size))
+            }
+            for q in [0.75, 0.6, 0.45] as [CGFloat] {
+                if let data = small.jpegData(compressionQuality: q) {
+                    let url = "data:image/jpeg;base64," + data.base64EncodedString()
+                    if url.count <= maxChars { return url }
+                }
+            }
+            side *= 0.75
+        }
+        return nil
+    }
+}
+
+private extension Box {
+    var grownForCrop: Box { Box(x: x - 0.015, y: y - 0.015, w: w + 0.03, h: h + 0.03) }
 }
 
 /// VisionKit's document camera; returns the scanned page images.

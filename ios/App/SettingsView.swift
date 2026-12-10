@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmDisconnect = false
     @State private var signingIn = false
     @State private var showTokenField = false
+    @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
 
     /// "Sign in with GitHub" needs the OAuth app's client id (App/Config.swift).
     static var canSignIn: Bool { !Config.githubClientID.isEmpty }
@@ -64,6 +65,18 @@ struct SettingsView: View {
                     Text("Scheduling")
                 } footer: {
                     Text("How likely you are to remember a card when it comes back. Higher means more reviews. CueDeck schedules with FSRS, the same method as Anki.")
+                }
+
+                Section {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(Appearance.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Light or dark for CueDeck only, or the same as the rest of your iPhone.")
                 }
 
                 Section {

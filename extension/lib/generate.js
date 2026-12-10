@@ -2,9 +2,10 @@
 // provider allows) → parse → clean → dedupe. No length limit: a 6-hour lecture just
 // becomes more chunks.
 import { paragraphs, sliceSegments, toPromptText, hasTiming, contextAround, isPaged } from './transcript.js';
+import { attachFigure, stripMarkers } from './figures.js';
 import { systemPrompt, userPrompt, cardsSchema, wantsVisuals, rewritePrompt, selectionPrompt, repairPrompt, resolveMode, MODES } from './prompts.js';
 import { normalizeVisual } from './visuals.js';
-import { makeProvider, providerLimits, parseCardsJson, ProviderError } from './providers.js';
+import { makeProvider, providerLimits, parseCardsJson, ProviderError, BuiltinProvider } from './providers.js';
 import { heuristicCards, statementToCloze } from './heuristic.js';
 import { cardIssues, isStatement, mathProblem } from './quality.js';
 
@@ -407,12 +408,64 @@ function addToPool(card, pool, pending) {
 }
 
 // ---------- repair pass ----------
-const REPAIR_CODES = new Set(['statement', 'video', 'yesno', 'long', 'math']);
+const REPAIR_CODES = new Set(['statement', 'video', 'yesno', 'long', 'math', 'steps']);
 const REPAIR_MAX = 8;
 const BUILTIN_REPAIR_MS = 25000;
 
-function issuesToRepair(c) {
-  return cardIssues(c).filter((i) => REPAIR_CODES.has(i.code));
+// steps: also add missing working to calculated answers (off when notes are turned off).
+function issuesToRepair(c, steps = true) {
+  return cardIssues(c).filter((i) => REPAIR_CODES.has(i.code) && (steps || i.code !== 'steps'));
+}
+
+// ---------- the working for calculated answers ----------
+// A calculated answer always shows how it was worked out (prompts.js rule 13). Cards still
+// without it after the section's repair get the same rewrite as their "Show the working"
+// button, automatically. Only the working is taken (and a corrected answer that the new working
+// ends in); a reply whose working doesn't check out leaves the card as it was, flagged.
+const WORKING_MAX = 16;
+const WORKING_BUILTIN_MS = 20000;
+const needsWorking = (c) => cardIssues(c).some((i) => i.code === 'steps' || (i.code === 'math' && i.fix === 'steps'));
+
+export async function addWorking(cards, { provider, builtin = false, system, schema, signal, doc = false } = {}) {
+  const todo = cards.filter(needsWorking).slice(0, WORKING_MAX);
+  if (!todo.length || !provider || signal?.aborted) return cards;
+  const word = wordFor(doc);
+  const done = new Map();
+  const one = async (c) => {
+    const ac = new AbortController();
+    const stop = () => ac.abort();
+    signal?.addEventListener?.('abort', stop);
+    const timer = builtin ? setTimeout(stop, WORKING_BUILTIN_MS) : null;
+    try {
+      const raw = await provider.generate({ system, user: word(rewritePrompt({ ...c, tLabel: doc ? String(c.page ?? '') : c.t != null ? fmtTime(c.t) : '' }, 'steps')), schema, signal: ac.signal });
+      const r = parseCardsJson(raw).map((x) => normalizeCard(x, null, { doc })).filter(Boolean)[0];
+      if (!r?.extra) return;
+      const next = { ...c, extra: r.extra };
+      // The model worked it out to a different answer: take that answer only if its working ends there.
+      if (r.back && c.type !== 'cloze' && normalizeForCompare(r.back) !== normalizeForCompare(c.back)) next.back = r.back;
+      if (needsWorking(next) || cardIssues(next).some((i) => i.code === 'math')) {
+        if (next.back === c.back) return;
+        const kept = { ...c, extra: r.extra }; // the new answer didn't check out: try the working with the old one
+        if (needsWorking(kept) || cardIssues(kept).some((i) => i.code === 'math')) return;
+        done.set(c, kept);
+        return;
+      }
+      done.set(c, next);
+    } catch (e) {
+      if (signal?.aborted) throw abortError();
+    } finally {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener?.('abort', stop);
+    }
+  };
+  // The small on-device model one at a time; services three at a time.
+  const lanes = builtin ? 1 : 3;
+  const queue = [...todo];
+  await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
+    while (queue.length && !signal?.aborted) await one(queue.shift());
+  }));
+  if (signal?.aborted) throw abortError();
+  return cards.map((c) => done.get(c) || c);
 }
 
 // The local fallback: statements become clozes where that is safe; anything else stays as it is
@@ -426,11 +479,11 @@ function localFix(c) {
 // One call that fixes a section's flagged cards (statements, video references, yes/no, long
 // answers, math that fails a numeric check). With Chrome's built-in model the call has a time
 // limit, cards with wrong math are dropped, and statements fall back to local clozes.
-export async function repairCards(cards, { provider, builtin = false, system, schema, signal, chunk, forceType, visuals, timeoutMs, doc = false } = {}) {
+export async function repairCards(cards, { provider, builtin = false, system, schema, signal, chunk, forceType, visuals, timeoutMs, doc = false, steps = true } = {}) {
   const items = [];
   const out = [];
   for (const c of cards) {
-    const issues = issuesToRepair(c);
+    const issues = issuesToRepair(c, steps);
     if (builtin && issues.some((i) => i.code === 'math')) continue; // no wrong math from the small model
     if (issues.length && items.length < REPAIR_MAX) {
       items.push({ card: c, problems: issues.map((i) => i.text), at: out.length });
@@ -458,6 +511,7 @@ export async function repairCards(cards, { provider, builtin = false, system, sc
     const k = { ...c, t: orig.t, context: orig.context };
     if (orig.page != null) k.page = orig.page; else delete k.page;
     if (!k.visual && orig.visual) k.visual = orig.visual;
+    if (!k.image && orig.image) { k.image = orig.image; if (orig.imageSide) k.imageSide = orig.imageSide; }
     if (!k.hint && orig.hint && !hintRevealsAnswer(orig.hint, cardAnswers(k.type, k.front, k.back))) k.hint = orig.hint;
     return k;
   };
@@ -519,14 +573,46 @@ export function runMode(gen, { meta, segs } = {}) {
   return resolveMode(gen?.mode, { title: meta?.title, channel: meta?.channel, lang: meta?.lang, text, cardLanguage: gen?.language });
 }
 
-export async function generateCards({ segs, meta, settings, range, existing = [], signal, onProgress, onCards, onStatus, onMode }) {
+/**
+ * What a card run sends the model before any text: the instructions (system), the format
+ * (schema), and what they depend on. generateCards and warmUpCards share it, so a warm-up
+ * loads exactly the session the run will use.
+ */
+export function cardRun(settings, { segs, meta, range, figures = [] }) {
   const sliced = sliceSegments(segs, range?.from, range?.to);
-  if (!sliced.length) throw new ProviderError('No transcript in that range.', { hint: 'Pick a different time range.' });
   const mode = runMode(settings.gen, { meta, segs: sliced });
   const gen = { ...settings.gen, mode };
   // A PDF: segments hold pages (lib/pdf.js), cards carry `page`, the prompts say "document".
   const doc = isDoc(meta, sliced);
   const word = wordFor(doc);
+  // Pictures from the document: only those on the pages in range.
+  const pages = new Set(sliced.map((s) => s.page).filter((p) => p != null));
+  const pics = (figures || []).filter((f) => f?.image && (!pages.size || pages.has(f.page)));
+  const visuals = wantsVisuals(settings);
+  const system = word(systemPrompt({ ...gen, visuals: visuals ? gen.visuals || 'auto' : 'off', figures: pics.length > 0 }));
+  const schema = cardsSchema({ visuals, figures: pics.length > 0 });
+  return { sliced, mode, gen, doc, word, pics, visuals, system, schema };
+}
+
+/**
+ * With Chrome's built-in AI: loads the model with this source's instructions while the person
+ * is still choosing, so Make cards starts at once. Does nothing for other providers or when the
+ * model isn't on the computer. Resolves to 'ready', 'skipped' or 'failed'.
+ */
+export async function warmUpCards(settings, source) {
+  if (settings?.provider !== 'builtin' || !source?.segs?.length) return 'skipped';
+  try {
+    const { system, sliced } = cardRun(settings, source);
+    if (!sliced.length) return 'skipped';
+    return await new BuiltinProvider(settings).warmUp(system);
+  } catch { return 'failed'; }
+}
+
+export async function generateCards({ segs, meta, settings, range, existing = [], signal, onProgress, onCards, onStatus, onMode, figures = [] }) {
+  const run = cardRun(settings, { segs, meta, range, figures });
+  let { sliced } = run;
+  if (!sliced.length) throw new ProviderError('No transcript in that range.', { hint: 'Pick a different time range.' });
+  const { mode, gen, doc, word, pics, visuals, system, schema } = run;
   onMode?.({ mode, label: MODES[mode]?.label || mode, auto: settings.gen.mode === 'auto' });
   const pool = existing.map((c) => ({ ...c }));
   const results = [];
@@ -534,6 +620,7 @@ export async function generateCards({ segs, meta, settings, range, existing = []
 
   // No-AI path.
   if (settings.provider === 'offline') {
+    sliced = sliced.map((s) => ({ ...s, text: stripMarkers(s.text) })).filter((s) => s.text);
     const perMin = DENSITY[gen.density]?.perMin ?? 0.8;
     // A document has no minutes: its words count at the pace of speech (about 200 a minute).
     const docCount = doc ? Math.max(3, Math.round(minutesOf({ segs: sliced }) * perMin)) : null;
@@ -542,7 +629,7 @@ export async function generateCards({ segs, meta, settings, range, existing = []
     for (const r of raw) {
       // The No-AI cards label their place with the segment start, which is the page for a document.
       const c = doc ? normalizeCard({ ...r, t: r.t ? parseTime(r.t) : null }, { segs: sliced, start: null }, { doc: true }) : normalizeCard(r, null);
-      if (c) addToPool(c, pool, pending);
+      if (c) addToPool(attachFigure(c, 0, pics), pool, pending);
     }
     results.push(...pending);
     onCards?.(results.map(stripInternal));
@@ -586,9 +673,6 @@ export async function generateCards({ segs, meta, settings, range, existing = []
   }
 
   const provider = makeProvider(settings, { onStatus });
-  const visuals = wantsVisuals(settings);
-  const system = word(systemPrompt({ ...gen, visuals: visuals ? gen.visuals || 'auto' : 'off' }));
-  const schema = cardsSchema({ visuals });
   const queue = chunks.map((c, i) => ({ ...c, index: i }));
   let total = queue.length;
   let done = 0;
@@ -633,10 +717,12 @@ export async function generateCards({ segs, meta, settings, range, existing = []
       raw = await provider.generate({ system, user: user + '\n\nReply with valid JSON only, in the exact format {"cards":[...]}.', schema, signal });
       cards = parseCardsJson(raw);
     }
-    let made = cards.map((r) => normalizeCard(r, chunk, { forceType: gen.cardType, visuals, doc })).filter(Boolean);
+    let made = cards.map((r) => { const c = normalizeCard(r, chunk, { forceType: gen.cardType, visuals, doc }); return c && attachFigure(c, r.figure, pics); }).filter(Boolean);
     // Cards that state instead of ask, refer to the video, ask yes/no, run long or get the math
     // wrong go back for one repair call (skipped once the run is cancelled).
     if (!signal?.aborted) made = await repairCards(made, { provider, builtin, system, schema, signal, chunk, forceType: gen.cardType, visuals, doc });
+    // Calculated answers the repair left without their working get it now, one card at a time.
+    if (!signal?.aborted) made = await addWorking(made, { provider, builtin, system, schema, signal, doc });
     // Dedupe against the whole run (earlier sections, sections running in parallel that
     // finished first, and the deck's existing cards).
     const fresh = [];

@@ -5,6 +5,7 @@ import CueDeckCore
 struct CueDeckApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
+    @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,8 @@ struct CueDeckApp: App {
                 .onOpenURL { url in
                     if url.isFileURL && url.pathExtension.lowercased() == "pdf" { model.openedPDF = url }
                 }
+                .onAppear { Appearance.apply(appearance) }
+                .onChange(of: appearance) { _, a in Appearance.apply(a) }
                 .task { await model.sync() }
                 .task { await SelfTest.runIfAsked() }
                 .task { await SelfTest.assignmentIfAsked(model) }
@@ -28,8 +31,40 @@ struct CueDeckApp: App {
                 }
         }
         .onChange(of: phase) { _, p in
-            if p == .active { model.tick += 1; Task { await model.sync() } }
+            if p == .active { model.tick += 1; Appearance.apply(appearance); Task { await model.sync() } }
             if p == .background { Task { await model.syncIfDirty() } }
+        }
+    }
+}
+
+/// Light, dark or the iPhone's own setting (Settings → Appearance). Set on the windows rather
+/// than with .preferredColorScheme, which doesn't go back to the system setting once changed;
+/// sheets and the card pages (WKWebView, prefers-color-scheme) follow the window.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "appearance"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "Match iPhone"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+    var style: UIUserInterfaceStyle {
+        switch self {
+        case .system: .unspecified
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    @MainActor static func apply(_ raw: String) {
+        let style = (Appearance(rawValue: raw) ?? .system).style
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows where window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
         }
     }
 }

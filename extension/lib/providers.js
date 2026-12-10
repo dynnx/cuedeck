@@ -109,6 +109,16 @@ function httpError(status, msg, label, url) {
   return new ProviderError(`${label}: ${msg}`, { status, hint, tooLong });
 }
 
+// ---------- images ----------
+// generate({ images }) takes data URLs ("data:image/jpeg;base64,…"): pages to read, for example.
+export function splitDataUrl(url) {
+  const m = /^data:([\w.+/-]+);base64,(.*)$/s.exec(String(url || ''));
+  return m ? { mime: m[1], data: m[2] } : null;
+}
+
+/** Whether a provider can be shown pictures (every one but the rule-based "No AI"). */
+export const canSeeImages = (settings) => (settings?.provider || 'offline') !== 'offline';
+
 // ---------- Chrome built-in (Gemini Nano via the Prompt API) ----------
 const NANO_LANGS = ['en', 'es', 'ja', 'de', 'fr'];
 
@@ -133,41 +143,130 @@ export class BuiltinProvider {
       try { return await LM.availability(); } catch { return 'unavailable'; }
     }
   }
+  // The options Chrome is asked for: the same in availability() and create(), so the answer
+  // ("available" or "downloadable") is about the model create() will load.
+  modelOptions() {
+    const l = NANO_LANGS.includes(this.outLang) ? this.outLang : 'en';
+    return { expectedInputs: [{ type: 'text', languages: ['en', l] }], expectedOutputs: [{ type: 'text', languages: [l] }] };
+  }
+  /**
+   * A new on-device session. Chrome fires "downloadprogress" (0 → 100%) even while it only
+   * loads a model that is already on the computer, so the download message is shown only
+   * when availability() says the model isn't there yet, or (when it can't say) when the
+   * progress is really partway.
+   */
   async session(system, signal) {
     const LM = BuiltinProvider.api();
     if (!LM) throw new ProviderError('Chrome built-in AI is not available in this browser.', {
       hint: 'Update Chrome (138+) on a supported computer, or choose Gemini (free key) in Settings.',
     });
-    const l = NANO_LANGS.includes(this.outLang) ? this.outLang : 'en';
-    const opts = {
-      initialPrompts: [{ role: 'system', content: system }],
-      expectedInputs: [{ type: 'text', languages: ['en', l] }],
-      expectedOutputs: [{ type: 'text', languages: [l] }],
-      monitor: (m) => m.addEventListener('downloadprogress', (e) => {
-        const pct = Math.round((e.loaded ?? 0) * 100);
-        this.onStatus?.(`Downloading Chrome's on-device model… ${pct}% (one time)`);
-      }),
-      signal,
-    };
+    const model = this.modelOptions();
+    let state = '';
+    try { state = await LM.availability(model); } catch { state = ''; }
+    const downloading = state === 'downloadable' || state === 'downloading';
+    this.onStatus?.(downloading ? "Downloading Chrome's on-device model… (one time)" : "Starting Chrome's on-device AI…");
+    const monitor = state === 'available' ? undefined : (m) => m.addEventListener('downloadprogress', (e) => {
+      const loaded = e.loaded ?? 0;
+      if (!downloading && !(loaded > 0 && loaded < 1)) return; // just loading what's already here
+      const pct = Math.round(loaded * 100);
+      this.onStatus?.(pct >= 100 ? 'Download finished. Starting the model…' : `Downloading Chrome's on-device model… ${pct}% (one time)`);
+    });
+    // The run's signal stops a slow start, but isn't handed to Chrome: a session made with it
+    // would be destroyed when that run ends, and this one is kept for the next run.
+    const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    if (signal?.aborted) throw abortError();
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    const opts = { initialPrompts: [{ role: 'system', content: system }], ...model, ...(monitor ? { monitor } : {}), signal: stop.signal };
     try {
       return await LM.create(opts);
     } catch (e) {
-      if (e.name === 'AbortError') throw e;
+      if (e.name === 'AbortError' || signal?.aborted) throw signal?.aborted ? abortError() : e;
       // Older Chrome builds reject expectedInputs/Outputs; retry minimal.
-      try { return await LM.create({ initialPrompts: opts.initialPrompts, monitor: opts.monitor, signal }); } catch (e2) {
+      try { return await LM.create({ initialPrompts: opts.initialPrompts, ...(monitor ? { monitor } : {}), signal: stop.signal }); } catch (e2) {
+        if (signal?.aborted) throw abortError();
         throw new ProviderError(`Chrome built-in AI couldn't start: ${e2.message}`, {
           hint: 'It needs ~22 GB free disk and a GPU with 4 GB+ VRAM (or 16 GB RAM). Choose Gemini in Settings otherwise.',
         });
       }
+    } finally {
+      signal?.removeEventListener?.('abort', onAbort);
+      this.onStatus?.('');
     }
   }
-  async generate({ system, user, schema, signal }) {
-    if (!this._base || this._baseSystem !== system) {
-      this._base?.destroy?.();
-      this._base = await this.session(system, signal);
-      this._baseSystem = system;
+  /**
+   * The base session for these instructions: kept warm between runs (loading the model takes
+   * Chrome several seconds), and cloned for each section. Destroyed after a few idle minutes.
+   */
+  async base(system, signal) {
+    const LM = BuiltinProvider.api();
+    const key = `${this.outLang}\u0000${system}`;
+    clearTimeout(warm.timer);
+    if (warm.session && warm.api === LM && warm.key === key) return warm.session;
+    if (warm.pending?.key === key) {
+      // A warm-up for these same instructions is on its way: wait for it rather than start another.
+      const s = await warm.pending.promise.catch(() => null);
+      if (s && warm.session === s) return s;
     }
-    const s = this._base.clone ? await this._base.clone({ signal }) : await this.session(system, signal);
+    // The new session is made before the old one goes, so Chrome keeps the model in memory.
+    const old = warm.session;
+    const session = await this.session(system, signal);
+    if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
+    Object.assign(warm, { api: LM, key, session, pending: null });
+    return session;
+  }
+  /**
+   * Loads the model with these instructions in the background (no status line, no download:
+   * only when the model is already on the computer), so Make cards starts at once. Resolves
+   * to 'ready', 'skipped' (not on the computer, or no Prompt API) or 'failed'.
+   */
+  async warmUp(system) {
+    const LM = BuiltinProvider.api();
+    if (!LM) return 'skipped';
+    const key = `${this.outLang}\u0000${system}`;
+    if (warm.session && warm.api === LM && warm.key === key) { this.idle(); return 'ready'; }
+    if (warm.pending?.key === key) return warm.pending.promise.then((s) => (s ? 'ready' : 'skipped'), () => 'failed');
+    const quiet = Object.create(this);
+    quiet.onStatus = null;
+    // Marked as on its way before the first await, so a second call joins this one.
+    const promise = (async () => {
+      let state = '';
+      try { state = await LM.availability(this.modelOptions()); } catch { state = ''; }
+      if (state !== 'available') {
+        if (warm.pending?.promise === promise) warm.pending = null;
+        return null; // not on the computer: a download waits for the person's click
+      }
+      const old = warm.session;
+      const session = await quiet.session(system);
+      if (warm.pending?.promise !== promise) { session.destroy?.(); throw new Error('replaced'); }
+      if (old && old !== session) { try { old.destroy?.(); } catch { /* gone */ } }
+      Object.assign(warm, { api: LM, key, session, pending: null });
+      return session;
+    })();
+    warm.pending = { key, promise };
+    promise.catch(() => { if (warm.pending?.promise === promise) warm.pending = null; });
+    try { return (await promise) ? (this.idle(), 'ready') : 'skipped'; } catch { return 'failed'; }
+  }
+  /** Frees the kept session after a few idle minutes. */
+  idle() {
+    clearTimeout(warm.timer);
+    warm.timer = setTimeout(dropWarm, WARM_IDLE_MS);
+    warm.timer.unref?.();
+  }
+  async generate({ system, user, schema, signal, images }) {
+    if (images?.length) return this.generateWithImages({ system, user, schema, signal, images });
+    this._used = true;
+    let base = await this.base(system, signal);
+    let s;
+    try {
+      s = base.clone ? await base.clone({ signal }) : await this.session(system, signal);
+    } catch (e) {
+      if (e.name === 'AbortError' || signal?.aborted) throw e;
+      // The kept session was destroyed (Chrome frees idle models under memory pressure): start again once.
+      dropWarm();
+      base = await this.base(system, signal);
+      s = base.clone ? await base.clone({ signal }) : await this.session(system, signal);
+    }
     try {
       const window = s.contextWindow ?? s.inputQuota;
       const used = s.contextUsage ?? s.inputUsage ?? 0;
@@ -190,8 +289,50 @@ export class BuiltinProvider {
       s.destroy?.();
     }
   }
-  dispose() { this._base?.destroy?.(); this._base = null; }
+  // Gemini Nano reads pictures in recent Chrome (expectedInputs: image).
+  async generateWithImages({ system, user, schema, signal, images }) {
+    const LM = BuiltinProvider.api();
+    let s;
+    try {
+      s = await LM.create({
+        initialPrompts: [{ role: 'system', content: system }],
+        expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }],
+        expectedOutputs: [{ type: 'text', languages: ['en'] }],
+        signal,
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw new ProviderError('Chrome built-in AI can\'t read pictures in this Chrome.', {
+        hint: 'Choose Gemini (free key), Claude or an OpenAI model in Settings to read scanned pages.',
+      });
+    }
+    try {
+      const content = [{ type: 'text', value: user }];
+      for (const url of images) content.push({ type: 'image', value: await (await fetch(url)).blob() });
+      const opts = { signal };
+      if (schema) { opts.responseConstraint = schema; opts.omitResponseConstraintInput = true; }
+      return await s.prompt([{ role: 'user', content }], opts);
+    } finally {
+      s.destroy?.();
+    }
+  }
+  // The end of a run: the warm session stays for the next run, and is freed if none comes.
+  dispose() {
+    if (!this._used || !warm.session) return;
+    this.idle();
+  }
 }
+
+// One on-device session shared by every run in this page (side panel, study page).
+const WARM_IDLE_MS = 5 * 60 * 1000;
+const warm = { api: null, key: '', session: null, timer: null, pending: null };
+function dropWarm() {
+  clearTimeout(warm.timer);
+  try { warm.session?.destroy?.(); } catch { /* already gone */ }
+  Object.assign(warm, { api: null, key: '', session: null, timer: null, pending: null });
+}
+/** Frees the kept on-device session now (tests; switching provider). */
+export function releaseBuiltin() { dropWarm(); }
 
 function langCode(name) {
   if (!name || name === 'auto') return null;
@@ -230,7 +371,10 @@ export class GeminiProvider {
     if (!this.cfg.apiKey) throw new ProviderError('No Gemini API key yet.', { hint: 'Get a free key at aistudio.google.com/apikey and paste it in Settings.' });
     return { 'content-type': 'application/json', 'x-goog-api-key': this.cfg.apiKey.trim() };
   }
-  async generate({ system, user, schema, signal, parts }) {
+  async generate({ system, user, schema, signal, parts, images }) {
+    if (images?.length && !parts) {
+      parts = [...images.map(splitDataUrl).filter(Boolean).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: user }];
+    }
     const body = {
       systemInstruction: system ? { parts: [{ text: system }] } : undefined,
       contents: [{ role: 'user', parts: parts || [{ text: user }] }],
@@ -309,14 +453,17 @@ export class OpenAIProvider {
     if (/openrouter\.ai/.test(this.base)) { h['X-Title'] = 'CueDeck'; }
     return h;
   }
-  async generate({ system, user, schema, signal }) {
+  async generate({ system, user, schema, signal, images }) {
     if (!this.base) throw new ProviderError('No API address set.', { hint: 'Choose a provider preset or enter its base URL in Settings.' });
     if (!this.cfg.model) throw new ProviderError('No model chosen.', { hint: 'Open Settings, press "Load models" and pick one.' });
     for (;;) {
       const fmt = schema ? this.formats[0] : 'none';
       const body = {
         model: this.cfg.model,
-        messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: user }],
+        messages: [...(system ? [{ role: 'system', content: system }] : []), {
+          role: 'user',
+          content: images?.length ? [{ type: 'text', text: user }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] : user,
+        }],
       };
       if (this.useTemp) body.temperature = 0.4;
       if (fmt === 'json_schema') body.response_format = { type: 'json_schema', json_schema: { name: 'cards', strict: true, schema } };
@@ -361,12 +508,14 @@ export class AnthropicProvider {
       'anthropic-dangerous-direct-browser-access': 'true',
     };
   }
-  async generate({ system, user, schema, signal }) {
+  async generate({ system, user, schema, signal, images }) {
+    const pics = (images || []).map(splitDataUrl).filter(Boolean)
+      .map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }));
     const body = {
       model: this.cfg.model || 'claude-haiku-5-5',
       max_tokens: 16000,
       system,
-      messages: [{ role: 'user', content: user }],
+      messages: [{ role: 'user', content: pics.length ? [...pics, { type: 'text', text: user }] : user }],
     };
     if (schema) {
       body.tools = [{ name: 'save_cards', description: 'Save the flashcards.', input_schema: schema }];

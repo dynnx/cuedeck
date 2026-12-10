@@ -30,7 +30,7 @@ export const IMAGE_MAX = 150000; // characters of one data URL
 export const IMAGES_TOTAL = 3000000; // characters of images in the whole file
 export const FILE_MAX = 8 * 1024 * 1024; // keep the whole file under this
 
-const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual'];
+const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'imageSide'];
 
 export class SyncError extends Error {
   constructor(message, extra = {}) {

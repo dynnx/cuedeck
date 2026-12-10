@@ -56,7 +56,10 @@ function pdfStatusCard(app) {
       const j = app.pdf;
       if (!j) return;
       bar.firstChild.style.width = `${Math.max(4, Math.round((j.done / Math.max(1, j.total)) * 100))}%`;
-      label.textContent = j.total ? `Reading page ${Math.min(j.done + 1, j.total)} of ${j.total}…` : 'Opening the PDF…';
+      const at = Math.min(j.done + 1, j.total);
+      label.textContent = j.phase === 'ocr' ? `Reading scanned pages with ${j.who}: ${at} of ${j.total}…${j.note ? ` ${j.note}` : ''}`
+        : j.phase === 'pictures' ? `Cutting out pictures: page ${at} of ${j.total}…`
+        : j.total ? `Reading page ${at} of ${j.total}…` : 'Opening the PDF…';
     };
     upd();
     app.soft.add(upd);
@@ -66,7 +69,8 @@ function pdfStatusCard(app) {
   }
   card.append(h('div', { class: 'tstatus' },
     h('div', { class: 'warn-line' }, h('span', { class: 'dot warn' }), h('span', {}, job.message || 'CueDeck could not read this PDF.')),
-    job.status === 'scanned' ? h('p', { class: 'small muted' }, `${job.total ? plural(job.total, 'page') + ' without' : 'No'} selectable text. CueDeck reads the text inside a PDF, not pictures of pages. A PDF saved from the original document, or one with text recognition applied, will work.`) : null,
+    job.status === 'scanned' ? h('p', { class: 'small muted' }, `${job.total ? plural(job.total, 'page') + ' without' : 'No'} selectable text. CueDeck can read scanned pages with an AI that sees pictures: Gemini (free key), Claude, an OpenAI model or Chrome's built-in AI. "No AI" can't.`) : null,
+    job.status === 'scanned' ? h('button', { class: 'btn primary', onclick: () => app.go('settings') }, icon('settings'), 'Choose an AI') : null,
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => pickPdf(app) }, icon('doc'), 'Choose another PDF'),
       h('button', { class: 'btn', onclick: () => app.cancelPdf() }, 'Close'))));
@@ -85,6 +89,14 @@ function pdfSource(app, card) {
   row.append(h('div', { class: 'tready' },
     h('span', { class: 'dot ok' }),
     h('span', { class: 'grow' }, h('b', {}, 'Text ready'), h('span', { class: 'tsub' }, ` · ${plural(wordCount(t.segs), 'word')}`))));
+  const read = t.readPages || [];
+  const pics = app.set?.figures?.length || 0;
+  if (read.length || pics) {
+    row.append(h('div', { class: 'small muted' }, [
+      read.length ? `${plural(read.length, 'scanned page')} read with AI` : null,
+      pics ? `${plural(pics, 'picture')} found; cards that need one show it` : null,
+    ].filter(Boolean).join(' · ') + '.'));
+  }
   const empty = t.emptyPages || [];
   if (empty.length) {
     const list = empty.length > 6 ? `${empty.slice(0, 6).join(', ')} and ${empty.length - 6} more` : empty.join(', ');
@@ -677,8 +689,17 @@ function finishGenerateCard(app, card, { using, pdf, opts, summary }) {
   }
 
   // Provider line
+  // Chrome's built-in AI loads in the background (app.js warmAI): say when it's ready.
+  const warmNote = h('span', { class: 'warm-note', 'aria-live': 'polite' });
+  const paintWarm = () => {
+    const w = app.settings.provider === 'builtin' && !app.gen ? app.aiWarm : '';
+    warmNote.className = 'warm-note' + (w ? ' ' + w : '');
+    warmNote.textContent = w === 'ready' ? 'Ready' : w === 'warming' ? 'Getting ready…' : '';
+  };
+  paintWarm();
+  app.soft.add(paintWarm);
   card.append(h('div', { class: 'provider-line' },
-    h('span', {}, 'Using ', h('b', {}, providerName(app.settings))),
+    h('span', {}, 'Using ', h('b', {}, providerName(app.settings)), warmNote),
     h('button', { class: 'link', onclick: () => app.go('settings') }, 'Change')));
   return card;
 }

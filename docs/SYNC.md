@@ -39,7 +39,8 @@ back `truncated`; read it from `raw_url` (no token needed for that request; send
           "context": "plain text", "t": 222.5 | null, "tags": ["…"],
           "visual": { … },           // optional, lib/visuals.js shape
           "diagram": "<figure class=\"cd-fig\">…<svg>…</svg></figure>",   // renderVisual(visual), pre-drawn so apps need no JS
-          "image": "data:image/jpeg;base64,…"   // optional, see limits
+          "image": "data:image/jpeg;base64,…",  // optional, see limits
+          "imageSide": "front"                  // optional: the question needs the picture ("the diagram"); shown with it
         }
       ]
     },

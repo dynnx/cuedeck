@@ -16,7 +16,7 @@ const TYPE_LABEL = { basic: 'Q&A', cloze: 'Cloze', reversed: 'Both ways' };
 // Menu labels for the rewrite prompts in lib/prompts.js (REWRITES). Unknown keys still get an item.
 // Listed in this order; type changes last.
 const REWRITE_LABEL = {
-  fix: 'Improve wording', simpler: 'Make easier', harder: 'Make deeper', hint: 'Add a hint', example: 'Add an example', visual: 'Add a diagram',
+  fix: 'Improve wording', simpler: 'Make easier', harder: 'Make deeper', hint: 'Add a hint', example: 'Add an example', steps: 'Show the working', visual: 'Add a diagram',
   split: 'Split into smaller cards', cloze: 'Turn into cloze', reverse: 'Make it work both ways',
 };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -430,10 +430,12 @@ function fixOffer(app) {
   const ai = app.settings.provider !== 'offline';
   const todo = () => set.cards.filter((c) => !c.qualityOk && !c._busy && cardIssues(c).some((i) => i.fix && (ai || i.code === 'statement')));
   const flagged = todo();
-  if (flagged.length < 3) return null;
   const kinds = [...new Set(flagged.flatMap((c) => cardIssues(c).map((i) => i.code)))];
-  const what = [kinds.includes('statement') && 'statements instead of questions', kinds.includes('math') && 'answers that may be wrong', (kinds.includes('long') || kinds.includes('list')) && 'long answers'].filter(Boolean);
-  const text = h('p', { class: 'small' }, `${flagged.length} cards break the flashcard rules${what.length ? ` (${what.join(', ')})` : ''}.`);
+  // Missing working is offered from 2 cards: nobody should have to fix those one by one.
+  if (flagged.length < (kinds.includes('steps') ? 2 : 3)) return null;
+  const what = [kinds.includes('statement') && 'statements instead of questions', kinds.includes('math') && 'answers that may be wrong', kinds.includes('steps') && 'math without its working', (kinds.includes('long') || kinds.includes('list')) && 'long answers'].filter(Boolean);
+  const onlySteps = flagged.every((c) => cardIssues(c).every((i) => i.code === 'steps'));
+  const text = h('p', { class: 'small' }, onlySteps ? `${flagged.length} math cards don't show how the answer was worked out.` : `${flagged.length} cards break the flashcard rules${what.length ? ` (${what.join(', ')})` : ''}.`);
   const fix = h('button', { class: 'btn small', onclick: async () => {
     fix.disabled = true;
     let done = 0, failedInRow = 0;
@@ -454,7 +456,7 @@ function fixOffer(app) {
     toast(failedInRow >= 3 ? `Fixed ${done} cards, then the AI service stopped answering.` : `Fixed ${done} card${done === 1 ? '' : 's'}.`, { kind: failedInRow >= 3 ? 'error' : 'ok' });
     app.saveSetSoon();
     app.render();
-  } }, `Fix ${flagged.length} cards`);
+  } }, onlySteps ? `Show the working on all ${flagged.length}` : `Fix ${flagged.length} cards`);
   // Most of the deck failing points at the generation, not single cards: offer a fresh build.
   const rebuild = flagged.length * 2 > set.cards.length && typeof app.rebuild === 'function'
     ? h('button', { class: 'link small', onclick: () => app.rebuild?.(set.id) }, 'Rebuild all cards instead') : null;
@@ -589,8 +591,23 @@ function cardNode(app, c) {
     }
   });
   const media = h('div', { class: 'media' });
-  if (c.image) media.append(h('div', { class: 'thumb' }, h('img', { src: c.image, alt: 'Video frame' }),
-    h('button', { class: 'icon-btn mini', title: 'Remove image', onclick: () => { c.image = null; save(); redraw(); } }, icon('x', 12))));
+  if (c.image) {
+    media.append(h('div', { class: 'thumb' }, h('img', { src: c.image, alt: c.t != null ? 'Video frame' : 'Picture from the page' }),
+      h('button', { class: 'icon-btn mini', title: 'Remove image', onclick: () => { c.image = null; delete c.imageSide; save(); redraw(); } }, icon('x', 12))));
+    if (c.type !== 'cloze') {
+      media.append(h('label', { class: 'small muted row tight' },
+        h('input', { type: 'checkbox', checked: c.imageSide === 'front', onchange: (e) => { if (e.target.checked) c.imageSide = 'front'; else delete c.imageSide; save(); } }),
+        'Show with the question'));
+    }
+  }
+  // A document's pictures not on this card yet: one tap puts one on it.
+  const pics = (app.set?.figures || []).filter((f) => f.image && f.image !== c.image && (c.page == null || f.page === c.page));
+  if (!c.image && pics.length) {
+    media.append(h('div', { class: 'row wrap tight' }, h('span', { class: 'small muted' }, 'Add a picture:'),
+      ...pics.slice(0, 6).map((f) => h('button', { class: 'pic-pick', type: 'button', title: f.label || `Picture on page ${f.page}`, 'aria-label': `Add the picture from page ${f.page}${f.label ? `: ${f.label}` : ''}`,
+        onclick: () => { c.image = f.image; if (c.type !== 'cloze') c.imageSide = 'front'; save(); redraw(); } },
+      h('img', { src: f.image, alt: '' })))));
+  }
   if (c.audio) media.append(h('div', { class: 'row' }, h('audio', { src: c.audio, controls: true, preload: 'none' }),
     h('button', { class: 'icon-btn mini', title: 'Remove audio', onclick: () => { c.audio = null; save(); redraw(); } }, icon('x', 12))));
   const tags = h('input', { class: 'tags', value: (c.tags || []).join(' '), placeholder: 'Add tags', 'aria-label': 'Card tags', spellcheck: false, onchange: (e) => { c.tags = e.target.value.split(/\s+/).filter(Boolean); save(); } });
@@ -665,7 +682,7 @@ function contextNode(app, c, redraw) {
   } }, 'More') : null;
   return h('figure', { class: 'ctx' },
     h('figcaption', { class: 'ctx-head' },
-      h('span', {}, 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : null),
+      h('span', {}, c.page != null && c.t == null ? 'From the document' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
       h('span', { class: 'grow' }),
       more,
       h('button', { class: 'icon-btn mini', title: 'Remove context', onclick: () => { c.context = ''; app.saveSetSoon(); redraw(); } }, icon('x', 11))),

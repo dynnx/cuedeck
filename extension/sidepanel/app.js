@@ -3,12 +3,13 @@ import { h, icon, toast, errorText, debounce } from './ui.js';
 import { loadSettings, saveSettings } from '../lib/settings.js';
 import { probeFrame, ytInfo, ytTranscript, collectCaptions, videoOp } from '../lib/page.js';
 import { parseJson3, parseInnertubeTranscript, parseAny, parsePlain, finalize, transcriptDuration, sliceSegments, paragraphs } from '../lib/transcript.js';
-import { generateCards, cardsFromText, rewriteCard } from '../lib/generate.js';
-import { GeminiProvider } from '../lib/providers.js';
+import { generateCards, cardsFromText, rewriteCard, warmUpCards } from '../lib/generate.js';
+import { GeminiProvider, makeProvider, canSeeImages, PROVIDERS } from '../lib/providers.js';
 import { putSet, findByKey, getSet, changeListeners } from '../lib/db.js';
 import { scheduleSync } from '../lib/sync.js';
 import { uid, fmtTime, fillTemplate, cleanDeckName } from '../lib/util.js';
-import { readPdf, pdfSegments, SCANNED_MESSAGE } from '../lib/pdf.js';
+import { readPdf, pdfSegments, renderPdfPages, figureMarker } from '../lib/pdf.js';
+import { OCR_SYSTEM, OCR_PROMPT, OCR_SCHEMA, parseOcr, placeFigures, textBlocks, cropFigure, pagePicture } from '../lib/pdf-ocr.js';
 import { renderCreate } from './create-view.js';
 import { renderCards, appendCardNodes } from './cards-view.js';
 import { renderLibrary } from './library-view.js';
@@ -198,13 +199,23 @@ app.loadPdf = async (file) => {
   if (app.view !== 'create') app.view = 'create';
   app.render();
   try {
-    const doc = await readPdf(await file.arrayBuffer(), {
+    const bytes = await file.arrayBuffer();
+    const doc = await readPdf(bytes, {
       fileName: file.name, signal: abort.signal,
       onProgress: (p) => { job.done = p.done; job.total = p.total; app.renderSoft(); },
     });
     if (app.pdf !== job) return;
-    if (doc.scanned) {
-      Object.assign(job, { status: 'scanned', message: SCANNED_MESSAGE, total: doc.numPages });
+    if (doc.scanned && !canSeeImages(app.settings)) {
+      Object.assign(job, { status: 'scanned', message: 'This PDF is scanned pages: pictures of text.', total: doc.numPages });
+      app.render();
+      return;
+    }
+    if (doc.emptyPages.length || doc.figures.length) {
+      await readPictures(bytes, doc, job);
+      if (app.pdf !== job) return;
+    }
+    if (!doc.pages.some((p) => p.text)) {
+      Object.assign(job, { status: 'error', message: 'No text could be read from this PDF, not even with the AI.' });
       app.render();
       return;
     }
@@ -218,7 +229,9 @@ app.loadPdf = async (file) => {
     app.source = src;
     app.set = existing || newSet(src);
     app.set.source = { ...pickSource(src), title: existing?.source?.title || src.title };
-    app.transcript = { segs: pdfSegments(doc.pages), label: 'PDF', via: 'pdf', key: 'pdf', options: [], pages: doc.numPages, emptyPages: doc.emptyPages };
+    app.transcript = { segs: pdfSegments(doc.pages), label: 'PDF', via: 'pdf', key: 'pdf', options: [], pages: doc.numPages, emptyPages: doc.emptyPages, readPages: doc.readPages || [] };
+    // Pictures cut from the pages: cards that ask about "[Figure n]" show it (lib/generate.js).
+    app.set.figures = doc.cutFigures || [];
     app.set.transcript = app.transcript;
     app.tStatus = 'ready';
     app.tError = '';
@@ -235,6 +248,96 @@ app.loadPdf = async (file) => {
     app.render();
   }
 };
+
+// Scanned pages are read by the AI from a picture of the page; pictures on every page that has
+// them are cut out. Fills doc.pages[n].text/blocks, doc.emptyPages (pages still without text),
+// doc.readPages and doc.cutFigures ([{ n, page, label, image }]). Up to 3 pages are with the AI at once.
+async function readPictures(bytes, doc, job) {
+  const scanned = new Set(canSeeImages(app.settings) ? doc.emptyPages : []);
+  const figuresByPage = new Map();
+  for (const f of doc.figures) figuresByPage.set(f.page, [...(figuresByPage.get(f.page) || []), f]);
+  const todo = [...new Set([...scanned, ...figuresByPage.keys()])].sort((a, b) => a - b);
+  if (!todo.length) return;
+  const provider = scanned.size ? makeProvider(app.settings, { onStatus: (m) => { job.note = m; app.renderSoft(); } }) : null;
+  const who = PROVIDERS[app.settings.provider]?.label || 'the AI';
+  Object.assign(job, { phase: scanned.size ? 'ocr' : 'pictures', done: 0, total: todo.length, who, note: '' });
+  app.render();
+
+  const cut = [];
+  const read = new Map(); // page → { text, figures }
+  let failed = 0, lastError = null;
+  const inFlight = new Set();
+  const finishPage = () => { job.done += 1; app.renderSoft(); };
+  await renderPdfPages(bytes, todo, {
+    signal: job.abort.signal, maxSide: 1600,
+    each: async (n, canvas) => {
+      // Text pages: cut their embedded pictures now (the canvas is gone after this call).
+      for (const f of figuresByPage.get(n) || []) {
+        const image = cropFigure(canvas, f.box, { trim: false });
+        if (image) cut.push({ n: f.n, page: n, label: f.labels.join(', '), image });
+      }
+      if (!scanned.has(n)) { finishPage(); return; }
+      // Scanned pages: send the page, then cut its figures from a copy of the canvas.
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width; copy.height = canvas.height;
+      copy.getContext('2d').drawImage(canvas, 0, 0);
+      const picture = pagePicture(canvas);
+      const task = (async () => {
+        try {
+          const out = await provider.generate({ system: OCR_SYSTEM, user: OCR_PROMPT, schema: OCR_SCHEMA, images: [picture], signal: job.abort.signal });
+          read.set(n, { read: parseOcr(out), canvas: copy });
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+          failed += 1; lastError = e;
+        } finally { finishPage(); }
+      })();
+      inFlight.add(task);
+      task.finally(() => inFlight.delete(task)).catch(() => {});
+      if (inFlight.size >= 3) await Promise.race(inFlight).catch(() => {});
+    },
+  });
+  await Promise.all(inFlight);
+  if (job.abort.signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+
+  // Number the read pages' figures after the text pages' ones, in page order, and cut them out.
+  let next = doc.figures.length + 1;
+  doc.readPages = [];
+  for (const n of [...read.keys()].sort((a, b) => a - b)) {
+    const { read: r, canvas } = read.get(n);
+    const placed = placeFigures(r, n, next);
+    next += placed.figures.length;
+    for (const f of placed.figures) {
+      const image = cropFigure(canvas, f.box);
+      if (image) cut.push({ n: f.n, page: n, label: f.label, image });
+    }
+    canvas.width = canvas.height = 0;
+    const page = doc.pages.find((p) => p.n === n);
+    if (page && placed.text) {
+      // A figure that couldn't be cut keeps its words but loses its marker number.
+      const have = new Set(cut.map((c) => c.n));
+      const text = placed.text.replace(/\[Figure (\d+)(?::([^\]\n]*))?\]/g, (m, k, l) => (have.has(+k) ? m : (l || '').trim()));
+      page.text = text;
+      page.blocks = textBlocks(text);
+      doc.readPages.push(n);
+    }
+  }
+  doc.emptyPages = doc.pages.filter((p) => !p.text).map((p) => p.n);
+  doc.cutFigures = cut.sort((a, b) => a.n - b.n);
+  // Text pages whose picture couldn't be cut: drop the marker, keep its words.
+  const have = new Set(cut.map((c) => c.n));
+  for (const p of doc.pages) {
+    if (!p.text || doc.readPages.includes(p.n)) continue;
+    p.blocks = p.blocks.map((b) => {
+      const m = /^\[Figure (\d+)(?::\s*([^\]]*))?\]$/.exec(b.text);
+      return m && !have.has(+m[1]) ? { ...b, text: (m[2] || '').trim() } : b;
+    }).filter((b) => b.text);
+    p.text = p.blocks.map((b) => b.text).join('\n\n');
+  }
+  if (failed && !doc.readPages.length) {
+    throw lastError || new Error(`${who} couldn't read the scanned pages.`);
+  }
+  if (failed) toast(`${failed === 1 ? 'One scanned page' : `${failed} scanned pages`} couldn't be read and ${failed === 1 ? 'is' : 'are'} left out.`, { kind: 'error' });
+}
 
 app.cancelPdf = () => {
   app.pdf?.abort?.abort();
@@ -633,6 +736,7 @@ app.generate = async (range = app.range(), { quiet = false, gen: genOverride } =
       settings,
       range,
       existing: set.cards,
+      figures: set.figures || [],
       signal: abort.signal,
       onCards: (cs) => { fresh.push(...cs); app.addCards(cs, { set }); },
       onProgress: (p) => { if (app.gen) { app.gen.progress = p; app.renderSoft(); } },
@@ -926,7 +1030,37 @@ app.render = () => {
   const fn = { create: renderCreate, cards: renderCards, library: renderLibrary, settings: renderSettings }[app.view];
   view.replaceChildren(fn(app));
   view.scrollTop = scroll;
+  warmAI();
 };
+
+// Chrome's built-in AI takes several seconds to load its model. Once there is a video or PDF to
+// make cards from, it loads in the background with the same instructions Make cards will use
+// (lib/generate.js warmUpCards), so the click starts at once. Only when the model is already on
+// the computer; again when the card settings, the range or the source change.
+// app.aiWarm: '' | 'warming' | 'ready' (shown in the "Using …" line).
+let warmSig = '';
+let warmTimer = 0;
+function warmAI() {
+  if (app.settings?.provider !== 'builtin' || !app.transcript?.segs?.length || app.gen || app.rebuilding) return;
+  const set = app.set;
+  // Ranges that follow the video's playhead change every second: warm for the whole video.
+  const range = app.isPdf() || app.rangeSel?.kind === 'custom' || app.rangeSel?.kind === 'new' ? app.range() : { from: null, to: null };
+  const meta = { title: set?.source?.title || app.source?.title, channel: set?.source?.channel || app.source?.channel, kind: set?.source?.kind || app.source?.kind };
+  const figures = set?.figures || [];
+  const sig = JSON.stringify([app.transcript.key, app.transcript.segs.length, set?.id, meta, app.settings.gen, range, figures.length]);
+  if (sig === warmSig) return;
+  warmSig = sig;
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(async () => {
+    if (sig !== warmSig || !app.transcript?.segs?.length) return;
+    app.aiWarm = 'warming';
+    app.renderSoft();
+    const res = await warmUpCards(app.settings, { segs: app.transcript.segs, meta, range, figures });
+    if (sig !== warmSig) return;
+    app.aiWarm = res === 'ready' ? 'ready' : '';
+    app.renderSoft();
+  }, 700);
+}
 document.addEventListener('focusout', () => setTimeout(() => {
   if (app._deferred && !document.activeElement?.isContentEditable) { app._deferred = false; app.render(); }
 }, 50));

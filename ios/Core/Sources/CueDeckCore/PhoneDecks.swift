@@ -17,11 +17,15 @@ public struct DraftCard: Identifiable, Hashable, Sendable {
     public var tags: [String]
     /// Wrong answers for quiz games (a multiple-choice question's other choices).
     public var wrong: [String]
+    /// A picture from the page (a JPEG data URL), e.g. the diagram a question is about.
+    public var image: String?
+    /// Show the picture with the question (it's needed to answer), not only with the answer.
+    public var imageFront: Bool
 
     public init(type: CardType, front: String, back: String = "", hint: String = "", extra: String = "", page: Int? = nil,
-                tags: [String] = [], wrong: [String] = []) {
+                tags: [String] = [], wrong: [String] = [], image: String? = nil, imageFront: Bool = false) {
         self.type = type; self.front = front; self.back = back; self.hint = hint; self.extra = extra; self.page = page; self.tags = tags
-        self.wrong = wrong
+        self.wrong = wrong; self.image = image; self.imageFront = imageFront
     }
 }
 
@@ -46,6 +50,10 @@ public enum PhoneDecks {
                                     "hint": c.hint, "extra": c.extra, "context": "", "t": NSNull(), "tags": c.tags]
             if let p = c.page { o["page"] = p }
             if !c.wrong.isEmpty { o["wrong"] = c.wrong }
+            if let img = c.image, img.hasPrefix("data:image/") {
+                o["image"] = img
+                if c.imageFront { o["imageSide"] = "front" }
+            }
             out.append(o)
         }
         return ["id": id, "title": name, "deck": "CueDeck::" + (clean.isEmpty ? "PDF" : clean), "origin": origin,

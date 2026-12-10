@@ -291,3 +291,56 @@ test('Chrome built-in: the repair call runs on the same model; a failure turns s
     assert.equal(out.mode, 'standard');
   } finally { delete globalThis.LanguageModel; }
 });
+
+test('working in the note: arithmetic that does not add up, or ends away from the answer, is flagged', async () => {
+  const { arithmeticProblem, missingWorking, cardIssues } = await import('../extension/lib/quality.js');
+  const q = 'What is the acceleration of a spaceship that can accelerate from 8,000 m/s to 19,000 m/s in 25 seconds?';
+  const steps = (r) => `<ol><li>\\( a = \\frac{v_f - v_i}{t} \\)</li><li>\\( a = \\frac{19{,}000 - 8000}{25} = \\frac{11000}{25} \\)</li><li>\\( a = ${r}\\ \\text{m/s}^2 \\)</li></ol>`;
+  const card = (back, extra, front = q) => ({ type: 'basic', front, back, extra });
+  assert.equal(arithmeticProblem(card('440 \\( m/s^2 \\)', steps(440))), '');
+  assert.match(arithmeticProblem(card('700 m/s²', steps(440))), /ends at 440, but the answer says 700/);
+  assert.match(arithmeticProblem(card('700 m/s²', '\\( a = \\frac{19000 - 8000}{25} = 700 \\) m/s²')), /\(19000-8000\)\/25 comes to 440, not 700/);
+  // Rounding, algebra, money and plain facts pass.
+  assert.equal(arithmeticProblem(card('19.6 cm²', '\\( A = \\pi r^2 = \\pi \\times 2.5^2 \\approx 19.6 \\) cm²', 'Area of a circle of radius 2.5 cm?')), '');
+  assert.equal(arithmeticProblem(card('x = 3', '<ol><li>2x + 1 = 7</li><li>2x = 6</li><li>x = 3</li></ol>', 'Solve 2x + 1 = 7')), '');
+  assert.equal(arithmeticProblem(card('$30', '\\( 40 \\times 0.25 = 10 \\), \\( 40 - 10 = 30 \\)', 'A $40 shirt is 25% off. Price?')), '');
+  // The screenshot card: a calculated answer whose note is a restatement, not the working.
+  const bare = card('700 \\( m/s^2 \\)', "The spaceship's acceleration is a constant rate of change of velocity.");
+  assert.equal(missingWorking(bare), true);
+  assert.deepEqual(cardIssues(bare).map((i) => i.code), ['steps']);
+  assert.equal(missingWorking(card('1945', 'Germany surrendered in May.', 'When did WW2 end?')), false);
+  assert.deepEqual(cardIssues(card('700 m/s²', steps(440))).map((i) => [i.code, i.fix]), [['math', 'steps']]);
+});
+
+test('every calculated answer comes out with its working, without clicking "Show the working"', async () => {
+  const q = 'A spaceship goes from 8,000 m/s to 19,000 m/s in 25 seconds. What is its acceleration?';
+  const bare = { type: 'basic', front: q, back: '440 m/s²', hint: '', extra: 'Acceleration is how fast velocity changes.', t: '0:10', tags: [] };
+  const steps = (r) => `<ol><li>\\( a = \\frac{v_f - v_i}{t} \\)</li><li>\\( a = \\frac{19000 - 8000}{25} = \\frac{11000}{25} \\)</li><li>\\( a = ${r}\\ \\text{m/s}^2 \\)</li></ol>`;
+  const run = async ({ working, gen = {} }) => {
+    const asked = [];
+    const m = mockFetch((url, body) => {
+      const u = userOf(body);
+      if (/Work the answer out again step by step/.test(u)) { asked.push('steps'); return reply([{ ...bare, extra: working }]); }
+      if (isRepair(body) || /Fix these cards/i.test(u)) { asked.push('repair'); return reply([bare]); } // the repair forgets it again
+      asked.push('cards');
+      return reply([bare]);
+    });
+    try {
+      const cards = await generateCards({ segs: [{ start: 0, end: 60, text: `${q} It speeds up by 11,000 m/s over 25 seconds.` }], settings: openaiSettings(gen) });
+      return { cards, asked };
+    } finally { m.restore(); }
+  };
+  const good = await run({ working: steps(440) });
+  assert.equal(good.cards.length, 1);
+  assert.match(good.cards[0].extra, /<ol>/);
+  assert.match(good.cards[0].extra, /440/);
+  assert.match(good.cards[0].back, /^440/);
+  assert.ok(good.asked.includes('steps'), JSON.stringify(good.asked));
+  // Working that ends away from the answer is not put on the card: it stays flagged instead.
+  const bad = await run({ working: steps(700) });
+  assert.equal(bad.cards[0].extra, bare.extra);
+  // "Add a short explanation" off: the working is still written for a calculated answer.
+  const off = await run({ working: steps(440), gen: { includeExtra: false } });
+  assert.match(off.cards[0].extra, /<ol>/);
+  assert.match(systemPrompt({ includeExtra: false }), /except on a calculated answer: there it holds the working/);
+});

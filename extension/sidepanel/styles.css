@@ -161,6 +161,11 @@ details ol { padding-left: 18px; margin: 6px 0; }
 .range-note { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
 .provider-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text2); padding-top: 10px; border-top: 1px solid var(--border); }
 .provider-line b { color: var(--text); font-weight: 600; }
+.warm-note:not(:empty)::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin: 0 5px 1px 8px; background: currentColor; vertical-align: middle; }
+.warm-note.ready { color: var(--ok, #1f9d55); }
+.warm-note.warming::before { animation: warm-pulse 1.2s ease-in-out infinite; }
+@keyframes warm-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .warm-note.warming::before { animation: none; } }
 
 /* ---------- Create: Get started ---------- */
 .onboarding { gap: 12px; }
@@ -211,6 +216,9 @@ details ol { padding-left: 18px; margin: 6px 0; }
 .thumb { position: relative; }
 .thumb img { max-width: 180px; max-height: 110px; border-radius: 8px; display: block; border: 1px solid var(--border); }
 .thumb .icon-btn { position: absolute; top: 3px; right: 3px; background: rgba(0, 0, 0, .55); color: #fff; }
+.pic-pick { padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg2, #fff); cursor: pointer; line-height: 0; }
+.pic-pick img { width: 56px; height: 42px; object-fit: contain; border-radius: 5px; }
+.pic-pick:hover, .pic-pick:focus-visible { border-color: var(--accent, #0a84ff); }
 audio { height: 30px; max-width: 220px; }
 .busy-veil { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg2) 82%, transparent); border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text2); }
 .empty { align-items: center; text-align: center; padding: 28px 16px; }

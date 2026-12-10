@@ -1,7 +1,10 @@
 // PDF → text pages, for making cards from lecture notes, textbook chapters and slides.
 // Reading uses the vendored pdf.js (Mozilla, Apache-2.0, vendor/pdfjs/); everything after the
 // text items (lines, paragraphs, headers, hyphens, title) is plain functions so Node tests can
-// run them on fake pages. No OCR: a scanned PDF comes back with empty page text and scanned: true.
+// run them on fake pages. No OCR here: a scanned PDF comes back with empty page text and
+// scanned: true, and the side panel reads those pages with the AI (lib/pdf-ocr.js). Pictures
+// embedded in text pages come back as `figures` (where they are) with a "[Figure n]" marker in
+// the page text; renderPdfPages draws pages so they can be cropped or read.
 
 let pdfjsLib = null;
 
@@ -70,18 +73,25 @@ export async function readPdf(data, { onProgress, signal, fileName = '' } = {}) 
       if (signal?.aborted) throw abortErr();
       let lines = [];
       let height = 0;
+      let width = 0;
+      let images = [];
       try {
         const page = await doc.getPage(n);
         const view = page.view || [0, 0, 0, 0];
         height = Math.abs(view[3] - view[1]);
+        width = Math.abs(view[2] - view[0]);
         const tc = await page.getTextContent();
-        lines = itemsToLines(tc.items).map((l) => ({ ...l, y: l.y - view[1] }));
+        lines = itemsToLines(tc.items).map((l) => ({ ...l, x: l.x - view[0], y: l.y - view[1] }));
+        try {
+          const ops = await page.getOperatorList();
+          images = imageBoxes(ops.fnArray, ops.argsArray, pdfjs.OPS, view, pdfjs.Util.transform);
+        } catch { images = []; }
         page.cleanup();
       } catch (e) {
         if (signal?.aborted) throw abortErr();
         lines = []; // one broken page doesn't stop the rest
       }
-      raw.push({ n, height, lines });
+      raw.push({ n, height, width, lines, images });
       onProgress?.({ done: n, total });
     }
     let metaTitle = '';
@@ -94,6 +104,101 @@ export async function readPdf(data, { onProgress, signal, fileName = '' } = {}) 
     signal?.removeEventListener?.('abort', stop);
     task.destroy().catch(() => {});
   }
+}
+
+/**
+ * Draws pages `ns` of a PDF, one at a time, and hands each canvas to `each(n, canvas)` (awaited;
+ * the canvas is freed after). The long side is about `maxSide` pixels.
+ */
+export async function renderPdfPages(data, ns, { maxSide = 1600, signal, each } = {}) {
+  const pdfjs = await loadPdfjs();
+  const bytes = new Uint8Array(data instanceof ArrayBuffer ? data.slice(0) : data);
+  const inBrowser = !!globalThis.chrome?.runtime?.getURL;
+  const task = pdfjs.getDocument({ data: bytes, isEvalSupported: false, ...(inBrowser ? { cMapUrl: vendorUrl('vendor/pdfjs/cmaps/'), cMapPacked: true } : {}), verbosity: 0 });
+  const stop = () => { task.destroy().catch(() => {}); };
+  signal?.addEventListener?.('abort', stop);
+  try {
+    const doc = await task.promise;
+    for (const n of ns) {
+      if (signal?.aborted) throw abortErr();
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, maxSide / Math.max(base.width, base.height, 1)) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport, background: 'white' }).promise;
+      page.cleanup();
+      await each(n, canvas);
+      canvas.width = canvas.height = 0;
+    }
+  } finally {
+    signal?.removeEventListener?.('abort', stop);
+    task.destroy().catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------- embedded pictures
+const PICTURE_OPS = ['paintImageXObject', 'paintInlineImageXObject', 'paintImageMaskXObject', 'paintImageXObjectRepeat'];
+
+/**
+ * Where a page's pictures are drawn, from pdf.js's operator list: [{ x, y, w, h }] from 0 to 1
+ * with the origin at the top left. Tiny pictures (icons, bullets), ones that fill the page (a
+ * scan or a background) and repeats are left out; at most 6.
+ */
+export function imageBoxes(fnArray, argsArray, OPS, view, mul) {
+  const [vx, vy, vx2, vy2] = view || [0, 0, 0, 0];
+  const W = Math.abs(vx2 - vx), H = Math.abs(vy2 - vy);
+  if (!W || !H || !fnArray) return [];
+  const paint = new Set(PICTURE_OPS.map((k) => OPS[k]).filter((v) => v != null));
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  const out = [];
+  for (let i = 0; i < fnArray.length; i++) {
+    const fn = fnArray[i], args = argsArray[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+    else if (fn === OPS.transform && args) ctm = mul(ctm, args);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (Array.isArray(args?.[0]) && args[0].length === 6) ctm = mul(ctm, args[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (paint.has(fn)) {
+      const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => [ctm[0] * a + ctm[2] * b + ctm[4], ctm[1] * a + ctm[3] * b + ctm[5]]);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const x0 = Math.max(0, (Math.min(...xs) - vx) / W), x1 = Math.min(1, (Math.max(...xs) - vx) / W);
+      const top = Math.max(0, 1 - (Math.max(...ys) - vy) / H), bottom = Math.min(1, 1 - (Math.min(...ys) - vy) / H);
+      const b = { x: x0, y: top, w: x1 - x0, h: bottom - top };
+      if (b.w >= 0.08 && b.h >= 0.05 && b.w * b.h >= 0.015 && b.w * b.h <= 0.85) out.push(b);
+    }
+  }
+  // Pictures drawn on top of each other (a picture and its mask, tiles of one image) are one.
+  const merged = [];
+  for (const b of out) {
+    const m = merged.find((o) => overlap(o, b) > 0.5);
+    if (m) Object.assign(m, union(m, b)); else merged.push({ ...b });
+  }
+  return merged.sort((a, b) => a.y - b.y || a.x - b.x).slice(0, 6).map(roundBox);
+}
+
+const union = (a, b) => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+/** How much of the smaller box the two share. */
+export function overlap(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return 0;
+  return (w * h) / Math.min(a.w * a.h, b.w * b.h);
+}
+const roundBox = (b) => ({ x: +b.x.toFixed(4), y: +b.y.toFixed(4), w: +b.w.toFixed(4), h: +b.h.toFixed(4) });
+
+/** "[Figure 3: a cell, labels nucleus, membrane]" (or "[Figure 3]"). */
+export function figureMarker(n, label = '') {
+  const l = String(label || '').replace(/[\[\]\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return l ? `[Figure ${n}: ${l}]` : `[Figure ${n}]`;
 }
 
 function abortErr() {
@@ -250,6 +355,12 @@ export function linesToBlocks(lines, { body = 0 } = {}) {
   let cur = null;
   let prev = null;
   for (const l of lines) {
+    if (l.figure) {
+      if (cur) blocks.push(cur);
+      blocks.push({ text: l.text, heading: false });
+      cur = null; prev = null;
+      continue;
+    }
     const heading = isHeading(l);
     let brk = !cur;
     if (cur && prev) {
@@ -309,16 +420,47 @@ const MIN_PAGE_TEXT = 15; // fewer characters than this on a page: treated as no
 export function buildDocument(raw, { metaTitle = '', fileName = '' } = {}) {
   const stripped = stripRunning(raw);
   const body = bodySize(stripped);
+  const figures = [];
   const pages = stripped.map((p) => {
-    const blocks = linesToBlocks(p.lines, { body });
-    const text = blocks.map((b) => b.text).join('\n\n');
-    return text.replace(/\s/g, '').length >= MIN_PAGE_TEXT ? { n: p.n, text, blocks } : { n: p.n, text: '', blocks: [] };
+    const plain = linesToBlocks(p.lines, { body }).map((b) => b.text).join('\n\n');
+    if (plain.replace(/\s/g, '').length < MIN_PAGE_TEXT) return { n: p.n, text: '', blocks: [] };
+    const lines = withFigures(p, figures, body);
+    const blocks = linesToBlocks(lines, { body });
+    return { n: p.n, text: blocks.map((b) => b.text).join('\n\n'), blocks };
   });
   const emptyPages = pages.filter((p) => !p.text).map((p) => p.n);
   const scanned = pages.length > 0 && emptyPages.length === pages.length;
   const first = stripped.find((p) => p.lines.length);
   const title = cleanMetaTitle(metaTitle) || largestText(first, body) || titleFromFileName(fileName);
-  return { title, pages, numPages: raw.length, scanned, emptyPages };
+  return { title, pages, numPages: raw.length, scanned, emptyPages, figures };
+}
+
+/**
+ * A text page's lines with a "[Figure n]" line where each embedded picture starts. Short lines
+ * inside a picture (a diagram's labels set as text) move into its marker. Adds to `figures`:
+ * { n, page, box, labels }.
+ */
+export function withFigures(p, figures, body = 0) {
+  const imgs = p.images || [];
+  if (!imgs.length || !p.height) return p.lines;
+  const W = p.width || p.height * 0.77;
+  let lines = [...p.lines];
+  const placed = imgs.map((box) => {
+    const inside = (l) => l.y != null && l.x != null && 1 - l.y / p.height >= box.y && 1 - l.y / p.height <= box.y + box.h
+      && l.x / W >= box.x - 0.01 && l.x / W <= box.x + box.w;
+    const labels = lines.filter((l) => inside(l) && l.text.length <= 40).map((l) => l.text);
+    lines = lines.filter((l) => !(inside(l) && l.text.length <= 40));
+    const n = figures.length + 1;
+    figures.push({ n, page: p.n, box, labels });
+    return { n, box, labels };
+  });
+  for (const f of placed) {
+    const topY = (1 - f.box.y) * p.height; // the picture's top, in the page's upward y
+    const at = lines.findIndex((l) => !l.figure && l.y != null && l.y < topY);
+    const line = { text: figureMarker(f.n, f.labels.join(', ')), y: topY, size: body, figure: true };
+    if (at < 0) lines.push(line); else lines.splice(at, 0, line);
+  }
+  return lines;
 }
 
 /**

@@ -17,7 +17,7 @@ export function phoneDecksFrom(doc) {
     .sort((a, b) => (b.updated || 0) - (a.updated || 0));
 }
 
-const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'image'];
+const CARD_KEYS = ['id', 'type', 'front', 'back', 'hint', 'extra', 'context', 't', 'page', 'tags', 'visual', 'image', 'imageSide', 'wrong'];
 
 /**
  * A phone deck as a library set. The set id is `mv-<old id>`; the cards keep their ids, so the

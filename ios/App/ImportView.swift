@@ -39,6 +39,8 @@ struct ImportView: View {
     @State private var editing: DraftCard?
     @State private var makeError: String?
     @State private var confirmDiscard = false
+    /// Pictures found in the pages read so far (cards can show them).
+    @State private var figures: [PageFigure] = []
 
     var body: some View {
         NavigationStack {
@@ -61,7 +63,7 @@ struct ImportView: View {
         .interactiveDismissDisabled(phase == .making || phase == .review)
         .task { await read() }
         .sheet(item: $editing) { card in
-            CardEditor(card: card) { edited in
+            CardEditor(card: card, figures: figures) { edited in
                 if let i = cards.firstIndex(where: { $0.id == edited.id }) { cards[i] = edited }
             }
         }
@@ -126,15 +128,21 @@ struct ImportView: View {
                 doc = try await Task.detached(priority: .userInitiated) { try PDFReader.read(local) }.value
             case .scan(let images):
                 var pages: [PageText] = []
+                var figures: [PageFigure] = []
                 for (i, img) in images.enumerated() {
                     readProgress = (i + 1, images.count)
                     var text = ""
-                    if let cg = img.uprightCGImage { text = try await OCR.text(cg) }
+                    if let cg = img.uprightCGImage {
+                        let read = try await PageScan.read(cg, page: i + 1, firstFigure: figures.count + 1)
+                        text = read.text
+                        figures += read.figures
+                    }
                     pages.append(PageText(number: i + 1, text: text))
                 }
-                doc = SourceDocument(title: "Scanned pages", pages: pages, fileURL: nil)
+                doc = SourceDocument(title: "Scanned pages", pages: pages, fileURL: nil, figures: figures)
             }
             source = doc
+            figures = doc.figures
             if case .scan = input { material = .assignment }
             deckName = material == .assignment ? Self.assignmentName() : doc.title
             fromPage = 1
@@ -172,6 +180,16 @@ struct ImportView: View {
                 Text(material == .assignment
                      ? "Homework, a worksheet or a quiz: one card per question, with its answer."
                      : "Notes, slides or a textbook page: cards for the ideas in it.")
+            }
+            if let source, !source.figures.isEmpty {
+                Section {
+                    FigureStrip(figures: source.figures, selected: nil) { _ in }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                } header: {
+                    Text("\(source.figures.count) \(source.figures.count == 1 ? "picture" : "pictures") found")
+                } footer: {
+                    Text("Diagrams, graphs and pictures from the pages. Cards that ask about one show it with the question.")
+                }
             }
             Section("Deck name") {
                 TextField("Deck name", text: $deckName)
@@ -296,7 +314,8 @@ struct ImportView: View {
                 let doc = try await PDFReader.recognize(source, range: range) { i, n in
                     await MainActor.run { progress = MakeProgress(page: i, pageCount: n, cards: 0, reading: true) }
                 }
-                let made = try await CardMaker.make(doc.pages, title: title, options: opts) { p in
+                figures = doc.figures
+                let made = try await CardMaker.make(doc.pages, title: title, options: opts, figures: doc.figures) { p in
                     await MainActor.run {
                         // Never step back: a chunk reports its first page before its last.
                         var p = p
@@ -349,6 +368,17 @@ private struct DraftRow: View {
     let card: DraftCard
 
     var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            info
+            if let img = card.image.flatMap(DataImage.image) {
+                Image(uiImage: img).resizable().scaledToFill()
+                    .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel(card.imageFront ? "Picture shown with the question" : "Picture shown with the answer")
+            }
+        }
+    }
+
+    private var info: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(prompt).lineLimit(3)
             if !answer.isEmpty { Text(answer).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
@@ -356,6 +386,7 @@ private struct DraftRow: View {
                 if let p = card.page { Text("p. \(p)").monospacedDigit() }
                 if card.type == .cloze { Text("Fill in the blank") }
                 if !card.extra.isEmpty { Text("Extra") }
+                if card.image != nil { Text(card.imageFront ? "Picture" : "Picture on back") }
                 if !card.wrong.isEmpty { Text("\(card.wrong.count) wrong \(card.wrong.count == 1 ? "answer" : "answers")") }
                 if card.tags.contains(checkAnswerTag) {
                     Label("Check answer", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
@@ -366,6 +397,7 @@ private struct DraftRow: View {
             .font(.caption).foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var prompt: String {
@@ -384,6 +416,7 @@ private struct DraftRow: View {
 private struct CardEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var card: DraftCard
+    var figures: [PageFigure] = []
     let save: (DraftCard) -> Void
 
     private func wrongBinding(_ i: Int) -> Binding<String> {
@@ -412,6 +445,27 @@ private struct CardEditor: View {
                     Text("Extra")
                 } footer: {
                     Text(verbatim: "Shown with the answer. Math is written in LaTeX between \\( and \\).")
+                }
+                if card.image != nil || !figures.isEmpty {
+                    Section {
+                        if let img = card.image.flatMap(DataImage.image) {
+                            Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
+                            Toggle("Show with the question", isOn: $card.imageFront)
+                            Button("Remove Picture", role: .destructive) { card.image = nil; card.imageFront = false }
+                        }
+                        if !figures.isEmpty {
+                            FigureStrip(figures: figures, selected: card.image) { f in
+                                card.image = f.dataURL
+                                if card.page == nil { card.page = f.page }
+                                if !card.imageFront { card.imageFront = Figures.mentionsFigure(card.front) || card.type == .basic }
+                            }
+                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        }
+                    } header: {
+                        Text("Picture")
+                    } footer: {
+                        Text(figures.isEmpty ? "A picture from the page." : "Tap a picture from the pages to put it on this card.")
+                    }
                 }
                 if card.type != .cloze {
                     Section {
@@ -443,6 +497,52 @@ private struct CardEditor: View {
                         .disabled(card.front.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+        }
+    }
+}
+
+/// Decodes a card's picture (a data URL) for display, with a small cache.
+enum DataImage {
+    nonisolated(unsafe) private static var cache: [Int: UIImage] = [:]
+    static func image(_ url: String) -> UIImage? {
+        let key = url.hashValue
+        if let hit = cache[key] { return hit }
+        guard let comma = url.firstIndex(of: ","), let data = Data(base64Encoded: String(url[url.index(after: comma)...])),
+              let img = UIImage(data: data) else { return nil }
+        if cache.count > 60 { cache.removeAll() }
+        cache[key] = img
+        return img
+    }
+}
+
+/// The pictures found in the pages, in a row; tap one to choose it.
+struct FigureStrip: View {
+    let figures: [PageFigure]
+    let selected: String?
+    let pick: (PageFigure) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(figures) { f in
+                    Button { pick(f) } label: {
+                        VStack(spacing: 4) {
+                            if let img = DataImage.image(f.dataURL) {
+                                Image(uiImage: img).resizable().scaledToFit()
+                                    .frame(width: 110, height: 84)
+                                    .background(Color(.secondarySystemBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected == f.dataURL ? Color.accentColor : .clear, lineWidth: 3))
+                            }
+                            Text("p. \(f.page)").font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(f.labels.isEmpty ? "Picture on page \(f.page)" : "Picture on page \(f.page): \(f.labels.joined(separator: ", "))")
+                    .accessibilityAddTraits(selected == f.dataURL ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
         }
     }
 }

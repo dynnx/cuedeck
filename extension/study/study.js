@@ -3,8 +3,8 @@
 // chrome.storage.local (lib/reviews.js) for sync.
 //
 // Routes (location.hash):  ''  decks  ·  #deck=<setId>  one deck  ·  #study=<setId|all>  study
-import { getAllSets } from '../lib/db.js';
-import { loadSettings } from '../lib/settings.js';
+import { getAllSets, getSet, putSet, deleteSet } from '../lib/db.js';
+import { loadSettings, saveSettings } from '../lib/settings.js';
 import { Scheduler, Rating, RATINGS, RATING_TITLES, label as ivlLabel, State } from '../lib/fsrs.js';
 import { deckFromSet, plan, nextCard, queueOf, studyCards, cardStage, progress, nextDue, dayKey, dayBounds, LEARN_AHEAD } from '../lib/studyqueue.js';
 import {
@@ -39,9 +39,37 @@ async function load() {
   applyTheme(ext?.ui?.theme);
 }
 
+// Light or dark: shared with the side panel and settings page (settings.ui.theme: auto | light | dark).
 function applyTheme(theme = 'auto') {
   document.documentElement.dataset.theme = ['light', 'dark'].includes(theme) ? theme : 'auto';
+  for (const b of document.querySelectorAll('.theme-btn')) paintThemeBtn(b);
 }
+const isDark = () => {
+  const t = document.documentElement.dataset.theme;
+  return t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+};
+async function setTheme(theme) {
+  applyTheme(theme);
+  try {
+    const s = await loadSettings();
+    s.ui = { ...(s.ui || {}), theme };
+    await saveSettings(s);
+  } catch { /* the page still shows it; it just isn't kept */ }
+}
+// The sun/moon button: shows what a click switches to.
+function themeBtn() {
+  const b = h('button', { class: 'btn ghost icon-only theme-btn', type: 'button', onclick: () => setTheme(isDark() ? 'light' : 'dark') });
+  paintThemeBtn(b);
+  return b;
+}
+function paintThemeBtn(b) {
+  const dark = isDark();
+  const label = dark ? 'Switch to light' : 'Switch to dark';
+  b.replaceChildren(icon(dark ? 'sun' : 'moon'));
+  b.setAttribute('aria-label', label);
+  b.title = label;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(document.documentElement.dataset.theme));
 
 const limits = () => ({ newPerDay: app.settings.newPerDay, reviewsPerDay: app.settings.reviewsPerDay });
 const deckById = (id) => app.decks.find((d) => d.id === id) || null;
@@ -82,7 +110,7 @@ function topBar(...right) {
   bar.replaceChildren(
     h('a', { class: 'brand', href: '#', 'aria-label': 'CueDeck study, all decks' },
       h('img', { src: '../icons/48.png', width: 22, height: 22, alt: '' }), h('span', {}, 'CueDeck'), h('span', { class: 'brand-sub' }, 'Study')),
-    h('div', { class: 'bar-right' }, ...right,
+    h('div', { class: 'bar-right' }, ...right, themeBtn(),
       h('button', { class: 'btn ghost', type: 'button', onclick: openSettings, 'aria-label': 'Study settings' }, icon('gear'), h('span', { class: 'lbl' }, 'Settings'))));
 }
 
@@ -196,7 +224,8 @@ function renderDeck(id) {
   if (!d) { go('#', true); return; }
   app.view = 'deck';
   document.title = `${d.title} · CueDeck`;
-  topBar();
+  topBar(h('button', { class: 'btn ghost danger', type: 'button', onclick: () => confirmRemoveDeck(d), 'aria-label': `Remove the deck ${d.title}` },
+    icon('trash'), h('span', { class: 'lbl' }, 'Remove deck')));
   const now = Date.now();
   const p = planFor([d], now);
   const total = p.counts.new + p.counts.learn + p.counts.review;
@@ -286,6 +315,35 @@ function previewCard(sc, deck) {
   dlg.showModal();
 }
 
+/** Ask, then remove a whole deck from the library (sync tells the iPhone to drop it too). */
+function confirmRemoveDeck(d) {
+  if (document.querySelector('dialog[open]')) return;
+  const dlg = h('dialog', { class: 'sheet confirm', 'aria-labelledby': 'rm-title' });
+  const close = () => dlg.close();
+  const ok = h('button', { class: 'btn danger', type: 'submit' }, icon('trash'), 'Remove deck');
+  dlg.append(h('form', { method: 'dialog', onsubmit: async (e) => {
+    e.preventDefault();
+    close();
+    try {
+      await deleteSet(d.id);
+      app.decks = app.decks.filter((x) => x.id !== d.id);
+      toast('Deck removed');
+      go('#', true);
+    } catch (err) { console.warn(err); toast('Could not remove the deck'); }
+  } },
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'rm-title' }, 'Remove this deck?'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' },
+      h('p', { class: 'del-prompt' }, h('b', {}, d.title)),
+      h('p', { class: 'muted small' }, `All ${plural(d.cards.length, 'card')} and their progress are removed from your library. Your iPhone drops the deck on the next sync. This can't be undone.`)),
+    h('div', { class: 'sheet-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'), ok)));
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  ok.focus();
+}
+
 // ======================================================================= study session
 
 const scheduler = () => new Scheduler({ retention: app.settings.retention });
@@ -314,6 +372,7 @@ function buildStudyChrome() {
   s.el = {
     counts: h('div', { class: 'study-counts' }),
     undo: h('button', { class: 'btn ghost', type: 'button', onclick: doUndo, disabled: true, 'aria-label': 'Undo last answer', 'aria-keyshortcuts': 'Z' }, icon('undo'), h('span', { class: 'lbl' }, 'Undo'), h('kbd', {}, 'Z')),
+    del: h('button', { class: 'btn ghost', type: 'button', onclick: confirmDelete, disabled: true, 'aria-label': 'Delete this card', 'aria-keyshortcuts': 'Delete', title: 'Delete this card (Delete)' }, icon('trash'), h('span', { class: 'lbl' }, 'Delete')),
     progress: h('div', { class: 'study-progress', 'aria-hidden': 'true' }, h('span')),
     stage: h('div', { class: 'stage' }),
     answer: h('div', { class: 'answer-bar', role: 'toolbar', 'aria-label': 'Answer' }),
@@ -321,7 +380,7 @@ function buildStudyChrome() {
   bar.replaceChildren(
     h('button', { class: 'btn ghost back', type: 'button', onclick: leaveStudy, 'aria-label': 'Back (Esc)', 'aria-keyshortcuts': 'Escape' }, icon('back'), h('span', { class: 'lbl' }, title), h('kbd', {}, 'Esc')),
     s.el.counts,
-    h('div', { class: 'bar-right' }, s.el.undo,
+    h('div', { class: 'bar-right' }, s.el.del, s.el.undo, themeBtn(),
       h('button', { class: 'btn ghost icon-only', type: 'button', onclick: openSettings, 'aria-label': 'Study settings' }, icon('gear'))),
     s.el.progress);
   main.replaceChildren(h('section', { class: 'study' }, s.el.stage), s.el.answer);
@@ -351,6 +410,7 @@ function drawCounts() {
   const left = counts.new + counts.learn + counts.review;
   const pct = s.answered + left ? (s.answered / (s.answered + left)) * 100 : 100;
   s.el.progress.firstChild.style.width = `${pct}%`;
+  s.el.del.disabled = !s.card || s.busy;
   getUndo().then((u) => { if (session === s) s.el.undo.disabled = !u.length || s.busy; });
 }
 
@@ -497,6 +557,62 @@ async function doUndo() {
   toast('Answer undone');
 }
 
+// ======================================================================= delete a card
+
+/** Ask, then delete the card on screen from its library deck (both sides of a reversed card). */
+function confirmDelete() {
+  const s = session;
+  if (!s?.card || s.busy || document.querySelector('dialog[open]')) return;
+  const sc = s.card;
+  const both = sc.card.type === 'reversed';
+  const dlg = h('dialog', { class: 'sheet confirm', 'aria-labelledby': 'del-title' });
+  const close = () => dlg.close();
+  const ok = h('button', { class: 'btn danger', type: 'submit' }, icon('trash'), 'Delete');
+  dlg.append(h('form', { method: 'dialog', onsubmit: (e) => { e.preventDefault(); close(); deleteCard(sc); } },
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'del-title' }, 'Delete this card?'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' },
+      h('div', { class: 'clip del-prompt', html: promptHtml(sc) }),
+      h('p', { class: 'muted small' }, (both ? 'Both sides of this reversed card are removed' : 'It is removed')
+        + ` from ${deckOf(sc)?.title || 'its deck'} and its progress is lost. Your iPhone drops it on the next sync.`)),
+    h('div', { class: 'sheet-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'), ok)));
+  dlg.addEventListener('close', () => { dlg.remove(); main.focus({ preventScroll: true }); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  ok.focus();
+}
+
+async function deleteCard(sc) {
+  const s = session;
+  if (!s || s.busy) return;
+  s.busy = true;
+  let gone = false;
+  try {
+    const set = await getSet(sc.deckId);
+    if (set) {
+      const cards = (set.cards || []).filter((c) => c?.id !== sc.card.id);
+      gone = cards.length !== (set.cards || []).length;
+      if (gone) {
+        const next = { ...set, cards };
+        await putSet(next);
+        // Keep the page's decks in step; a deck with no cards left drops out.
+        const d = deckFromSet({ ...next, updatedAt: Date.now() });
+        app.decks = d.cards.length ? app.decks.map((x) => (x.id === d.id ? d : x)) : app.decks.filter((x) => x.id !== d.id);
+        s.decks = s.decks.map((x) => app.decks.find((y) => y.id === x.id)).filter(Boolean);
+      }
+    }
+  } catch (e) {
+    console.warn(e);
+    toast('Could not delete the card');
+  } finally {
+    s.busy = false;
+  }
+  if (session !== s) return;
+  if (gone) toast('Card deleted');
+  advance();
+}
+
 function leaveStudy() {
   const back = session?.back || '#';
   session = null;
@@ -514,6 +630,10 @@ function openSettings() {
   const ret = h('select', { id: 'set-ret' },
     [0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97].map((v) => h('option', { value: v, selected: Math.abs(v - st.retention) < 1e-9 }, `${Math.round(v * 100)}%${v === 0.9 ? ' (default)' : ''}`)));
   if (![0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97].some((v) => Math.abs(v - st.retention) < 1e-9)) ret.prepend(h('option', { value: st.retention, selected: true }, `${Math.round(st.retention * 100)}%`));
+  const cur = document.documentElement.dataset.theme || 'auto';
+  // Appearance changes at once (and for the side panel too); the rest waits for Save.
+  const look = h('select', { id: 'set-look', onchange: (e) => setTheme(e.target.value) },
+    [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: v === cur }, t)));
   const dlg = h('dialog', { class: 'sheet settings', 'aria-labelledby': 'set-title' });
   const close = () => dlg.close();
   const save = async (e) => {
@@ -532,6 +652,8 @@ function openSettings() {
         row('set-new', 'New cards per day', 'For each deck. Cards you are still learning are never held back.', newIn),
         row('set-rev', 'Maximum reviews per day', 'For each deck.', revIn),
         row('set-ret', 'Target recall', 'How likely you are to remember a card when it comes back. Higher means more reviews.', ret)),
+      h('div', { class: 'group' },
+        row('set-look', 'Appearance', 'Light or dark here, in the side panel and in Settings.', look)),
       h('p', { class: 'note small' },
         'Progress syncs with the CueDeck iPhone app through ',
         h('a', { href: '../options/options.html#sync', target: '_blank' }, 'Phone & sync'),
@@ -596,6 +718,7 @@ document.addEventListener('keydown', (e) => {
     const k = e.key;
     if (k === 'Escape') { e.preventDefault(); leaveStudy(); return; }
     if ((k === 'z' || k === 'Z') && !e.altKey && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
+    if (session.card && (k === 'Delete' || (mod && k === 'Backspace'))) { e.preventDefault(); confirmDelete(); return; }
     if (mod || e.altKey) return;
     // A focused button (Tab) answers Enter/Space itself.
     if ((k === 'Enter' || k === ' ') && e.target.closest?.('button, a')) return;

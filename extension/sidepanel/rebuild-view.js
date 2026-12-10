@@ -62,6 +62,7 @@ export async function openRebuild(app, setId) {
       settings: app.settings,
       range: { from: null, to: null },
       existing: [],
+      figures: set.figures || [],
       signal: ctrl.signal,
       onProgress: (p) => {
         bar.style.width = Math.round(100 * (p.done || 0) / Math.max(1, p.total || 1)) + '%';

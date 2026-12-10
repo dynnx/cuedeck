@@ -1,0 +1,907 @@
+{
+ "id": "mxe2teh52828zk",
+ "key": "yt:z92Y8TJPg0I",
+ "source": {
+  "kind": "youtube",
+  "key": "yt:z92Y8TJPg0I",
+  "title": "Learn Calculus 1 From Scratch (Full Course)",
+  "url": "https://www.youtube.com/watch?v=z92Y8TJPg0I",
+  "videoId": "z92Y8TJPg0I",
+  "channel": "BriTheMathGuy"
+ },
+ "deckName": "CueDeck::Learn Calculus 1 From Scratch (Full Course)",
+ "mode": "math",
+ "createdAt": 1796701336327,
+ "cards": [
+  {
+   "id": "calc-01",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Which three ideas does all of Calculus 1 come back to?",
+   "back": "Approach (limits), change (derivatives) and accumulation (integrals).",
+   "hint": "One for each main topic.",
+   "extra": "",
+   "t": 0,
+   "tags": [
+    "overview"
+   ]
+  },
+  {
+   "id": "calc-02",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "In calculus problems, what usually goes wrong more often than the algebra?",
+   "back": "Choosing the wrong technique for the problem.",
+   "hint": "Recognising the problem type comes first.",
+   "extra": "Before computing, name the case: substitute, factor and cancel, combine fractions, conjugate, or a trig limit.",
+   "t": 51,
+   "tags": [
+    "overview"
+   ]
+  },
+  {
+   "id": "calc-03",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What does \\( \\lim_{x \\to a} f(x) = L \\) mean?",
+   "back": "As \\( x \\) gets close to \\( a \\), \\( f(x) \\) gets close to \\( L \\).",
+   "hint": "It is about nearby values.",
+   "extra": "The value at \\( a \\) itself does not matter; \\( f(a) \\) may not even exist.",
+   "t": 182,
+   "tags": [
+    "limits"
+   ]
+  },
+  {
+   "id": "calc-04",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Why is \\( \\lim_{x \\to a} f(x) \\) not always equal to \\( f(a) \\)?",
+   "back": "The limit is where \\( f \\) is heading near \\( a \\); \\( f(a) \\) is where it actually sits, and the two can differ.",
+   "hint": "Think of a hole in the graph.",
+   "extra": "",
+   "t": 269,
+   "tags": [
+    "limits",
+    "misconception"
+   ]
+  },
+  {
+   "id": "calc-05",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 1} \\dfrac{x^2-1}{x-1} \\).",
+   "back": "\\( 2 \\)",
+   "hint": "Substituting gives 0/0, so factor.",
+   "extra": "<ol><li>Factor: \\( x^2-1 = (x-1)(x+1) \\).</li><li>Cancel \\( x-1 \\) (allowed, since \\( x \\neq 1 \\)).</li><li>Substitute into \\( x+1 \\): \\( 1+1 = 2 \\).</li></ol>",
+   "t": 300,
+   "tags": [
+    "limits",
+    "factor-and-cancel"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "Limit 2, but no value at x = 1",
+    "x": "x",
+    "y": "",
+    "expr": "(x^2-1)/(x-1)",
+    "range": "-2 to 4",
+    "items": [
+     {
+      "label": "hole at (1, 2)",
+      "value": "1",
+      "group": "hole"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-06",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the first thing to try when evaluating a limit?",
+   "back": "Direct substitution: plug in the value.",
+   "hint": "The simplest technique.",
+   "extra": "If you get a real number, that is the limit. If you get \\( \\tfrac{0}{0} \\), you need algebra first.",
+   "t": 393.855,
+   "tags": [
+    "limits",
+    "substitution"
+   ]
+  },
+  {
+   "id": "calc-07",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 3} (x^2 + 2x - 1) \\).",
+   "back": "\\( 14 \\)",
+   "hint": "Polynomials: just substitute.",
+   "extra": "<ol><li>Substitute \\( x = 3 \\): \\( 9 + 6 - 1 \\).</li><li>\\( = 14 \\).</li></ol>",
+   "t": 476,
+   "tags": [
+    "limits",
+    "substitution"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "x^2 + 2x - 1",
+    "range": "0 to 5",
+    "items": [
+     {
+      "label": "limit 14",
+      "value": "3",
+      "group": "point"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-08",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What does getting \\( \\tfrac{0}{0} \\) after substituting into a limit tell you?",
+   "back": "It is an indeterminate form: the limit may still exist, but you must simplify first.",
+   "hint": "It is not an answer.",
+   "extra": "Usually factor and cancel, combine fractions, or multiply by the conjugate.",
+   "t": 540,
+   "tags": [
+    "limits",
+    "indeterminate"
+   ]
+  },
+  {
+   "id": "calc-09",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 2} \\dfrac{x^2 + x - 6}{x - 5} \\).",
+   "back": "\\( 0 \\)",
+   "hint": "Check the denominator before factoring.",
+   "extra": "<ol><li>Substitute \\( x = 2 \\): top \\( 4 + 2 - 6 = 0 \\), bottom \\( 2 - 5 = -3 \\).</li><li>\\( \\tfrac{0}{-3} = 0 \\): only the top is zero, so this is not indeterminate.</li></ol>",
+   "t": 540,
+   "tags": [
+    "limits",
+    "substitution",
+    "misconception"
+   ]
+  },
+  {
+   "id": "calc-10",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Which five cases cover most limit problems in Calculus 1?",
+   "back": "Substitute; factor and cancel; combine fractions; multiply by the conjugate; trig limits.",
+   "hint": "Start with the easiest one.",
+   "extra": "",
+   "t": 725,
+   "tags": [
+    "limits",
+    "techniques"
+   ]
+  },
+  {
+   "id": "calc-11",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 0} \\dfrac{\\frac{1}{x+1} - 1}{x} \\).",
+   "back": "\\( -1 \\)",
+   "hint": "A fraction inside a fraction: combine first.",
+   "extra": "<ol><li>Combine the top: \\( \\frac{1}{x+1} - 1 = \\frac{-x}{x+1} \\).</li><li>Divide by \\( x \\): \\( \\frac{-x}{x(x+1)} = \\frac{-1}{x+1} \\).</li><li>Substitute \\( x = 0 \\): \\( -1 \\).</li></ol>",
+   "t": 758,
+   "tags": [
+    "limits",
+    "combine-fractions"
+   ]
+  },
+  {
+   "id": "calc-12",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Which limit technique fits \\( \\lim_{x \\to 4} \\dfrac{\\sqrt{x} - 2}{x - 4} \\), and why?",
+   "back": "Multiply by the conjugate \\( \\sqrt{x} + 2 \\): a square root next to 0/0.",
+   "hint": "Square roots call for a difference of squares.",
+   "extra": "",
+   "t": 868,
+   "tags": [
+    "limits",
+    "conjugate",
+    "techniques"
+   ]
+  },
+  {
+   "id": "calc-13",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 4} \\dfrac{\\sqrt{x} - 2}{x - 4} \\).",
+   "back": "\\( \\tfrac{1}{4} \\)",
+   "hint": "Use the conjugate of the top.",
+   "extra": "<ol><li>Multiply top and bottom by \\( \\sqrt{x} + 2 \\).</li><li>Top becomes \\( x - 4 \\); cancel it with the bottom.</li><li>Left with \\( \\frac{1}{\\sqrt{x} + 2} \\to \\frac{1}{4} \\).</li></ol>",
+   "t": 868,
+   "tags": [
+    "limits",
+    "conjugate"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "(sqrt(x) - 2)/(x - 4)",
+    "range": "0 to 9",
+    "items": [
+     {
+      "label": "limit 1/4",
+      "value": "4",
+      "group": "hole"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-14",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Why does multiplying by the conjugate help with square roots in a limit?",
+   "back": "\\( (a-b)(a+b) = a^2 - b^2 \\) removes the root, so the zero factor can cancel.",
+   "hint": "Difference of squares.",
+   "extra": "",
+   "t": 868,
+   "tags": [
+    "limits",
+    "conjugate"
+   ]
+  },
+  {
+   "id": "calc-15",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is \\( \\lim_{x \\to 0} \\dfrac{\\sin x}{x} \\)?",
+   "back": "\\( 1 \\)",
+   "hint": "The basic trig limit.",
+   "extra": "Worth memorising: most trig limits are rewritten to look like it.",
+   "t": 1065,
+   "tags": [
+    "limits",
+    "trig"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "sin(x)/x",
+    "range": "-10 to 10",
+    "items": [
+     {
+      "label": "limit 1",
+      "value": "0",
+      "group": "hole"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-16",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\lim_{x \\to 0} \\dfrac{\\sin 7x}{x} \\).",
+   "back": "\\( 7 \\)",
+   "hint": "Make the bottom match the inside of sine.",
+   "extra": "<ol><li>Rewrite: \\( \\frac{\\sin 7x}{x} = 7 \\cdot \\frac{\\sin 7x}{7x} \\).</li><li>As \\( x \\to 0 \\), \\( \\frac{\\sin 7x}{7x} \\to 1 \\).</li><li>So the limit is \\( 7 \\cdot 1 = 7 \\).</li></ol>",
+   "t": 1144,
+   "tags": [
+    "limits",
+    "trig"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "sin(7x)/x",
+    "range": "-1.5 to 1.5",
+    "items": [
+     {
+      "label": "limit 7",
+      "value": "0",
+      "group": "hole"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-17",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "When does a two-sided limit \\( \\lim_{x \\to a} f(x) \\) exist?",
+   "back": "When the left-hand and right-hand limits both exist and are equal.",
+   "hint": "Approach from both directions.",
+   "extra": "",
+   "t": 1190,
+   "tags": [
+    "limits",
+    "one-sided"
+   ]
+  },
+  {
+   "id": "calc-18",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is \\( \\lim_{x \\to \\infty} \\dfrac{1}{x} \\)?",
+   "back": "\\( 0 \\)",
+   "hint": "One over a huge number.",
+   "extra": "That is why terms like \\( \\frac{5}{x} \\) or \\( \\frac{3}{x^2} \\) vanish in limits at infinity.",
+   "t": 1785,
+   "tags": [
+    "limits",
+    "infinity"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "Heads to 0 as x grows",
+    "x": "x",
+    "y": "",
+    "expr": "1/x",
+    "range": "0.2 to 10",
+    "items": []
+   }
+  },
+  {
+   "id": "calc-19",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What three conditions make \\( f \\) continuous at \\( x = a \\)?",
+   "back": "\\( f(a) \\) exists, \\( \\lim_{x \\to a} f(x) \\) exists, and they are equal.",
+   "hint": "Value, limit, and agreement.",
+   "extra": "",
+   "t": 1961.033,
+   "tags": [
+    "continuity"
+   ]
+  },
+  {
+   "id": "calc-20",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is a removable discontinuity?",
+   "back": "A hole: the limit exists, but \\( f(a) \\) is missing or different.",
+   "hint": "You could fill it with one point.",
+   "extra": "",
+   "t": 1961.033,
+   "tags": [
+    "continuity",
+    "discontinuity"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "(x^2-4)/(x-2)",
+    "range": "-1 to 5",
+    "items": [
+     {
+      "label": "hole",
+      "value": "2",
+      "group": "hole"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-21",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is a jump discontinuity?",
+   "back": "The left-hand and right-hand limits exist but are different, so the limit does not exist.",
+   "hint": "The graph breaks and restarts at another height.",
+   "extra": "",
+   "t": 1961.033,
+   "tags": [
+    "continuity",
+    "discontinuity"
+   ]
+  },
+  {
+   "id": "calc-22",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What kind of discontinuity happens at a vertical asymptote?",
+   "back": "An infinite discontinuity: the function grows without bound there.",
+   "hint": "Think of \\( \\frac{1}{x} \\) at 0.",
+   "extra": "",
+   "t": 1961.033,
+   "tags": [
+    "continuity",
+    "discontinuity"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "",
+    "x": "x",
+    "y": "",
+    "expr": "1/x",
+    "range": "-4 to 4",
+    "items": [
+     {
+      "label": "x = 0",
+      "value": "0",
+      "group": "asymptote"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-23",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "How do you find the constant \\( k \\) that makes a piecewise function continuous at the break point?",
+   "back": "Set the left-hand and right-hand limits at that point equal, then solve for \\( k \\).",
+   "hint": "Both pieces must meet.",
+   "extra": "",
+   "t": 1961.033,
+   "tags": [
+    "continuity",
+    "piecewise"
+   ]
+  },
+  {
+   "id": "calc-24",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Where are polynomials continuous?",
+   "back": "Everywhere: every real number.",
+   "hint": "No holes, jumps or asymptotes.",
+   "extra": "So their limits are found by direct substitution.",
+   "t": 2400,
+   "tags": [
+    "continuity"
+   ]
+  },
+  {
+   "id": "calc-25",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What does the Intermediate Value Theorem guarantee?",
+   "back": "If \\( f \\) is continuous on \\( [a, b] \\), it takes every value between \\( f(a) \\) and \\( f(b) \\).",
+   "hint": "A continuous graph cannot skip values.",
+   "extra": "For example, if \\( f(a) < 0 < f(b) \\), then \\( f \\) has a root between \\( a \\) and \\( b \\).",
+   "t": 2429,
+   "tags": [
+    "continuity",
+    "ivt"
+   ]
+  },
+  {
+   "id": "calc-26",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What must be true before you can use the Intermediate Value Theorem on \\( [a, b] \\)?",
+   "back": "\\( f \\) must be continuous on \\( [a, b] \\).",
+   "hint": "It is the theorem's one hypothesis.",
+   "extra": "",
+   "t": 2429,
+   "tags": [
+    "continuity",
+    "ivt"
+   ]
+  },
+  {
+   "id": "calc-27",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Why do limits come before derivatives and integrals?",
+   "back": "Derivatives and integrals are both defined as limits.",
+   "hint": "The foundation layer.",
+   "extra": "",
+   "t": 2517,
+   "tags": [
+    "overview",
+    "limits"
+   ]
+  },
+  {
+   "id": "calc-28",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "A ball falls \\( s(t) = 16t^2 \\) feet. What is its average velocity from \\( t = 1 \\) to \\( t = 2 \\) s?",
+   "back": "\\( 48 \\) ft/s",
+   "hint": "Change in distance over change in time.",
+   "extra": "<ol><li>\\( s(2) = 64 \\), \\( s(1) = 16 \\).</li><li>\\( \\frac{64 - 16}{2 - 1} = 48 \\) ft/s.</li></ol>",
+   "t": 2581,
+   "tags": [
+    "derivatives",
+    "average-rate"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "Secant from t = 1 to t = 2",
+    "x": "x",
+    "y": "",
+    "expr": "16x^2",
+    "range": "0 to 2.5",
+    "items": [
+     {
+      "label": "slope 48",
+      "value": "1 to 2",
+      "group": "secant"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-29",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What does the slope of a secant line through two points on a curve measure?",
+   "back": "The average rate of change between those two points.",
+   "hint": "Two points, one average.",
+   "extra": "",
+   "t": 2789,
+   "tags": [
+    "derivatives",
+    "secant"
+   ]
+  },
+  {
+   "id": "calc-30",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What does the slope of the tangent line at a point measure?",
+   "back": "The instantaneous rate of change: the derivative at that point.",
+   "hint": "The secant with its two points squeezed together.",
+   "extra": "",
+   "t": 2789,
+   "tags": [
+    "derivatives",
+    "tangent"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "Tangent to x² at x = 1",
+    "x": "x",
+    "y": "",
+    "expr": "x^2",
+    "range": "-1 to 3",
+    "items": [
+     {
+      "label": "slope 2",
+      "value": "1",
+      "group": "tangent"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-31",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the limit definition of the derivative \\( f'(x) \\)?",
+   "back": "\\( f'(x) = \\lim_{h \\to 0} \\dfrac{f(x+h) - f(x)}{h} \\)",
+   "hint": "The difference quotient, with h shrinking.",
+   "extra": "The fraction is the slope of a secant line; letting \\( h \\to 0 \\) turns it into the tangent slope.",
+   "t": 2854,
+   "tags": [
+    "derivatives",
+    "definition"
+   ]
+  },
+  {
+   "id": "calc-32",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Use the limit definition to find \\( f'(x) \\) for \\( f(x) = x^2 \\).",
+   "back": "\\( 2x \\)",
+   "hint": "Expand, cancel, then let h go to 0.",
+   "extra": "<ol><li>\\( \\frac{(x+h)^2 - x^2}{h} = \\frac{2xh + h^2}{h} \\).</li><li>Cancel \\( h \\): \\( 2x + h \\).</li><li>Let \\( h \\to 0 \\): \\( 2x \\).</li></ol>",
+   "t": 2958,
+   "tags": [
+    "derivatives",
+    "definition"
+   ]
+  },
+  {
+   "id": "calc-33",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What do \\( f'(x) \\), \\( y' \\) and \\( \\frac{dy}{dx} \\) all mean?",
+   "back": "The derivative of \\( y = f(x) \\) with respect to \\( x \\).",
+   "hint": "Three notations, one idea.",
+   "extra": "",
+   "t": 3138,
+   "tags": [
+    "derivatives",
+    "notation"
+   ]
+  },
+  {
+   "id": "calc-34",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the power rule?",
+   "back": "\\( \\dfrac{d}{dx} x^n = n x^{n-1} \\)",
+   "hint": "Bring the power down, then lower it by one.",
+   "extra": "",
+   "t": 3605,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ]
+  },
+  {
+   "id": "calc-35",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} x^4 \\).",
+   "back": "\\( 4x^3 \\)",
+   "hint": "Power rule.",
+   "extra": "",
+   "t": 3605,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ]
+  },
+  {
+   "id": "calc-36",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the derivative of a constant, and why?",
+   "back": "\\( 0 \\): a constant's graph is a horizontal line, with slope 0.",
+   "hint": "Picture its graph.",
+   "extra": "",
+   "t": 3641,
+   "tags": [
+    "derivatives"
+   ]
+  },
+  {
+   "id": "calc-37",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} (7x) \\).",
+   "back": "\\( 7 \\)",
+   "hint": "A constant multiple stays; \\( x \\) becomes 1.",
+   "extra": "",
+   "t": 3705,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ]
+  },
+  {
+   "id": "calc-38",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Before differentiating \\( \\frac{3}{x^2} \\) or \\( 4\\sqrt{x} \\), what should you rewrite them as?",
+   "back": "A number times \\( x \\) to a power: \\( 3x^{-2} \\), \\( 4x^{1/2} \\).",
+   "hint": "So the power rule applies.",
+   "extra": "",
+   "t": 3774,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ]
+  },
+  {
+   "id": "calc-39",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} \\dfrac{3}{x^2} \\).",
+   "back": "\\( -\\dfrac{6}{x^3} \\)",
+   "hint": "Rewrite with a negative exponent.",
+   "extra": "<ol><li>Rewrite: \\( 3x^{-2} \\).</li><li>Power rule: \\( 3 \\cdot (-2) x^{-3} = -6x^{-3} \\).</li><li>Back to a fraction: \\( -\\frac{6}{x^3} \\).</li></ol>",
+   "t": 3800,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ]
+  },
+  {
+   "id": "calc-40",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} 4\\sqrt{x} \\).",
+   "back": "\\( \\dfrac{2}{\\sqrt{x}} \\)",
+   "hint": "A square root is a power of one half.",
+   "extra": "<ol><li>Rewrite: \\( 4x^{1/2} \\).</li><li>Power rule: \\( 4 \\cdot \\tfrac{1}{2} x^{-1/2} = 2x^{-1/2} \\).</li><li>As a fraction: \\( \\frac{2}{\\sqrt{x}} \\).</li></ol>",
+   "t": 3837,
+   "tags": [
+    "derivatives",
+    "power-rule"
+   ],
+   "visual": {
+    "kind": "plot",
+    "title": "At x = 4 the slope is 2/√4 = 1",
+    "x": "x",
+    "y": "",
+    "expr": "4sqrt(x)",
+    "range": "0 to 6",
+    "items": [
+     {
+      "label": "slope 1",
+      "value": "4",
+      "group": "tangent"
+     }
+    ]
+   }
+  },
+  {
+   "id": "calc-41",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the product rule?",
+   "back": "\\( (fg)' = f'g + fg' \\)",
+   "hint": "Derivative of one times the other, plus the reverse.",
+   "extra": "",
+   "t": 3959,
+   "tags": [
+    "derivatives",
+    "product-rule"
+   ]
+  },
+  {
+   "id": "calc-42",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} \\left( x^2 \\sin x \\right) \\).",
+   "back": "\\( 2x \\sin x + x^2 \\cos x \\)",
+   "hint": "Product rule.",
+   "extra": "<ol><li>\\( f = x^2 \\), \\( f' = 2x \\); \\( g = \\sin x \\), \\( g' = \\cos x \\).</li><li>\\( f'g + fg' = 2x \\sin x + x^2 \\cos x \\).</li></ol>",
+   "t": 3959,
+   "tags": [
+    "derivatives",
+    "product-rule"
+   ]
+  },
+  {
+   "id": "calc-43",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the quotient rule (\"low d-high minus high d-low\")?",
+   "back": "\\( \\left( \\dfrac{f}{g} \\right)' = \\dfrac{g f' - f g'}{g^2} \\)",
+   "hint": "Over the square of what is below.",
+   "extra": "Low = denominator \\( g \\), high = numerator \\( f \\).",
+   "t": 4100,
+   "tags": [
+    "derivatives",
+    "quotient-rule"
+   ]
+  },
+  {
+   "id": "calc-44",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} \\dfrac{x}{x+1} \\).",
+   "back": "\\( \\dfrac{1}{(x+1)^2} \\)",
+   "hint": "Quotient rule.",
+   "extra": "<ol><li>Low \\( = x+1 \\), d-high \\( = 1 \\); high \\( = x \\), d-low \\( = 1 \\).</li><li>\\( \\frac{(x+1)(1) - x(1)}{(x+1)^2} = \\frac{1}{(x+1)^2} \\).</li></ol>",
+   "t": 4100,
+   "tags": [
+    "derivatives",
+    "quotient-rule"
+   ]
+  },
+  {
+   "id": "calc-45",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the quickest way to differentiate \\( \\dfrac{2x+1}{x} \\)?",
+   "back": "Split it into \\( 2 + \\frac{1}{x} \\) and use the power rule: \\( -\\frac{1}{x^2} \\).",
+   "hint": "Not every fraction needs the quotient rule.",
+   "extra": "A single term in the denominator: divide each term on top by it first.",
+   "t": 4194,
+   "tags": [
+    "derivatives",
+    "techniques"
+   ]
+  },
+  {
+   "id": "calc-46",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What is the chain rule?",
+   "back": "\\( \\dfrac{d}{dx} f(g(x)) = f'(g(x)) \\cdot g'(x) \\)",
+   "hint": "Outside derivative, inside kept, times inside derivative.",
+   "extra": "",
+   "t": 4287,
+   "tags": [
+    "derivatives",
+    "chain-rule"
+   ]
+  },
+  {
+   "id": "calc-47",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Find \\( \\dfrac{d}{dx} (3x+1)^5 \\).",
+   "back": "\\( 15(3x+1)^4 \\)",
+   "hint": "Chain rule: the inside is \\( 3x+1 \\).",
+   "extra": "<ol><li>Outside: \\( 5(\\,\\cdot\\,)^4 \\), inside kept: \\( 5(3x+1)^4 \\).</li><li>Times the inside's derivative, 3: \\( 15(3x+1)^4 \\).</li></ol>",
+   "t": 4287,
+   "tags": [
+    "derivatives",
+    "chain-rule"
+   ]
+  },
+  {
+   "id": "calc-48",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "What are the derivatives of \\( \\sin x \\), \\( \\cos x \\) and \\( \\tan x \\)?",
+   "back": "\\( \\cos x \\), \\( -\\sin x \\), \\( \\sec^2 x \\)",
+   "hint": "Only one of the three gets a minus sign.",
+   "extra": "",
+   "t": 4665,
+   "tags": [
+    "derivatives",
+    "trig"
+   ]
+  },
+  {
+   "id": "calc-49",
+   "selected": true,
+   "context": "",
+   "type": "basic",
+   "front": "Which trig functions have a minus sign in their derivative?",
+   "back": "The \"co\" functions: \\( \\cos x \\), \\( \\cot x \\) and \\( \\csc x \\).",
+   "hint": "Look at the first two letters.",
+   "extra": "\\( (\\cos x)' = -\\sin x \\), \\( (\\cot x)' = -\\csc^2 x \\), \\( (\\csc x)' = -\\csc x \\cot x \\).",
+   "t": 4665,
+   "tags": [
+    "derivatives",
+    "trig"
+   ]
+  }
+ ]
+}

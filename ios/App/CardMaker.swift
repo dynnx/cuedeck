@@ -73,6 +73,18 @@ let makerLog = Logger(subsystem: "io.github.dynnx.cuedeck", category: "cards")
 /// The tag on an assignment card whose answer the model wasn't sure of.
 let checkAnswerTag = "check-answer"
 
+/// The on-device model slips on arithmetic: a calculated answer whose working doesn't add up,
+/// or that shows no working at all, is tagged for the student to check (WorkingCheck).
+func flagWorking(_ card: DraftCard) -> DraftCard {
+    guard card.type == .basic, !card.tags.contains(checkAnswerTag) else { return card }
+    let bad = WorkingCheck.problem(back: card.back, extra: card.extra) != nil
+        || WorkingCheck.missingWorking(front: card.front, back: card.back, extra: card.extra)
+    guard bad else { return card }
+    var c = card
+    c.tags.append(checkAnswerTag)
+    return c
+}
+
 /// What the pages are: notes to learn from, or an assignment whose questions become the cards.
 enum Material: String, CaseIterable, Identifiable {
     case notes, assignment
@@ -83,17 +95,20 @@ enum Material: String, CaseIterable, Identifiable {
 enum CardMaker {
     /// Cleans the pages in range, then makes cards chunk by chunk (or with the offline rules).
     /// `progress` is called on each step; cancelling the task stops between chunks.
-    static func make(_ pages: [PageText], title: String, options: MakeOptions,
+    static func make(_ pages: [PageText], title: String, options: MakeOptions, figures: [PageFigure] = [],
                      progress: @escaping @Sendable (MakeProgress) async -> Void) async throws -> [DraftCard] {
         let inRange = pages.filter { options.pages.contains($0.number) }
-        let clean = PDFText.clean(inRange).filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let figures = figures.filter { options.pages.contains($0.page) }
+        let clean = PDFText.clean(inRange).filter { !Figures.strip($0.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !clean.isEmpty else { throw MakeError.noText }
         let total = options.pages.count
+        // Without the model the figure markers are only noise in the text.
+        let unmarked = { (ps: [PageText]) in ps.map { PageText(number: $0.number, text: Figures.strip($0.text)) } }
 
         if !options.useModel && options.assignment {
             await progress(MakeProgress(page: total, pageCount: total, cards: 0))
             // Raw page text: cleaning joins lines, and the question numbers live at line starts.
-            let cards = AssignmentText.cards(inRange)
+            let cards = AssignmentText.cards(unmarked(inRange)).map { attachFigure($0, number: 0, figures: figures, front: true) }
             guard !cards.isEmpty else { throw MakeError.noQuestions }
             return cards
         }
@@ -101,7 +116,7 @@ enum CardMaker {
         if !options.useModel {
             await progress(MakeProgress(page: options.pages.upperBound - options.pages.lowerBound + 1, pageCount: total, cards: 0))
             let limit = switch options.amount { case .fewer: 15; case .normal: 40; case .more: 80 }
-            let cards = CardDedup.unique(DefinitionCards.make(clean, limit: limit))
+            let cards = CardDedup.unique(DefinitionCards.make(unmarked(clean), limit: limit))
             guard !cards.isEmpty else { throw MakeError.nothing }
             return cards
         }
@@ -109,12 +124,33 @@ enum CardMaker {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             if options.assignment {
-                return try await AssignmentCards.make(clean, title: title, options: options, total: total, progress: progress)
+                return try await AssignmentCards.make(clean, title: title, options: options, total: total, figures: figures, progress: progress)
             }
-            return try await ModelCards.make(clean, title: title, options: options, total: total, progress: progress)
+            return try await ModelCards.make(clean, title: title, options: options, total: total, figures: figures, progress: progress)
         }
         #endif
         throw MakeError.nothing
+    }
+
+    /// Puts figure `number` on the card (the one the model chose), or, for a card that asks about
+    /// "the diagram" on a page with exactly one figure, that one. Markers the model copied into the
+    /// text become plain words. `front`: show it with the question (nil: when the question
+    /// mentions a picture).
+    static func attachFigure(_ card: DraftCard, number: Int, figures: [PageFigure], front: Bool? = nil) -> DraftCard {
+        var c = card
+        c.front = Figures.unmark(c.front); c.back = Figures.unmark(c.back)
+        c.hint = Figures.unmark(c.hint); c.extra = Figures.unmark(c.extra)
+        guard c.image == nil, !figures.isEmpty else { return c }
+        var fig = number > 0 ? figures.first { $0.number == number } : nil
+        if fig == nil, Figures.mentionsFigure(c.front), let p = c.page {
+            let onPage = figures.filter { $0.page == p }
+            if onPage.count == 1 { fig = onPage[0] }
+        }
+        guard let fig else { return c }
+        c.image = fig.dataURL
+        c.imageFront = c.type != .cloze && (front ?? Figures.mentionsFigure(c.front))
+        if c.page == nil { c.page = fig.page }
+        return c
     }
 }
 
@@ -138,10 +174,12 @@ struct GeneratedCard {
     var back: String
     @Guide(description: "A nudge under 10 words that never contains the answer, or empty")
     var hint: String
-    @Guide(description: "Optional: one sentence of explanation, or for a worked problem the steps as <ol><li>…</li></ol>; else empty")
+    @Guide(description: "How you get the answer: for a calculated answer the working as <ol><li>…</li></ol> (formula, numbers plugged in, result); else one sentence on why, or empty")
     var extra: String
     @Guide(description: "The number in the [Page n] marker above the text this card comes from")
     var page: Int
+    @Guide(description: "The n of the [Figure n] this card asks about or needs to show, else 0")
+    var figure: Int
     @Guide(description: "0 to 3 short lowercase topic tags", .maximumCount(3))
     var tags: [String]
 }
@@ -165,8 +203,19 @@ enum ModelCards {
     9. Formatting: write HTML, not markdown. <b> around the one key word, <ol><li>…</li></ol> for ordered steps, LaTeX \\( … \\) for all math. No other tags.
     10. "page": copy the number from the [Page n] marker above the text the card comes from.
     11. "tags": 0–3 short lowercase topic tags.
+    12. Calculated answers (any subject): when the answer is worked out from numbers in the question, "extra" MUST show how, as <ol><li>…</li></ol>: the formula, the numbers plugged in with the arithmetic written out, then the result with its unit, e.g. <ol><li>\\( a = \\frac{v_f - v_i}{t} \\)</li><li>\\( a = \\frac{19000 - 8000}{25} = \\frac{11000}{25} \\)</li><li>\\( a = 440\\ \\text{m/s}^2 \\)</li></ol>. Do the arithmetic step by step; the last step must equal "back" exactly. Never fill "extra" with a sentence that restates the question.
     Most cards should be "basic". Use "cloze" for a statement where one key term is best recalled in context.
     Write the cards in the same language as the text.
+    """
+
+    /// Only when the pages have pictures ("[Figure n: …]" markers from PageScan).
+    static let figureRules = """
+
+    FIGURES
+    [Figure n: words] marks a diagram, graph, map or picture on the page, with the words written in it. The card shows the picture when you set "figure" to n.
+    - Make a card for each figure worth learning: what it shows, or what a label points to, e.g. "In the diagram of a plant cell, what is the structure labeled A?" with "figure" set.
+    - A question that needs the picture to be answered must set "figure". Write "the diagram" or "the graph" in it, never "[Figure n]".
+    - Every other card: "figure" = 0.
     """
 
     // The extension's MODES.math guide, without the diagram part (the phone draws none).
@@ -182,11 +231,11 @@ enum ModelCards {
     - Check every computed answer by redoing the calculation. If you are not certain a result is right, skip that problem.
     """
 
-    static func make(_ pages: [PageText], title: String, options: MakeOptions, total: Int,
+    static func make(_ pages: [PageText], title: String, options: MakeOptions, total: Int, figures: [PageFigure] = [],
                      progress: @escaping @Sendable (MakeProgress) async -> Void) async throws -> [DraftCard] {
         let model = SystemLanguageModel.default
-        let isMath = MathDetect.isMath(title: title, text: pages.map(\.text).joined(separator: "\n"))
-        let instructions = rules + (isMath ? mathRules : "")
+        let isMath = MathDetect.isMath(title: title, text: Figures.strip(pages.map(\.text).joined(separator: "\n")))
+        let instructions = rules + (isMath ? mathRules : "") + (figures.isEmpty ? "" : figureRules)
         let size = await chunkChars(model: model, instructions: instructions)
         let chunks = Chunker.chunks(pages, maxChars: size)
         makerLog.info("context \(model.contextSize, privacy: .public) tokens, chunk \(size, privacy: .public) chars, \(chunks.count, privacy: .public) chunks, math \(isMath, privacy: .public)")
@@ -200,7 +249,7 @@ enum ModelCards {
             try Task.checkCancellation()
             await progress(MakeProgress(page: chunk.pages.lowerBound - first + 1, pageCount: total, cards: cards.count))
             do {
-                let made = try await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true)
+                let made = try await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true, figures: figures)
                 answered += 1
                 cards = CardDedup.unique(cards + made)
             } catch is CancellationError {
@@ -219,7 +268,7 @@ enum ModelCards {
             try Task.checkCancellation()
             await progress(MakeProgress(page: page.number - first + 1, pageCount: total, cards: cards.count, revisit: true))
             for chunk in Chunker.chunks([page], maxChars: size) {
-                if let made = try? await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true) {
+                if let made = try? await generate(chunk, instructions: instructions, title: title, amount: options.amount, model: model, splitOnOverflow: true, figures: figures) {
                     cards = CardDedup.unique(cards + made)
                 }
             }
@@ -252,11 +301,11 @@ enum ModelCards {
     }
 
     static func generate(_ chunk: TextChunk, instructions: String, title: String, amount: CardAmount,
-                         model: SystemLanguageModel, splitOnOverflow: Bool) async throws -> [DraftCard] {
+                         model: SystemLanguageModel, splitOnOverflow: Bool, figures: [PageFigure] = []) async throws -> [DraftCard] {
         let n = amount.target(words: chunk.words)
         let session = LanguageModelSession(model: model, instructions: instructions)
         let prompt = """
-        Write about \(n) flashcard\(n == 1 ? "" : "s") from this part of "\(title)". Cover every idea worth remembering in it, from each page.\(isMathPrompt(instructions) ? " When the text works an example to a result, make a basic card that asks for that result (back = the result, extra = the steps as <ol><li>…</li></ol>)." : "")
+        Write about \(n) flashcard\(n == 1 ? "" : "s") from this part of "\(title)". Cover every idea worth remembering in it, from each page.\(isMathPrompt(instructions) ? " When the text works an example to a result, make a basic card that asks for that result (back = the result, extra = the steps as <ol><li>…</li></ol>)." : " When an answer is calculated, extra shows the working as <ol><li>…</li></ol>.")
 
         \(chunk.text)
         """
@@ -264,11 +313,13 @@ enum ModelCards {
             let response = try await session.respond(to: prompt, generating: GeneratedDeck.self,
                                                      options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 1700))
             makerLog.info("chunk p\(chunk.pages.lowerBound, privacy: .public)-\(chunk.pages.upperBound, privacy: .public): \(response.content.cards.count, privacy: .public) cards from the model")
-            return response.content.cards.compactMap { g in
+            let cards = response.content.cards.compactMap { g in
                 let page = chunk.pages.contains(g.page) ? g.page : chunk.pages.lowerBound
                 return CardCleanup.tidy(DraftCard(type: g.type == "cloze" ? .cloze : .basic, front: g.front, back: g.back,
                                                   hint: g.hint, extra: g.extra, page: page, tags: g.tags))
+                    .map { CardMaker.attachFigure($0, number: g.figure, figures: figures) }
             }
+            return await Working.fill(cards, model: model)
         } catch {
             if Task.isCancelled { throw CancellationError() }
             let kind = classify(error)
@@ -278,7 +329,7 @@ enum ModelCards {
                 let halves = Chunker.chunks(split(chunk), maxChars: max(400, chunk.text.count / 2 + 50))
                 var out: [DraftCard] = []
                 for h in halves {
-                    out += (try? await generate(h, instructions: instructions, title: title, amount: amount, model: model, splitOnOverflow: false)) ?? []
+                    out += (try? await generate(h, instructions: instructions, title: title, amount: amount, model: model, splitOnOverflow: false, figures: figures)) ?? []
                 }
                 return out
             }
@@ -294,7 +345,7 @@ enum ModelCards {
         var cur = chunk.pages.lowerBound
         var text = ""
         for line in chunk.text.components(separatedBy: "\n") {
-            if let m = line.firstMatch(of: /^\[Page (\d+)\]$/), let n = Int(m.1) {
+            if let m = line.firstMatch(of: #/^\[Page (\d+)\]$/#), let n = Int(m.1) {
                 if !text.isEmpty { pages.append(PageText(number: cur, text: text)) }
                 cur = n; text = ""
             } else {
@@ -342,16 +393,65 @@ struct GeneratedQuestion {
     var answer: String
     @Guide(description: "Multiple choice: the other choices' text, without letters. Otherwise up to 3 plausible wrong answers", .maximumCount(3))
     var wrong: [String]
-    @Guide(description: "One sentence of explanation, or for a math problem the steps as <ol><li>…</li></ol>; else empty")
+    @Guide(description: "How you get the answer: for a calculated answer the working as <ol><li>…</li></ol> (formula, numbers plugged in, result); else one sentence on why, or empty")
     var extra: String
     @Guide(description: "The number in the [Page n] marker above the question")
     var page: Int
+    @Guide(description: "The n of the [Figure n] (diagram, graph, map or picture) the question needs, else 0")
+    var figure: Int
     @Guide(description: "true when you are not sure the answer is right")
     var unsure: Bool
 }
 
 /// Homework, worksheets and quizzes: a card per question, answered by the on-device model
 /// (or with the answer the student wrote, when it is right).
+/// The working for a calculated answer, asked for on its own when a card came without it (or
+/// with working that doesn't add up): a small request the on-device model gets right far more
+/// often than inside a whole deck.
+@available(iOS 26.0, *)
+@Generable(description: "How a calculated answer is worked out")
+struct GeneratedWorking {
+    @Guide(description: "2 to 4 short steps: the formula, then the numbers put in with the arithmetic written out, then the result with its unit", .maximumCount(4))
+    var steps: [String]
+}
+
+@available(iOS 26.0, *)
+enum Working {
+    /// At most this many extra requests per part of the document.
+    static let maxPerChunk = 12
+
+    static func needs(_ c: DraftCard) -> Bool {
+        c.type == .basic && (WorkingCheck.problem(back: c.back, extra: c.extra) != nil
+            || WorkingCheck.missingWorking(front: c.front, back: c.back, extra: c.extra))
+    }
+
+    /// Cards whose calculated answer has no working get it; working that doesn't end at the
+    /// answer is not used. What still fails is tagged "check-answer" (flagWorking).
+    static func fill(_ cards: [DraftCard], model: SystemLanguageModel) async -> [DraftCard] {
+        var out = cards
+        var asked = 0
+        for i in out.indices where needs(out[i]) && asked < maxPerChunk {
+            if Task.isCancelled { break }
+            asked += 1
+            let c = out[i]
+            let session = LanguageModelSession(model: model, instructions: "You show how a calculated answer is worked out, step by step. Do the arithmetic carefully and check it: the last step must equal the given answer.")
+            let prompt = "Question: \(c.front)\nAnswer: \(c.back)\nShow how to work out this answer."
+            guard let r = try? await session.respond(to: prompt, generating: GeneratedWorking.self,
+                                                     options: GenerationOptions(temperature: 0.1, maximumResponseTokens: 400)) else { continue }
+            let steps = r.content.steps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard steps.count >= 2 else { continue }
+            var next = c
+            next.extra = "<ol>" + steps.map { "<li>\(escape($0))</li>" }.joined() + "</ol>"
+            if !needs(next) { out[i] = next }
+        }
+        return out.map(flagWorking)
+    }
+
+    private static func escape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
+
 @available(iOS 26.0, *)
 enum AssignmentCards {
     static let rules = """
@@ -362,16 +462,22 @@ enum AssignmentCards {
     2. "question": the question as a student should study it, complete and self-contained. If it depends on a passage, table or diagram, include the needed facts in the question. Leave the answer choices out.
     3. "answer": the correct answer, short. If an answer is written on the page and it is right, use it; otherwise work it out carefully yourself. For multiple choice, write the correct choice's text, not its letter.
     4. "wrong": for multiple choice, the other choices' text from the page. Otherwise up to 3 plausible wrong answers a student might give, each about as long as the answer. Never the correct answer.
-    5. "extra": one sentence on why, or for a math problem the steps as <ol><li>…</li></ol> of 2–5 short steps.
+    5. "extra": how you get the answer. For a calculated answer, the working as <ol><li>…</li></ol> of 2–5 short steps: the formula, the numbers plugged in with the arithmetic written out, the result with its unit; the last step must equal "answer". Otherwise one sentence on why.
     6. Check every computed answer by doing the calculation again. Set "unsure" to true when you are not certain.
     7. Formatting: HTML, not markdown. Write ALL math in LaTeX \\( … \\).
     8. "page": copy the number from the [Page n] marker above the question.
     Write in the same language as the assignment.
     """
 
-    static func make(_ pages: [PageText], title: String, options: MakeOptions, total: Int,
+    /// Only when the pages have pictures.
+    static let figureRule = """
+    9. [Figure n: words] marks a diagram, graph, map or picture, with the words written in it. When a question needs it ("use the graph", "the diagram below", "label A"), set "figure" to n and keep the question's words about it. Otherwise "figure" = 0. Never write "[Figure n]" in a card.
+    """
+
+    static func make(_ pages: [PageText], title: String, options: MakeOptions, total: Int, figures: [PageFigure] = [],
                      progress: @escaping @Sendable (MakeProgress) async -> Void) async throws -> [DraftCard] {
         let model = SystemLanguageModel.default
+        let rules = figures.isEmpty ? Self.rules : Self.rules + figureRule
         let size = await ModelCards.chunkChars(model: model, instructions: rules)
         let chunks = Chunker.chunks(pages, maxChars: size)
         let first = options.pages.lowerBound
@@ -383,7 +489,7 @@ enum AssignmentCards {
             try Task.checkCancellation()
             await progress(MakeProgress(page: chunk.pages.lowerBound - first + 1, pageCount: total, cards: cards.count))
             do {
-                cards += try await generate(chunk, model: model)
+                cards += try await generate(chunk, model: model, rules: rules, figures: figures)
                 answered += 1
             } catch is CancellationError {
                 throw CancellationError()
@@ -396,14 +502,15 @@ enum AssignmentCards {
         if cards.isEmpty {
             if languageFailures > 0 { throw MakeError.language }
             // The model found nothing: the numbered-question reader may still.
-            let offline = AssignmentText.cards(pages)
+            let offline = AssignmentText.cards(pages.map { PageText(number: $0.number, text: Figures.strip($0.text)) })
+                .map { CardMaker.attachFigure($0, number: 0, figures: figures, front: true) }
             if !offline.isEmpty { return offline }
             throw answered == 0 ? MakeError.modelFailed : MakeError.noQuestions
         }
         return cards
     }
 
-    static func generate(_ chunk: TextChunk, model: SystemLanguageModel) async throws -> [DraftCard] {
+    static func generate(_ chunk: TextChunk, model: SystemLanguageModel, rules: String = Self.rules, figures: [PageFigure] = []) async throws -> [DraftCard] {
         let session = LanguageModelSession(model: model, instructions: rules)
         let prompt = """
         Make one flashcard for each question in this part of the assignment, with the correct answer.
@@ -413,15 +520,16 @@ enum AssignmentCards {
         do {
             let response = try await session.respond(to: prompt, generating: GeneratedAssignment.self,
                                                      options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 1700))
-            return response.content.questions.compactMap { g in
+            let cards: [DraftCard] = response.content.questions.compactMap { g in
                 let page = chunk.pages.contains(g.page) ? g.page : chunk.pages.lowerBound
                 let raw = DraftCard(type: .basic, front: g.question.trimmingCharacters(in: .whitespacesAndNewlines), back: g.answer,
                                     extra: g.extra, page: page, tags: g.unsure ? [AssignmentCards.checkTag] : [])
                 // Cleanup drops cards that mention "the passage"; on a worksheet those are real questions.
                 guard var c = CardCleanup.tidy(raw) ?? (raw.front.isEmpty ? nil : raw) else { return nil }
-                c.wrong = g.wrong.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                return c
+                c.wrong = g.wrong.map { Figures.unmark($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.filter { !$0.isEmpty }
+                return CardMaker.attachFigure(c, number: g.figure, figures: figures, front: true)
             }
+            return await Working.fill(cards, model: model)
         } catch {
             if Task.isCancelled { throw CancellationError() }
             throw ModelCards.classify(error)

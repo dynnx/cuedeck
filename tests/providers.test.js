@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GeminiProvider, AnthropicProvider, BuiltinProvider } from '../extension/lib/providers.js';
-import { generateCards } from '../extension/lib/generate.js';
+import { GeminiProvider, AnthropicProvider, BuiltinProvider, releaseBuiltin } from '../extension/lib/providers.js';
+import { generateCards, warmUpCards } from '../extension/lib/generate.js';
 import { DEFAULTS, mergeSettings } from '../extension/lib/settings.js';
 import { CARDS_SCHEMA } from '../extension/lib/prompts.js';
 
@@ -115,7 +115,124 @@ test('Chrome built-in: session per chunk, responseConstraint, too-long sections 
     assert.ok(prompts.every((p) => p.constraint && p.hint && p.system === 'system'));
     assert.ok(prompts.every((p) => p.len / 4 < 3000 * 0.8 + 500), 'every prompt fits the window');
     assert.equal(await BuiltinProvider.availability(), 'available');
-  } finally { delete globalThis.LanguageModel; }
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+// A fake Chrome LanguageModel. `state` is what availability() says; create() fires
+// downloadprogress the way Chrome does (0 → 1 even for a model already on disk).
+function fakeNano({ state = 'available', progress = [0, 1] } = {}) {
+  const log = { created: 0, destroyed: 0, sessions: [], monitors: 0 };
+  globalThis.LanguageModel = {
+    availability: async () => state,
+    create: async (opts) => {
+      log.created++;
+      if (opts.monitor) {
+        log.monitors++;
+        const t = new EventTarget();
+        opts.monitor(t);
+        for (const loaded of progress) t.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded }));
+      }
+      const session = {
+        dead: false,
+        contextWindow: 9000, contextUsage: 100,
+        measureContextUsage: async (x) => Math.ceil(x.length / 4),
+        clone: async () => { if (session.dead) throw new DOMException('The session was destroyed.', 'InvalidStateError'); return { prompt: session.prompt, destroy() {} }; },
+        prompt: async () => JSON.stringify({ cards: [{ ...CARD, front: `Q ${log.created}-${Math.random()}` }] }),
+        destroy() { session.dead = true; log.destroyed++; },
+      };
+      log.sessions.push(session);
+      return session;
+    },
+  };
+  return log;
+}
+const nanoSettings = () => { const s = mergeSettings(DEFAULTS, {}); s.provider = 'builtin'; return s; };
+const SEGS = [{ start: 0, end: 30, text: 'ATP is the energy currency of the cell and powers most of its work.' }];
+
+test('Chrome built-in: a model already on the computer never says "Downloading"', async () => {
+  const log = fakeNano({ state: 'available' });
+  const status = [];
+  try {
+    await generateCards({ segs: SEGS, settings: nanoSettings(), onStatus: (m) => status.push(m) });
+    assert.ok(!status.some((m) => /Download/i.test(m)), JSON.stringify(status));
+    assert.ok(status.includes("Starting Chrome's on-device AI…"), JSON.stringify(status));
+    assert.equal(status.at(-1) === '' || !/Starting/.test(status.at(-1)), true, 'the start message is cleared');
+    assert.equal(log.monitors, 0);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: when availability() can\'t tell, 0% → 100% is loading, not downloading', async () => {
+  fakeNano({ state: 'available' });
+  globalThis.LanguageModel.availability = async () => { throw new Error('old Chrome'); };
+  const status = [];
+  try {
+    await generateCards({ segs: SEGS, settings: nanoSettings(), onStatus: (m) => status.push(m) });
+    assert.ok(!status.some((m) => /Download/i.test(m)), JSON.stringify(status));
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: a real first download shows its progress', async () => {
+  fakeNano({ state: 'downloadable', progress: [0, 0.4, 1] });
+  const status = [];
+  try {
+    await generateCards({ segs: SEGS, settings: nanoSettings(), onStatus: (m) => status.push(m) });
+    assert.ok(status.includes("Downloading Chrome's on-device model… 40% (one time)"), JSON.stringify(status));
+    assert.ok(status.includes('Download finished. Starting the model…'), JSON.stringify(status));
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: the next run reuses the warm model, and starts it again if Chrome dropped it', async () => {
+  const log = fakeNano({ state: 'available' });
+  const status = [];
+  try {
+    const a = await generateCards({ segs: SEGS, settings: nanoSettings() });
+    const b = await generateCards({ segs: SEGS, settings: nanoSettings(), onStatus: (m) => status.push(m) });
+    assert.ok(a.length && b.length);
+    assert.equal(log.created, 1, 'one model start for two runs');
+    assert.equal(log.destroyed, 0, 'kept between runs');
+    assert.ok(!status.some((m) => /Starting/.test(m)), 'the second run starts straight away');
+    // Chrome threw the kept session away (memory pressure): the next run starts it once more.
+    log.sessions[0].dead = true;
+    const c = await generateCards({ segs: SEGS, settings: nanoSettings() });
+    assert.ok(c.length);
+    assert.equal(log.created, 2);
+    // Freed on request (and after 5 idle minutes).
+    releaseBuiltin();
+    assert.equal(log.sessions[1].dead, true);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: warming up while the person chooses makes Make cards start at once', async () => {
+  const log = fakeNano({ state: 'available' });
+  const status = [];
+  try {
+    const meta = { title: 'Cell biology' };
+    // Two renders in a row (or a warm-up already on its way) load the model once.
+    const [w1, w2] = await Promise.all([warmUpCards(nanoSettings(), { segs: SEGS, meta }), warmUpCards(nanoSettings(), { segs: SEGS, meta })]);
+    assert.deepEqual([w1, w2], ['ready', 'ready']);
+    assert.equal(log.created, 1);
+    const cards = await generateCards({ segs: SEGS, meta, settings: nanoSettings(), onStatus: (m) => status.push(m) });
+    assert.ok(cards.length);
+    assert.equal(log.created, 1, 'the run used the warmed session');
+    assert.ok(!status.some((m) => /Starting|Download/.test(m)), JSON.stringify(status));
+    // Other settings (another card style): a new session, made before the old one goes.
+    const deep = nanoSettings(); deep.gen.mode = 'deep';
+    assert.equal(await warmUpCards(deep, { segs: SEGS, meta }), 'ready');
+    assert.equal(log.created, 2);
+    assert.equal(log.sessions[0].dead, true);
+    assert.equal(log.sessions[1].dead, false);
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
+});
+
+test('Chrome built-in: no warm-up when the model isn\'t on the computer, or for other AIs', async () => {
+  const log = fakeNano({ state: 'downloadable' });
+  try {
+    assert.equal(await warmUpCards(nanoSettings(), { segs: SEGS }), 'skipped', 'a 2 GB download waits for a click');
+    assert.equal(log.created, 0);
+    const other = nanoSettings(); other.provider = 'gemini';
+    assert.equal(await warmUpCards(other, { segs: SEGS }), 'skipped');
+    assert.equal(await warmUpCards(nanoSettings(), { segs: [] }), 'skipped');
+  } finally { delete globalThis.LanguageModel; releaseBuiltin(); }
 });
 
 test('Chrome built-in: unsupported browser explains what to do', async () => {

@@ -104,8 +104,11 @@ export function renderFace(sc, side, { deck, design = {}, hintOpen = false, onHi
   face.append(h('div', { class: 'face-kind' }, kind));
   const hint = String(c.hint || '').trim();
 
+  const picture = typeof c.image === 'string' && /^data:image\//.test(c.image) ? c.image : null;
   if (side === 'front') {
     face.append(h('div', { class: 'q', html: question }));
+    // A picture the question needs ("the diagram below") is shown with it.
+    if (picture && c.imageSide === 'front' && !cloze) face.append(h('div', { class: 'media' }, h('img', { src: picture, alt: 'Picture for the question' })));
     if (hint) {
       if (hintOpen || design.hintButton === false) face.append(h('div', { class: 'hint', html: cardHtml(hint) }));
       else face.append(h('button', { class: 'hint-btn', type: 'button', onclick: onHint, 'aria-keyshortcuts': 'H' }, icon('bulb', 14), 'Show hint', h('kbd', {}, 'H')));
@@ -126,7 +129,7 @@ export function renderFace(sc, side, { deck, design = {}, hintOpen = false, onHi
 
   const fig = diagramHtml(c);
   if (fig) face.append(h('div', { class: 'figure', html: fig }));
-  if (typeof c.image === 'string' && /^data:image\//.test(c.image)) face.append(h('div', { class: 'media' }, h('img', { src: c.image, alt: '' })));
+  if (picture) face.append(h('div', { class: 'media' }, h('img', { src: picture, alt: '' })));
   if (typeof c.audio === 'string' && /^data:audio\//.test(c.audio)) face.append(h('audio', { class: 'audio', src: c.audio, controls: true }));
 
   const ctx = String(c.context || '').trim();

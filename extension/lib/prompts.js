@@ -174,6 +174,7 @@ CARD-WRITING RULES (apply to every card)
 10. Answers stay short even with formatting: a table or list is still one idea, never a dump of everything said.
 11. "t": the [m:ss] timestamp of the transcript paragraph the card comes from, copied exactly (e.g. "12:05"). Use "" if the transcript has no timestamps.
 12. "tags": 0–3 short lowercase topic tags (single words or hyphenated), e.g. "photosynthesis".
+13. Calculated answers (any subject): when the answer is worked out from numbers in the question, "extra" MUST show how, as a short <ol> of 2–4 steps: the formula, then the numbers plugged in with the arithmetic written out, then the result with its unit, e.g. <ol><li>\\( a = \\frac{v_f - v_i}{t} \\)</li><li>\\( a = \\frac{19000 - 8000}{25} = \\frac{11000}{25} \\)</li><li>\\( a = 440\\ \\text{m/s}^2 \\)</li></ol>. Do the arithmetic step by step and check it again: the last step must equal the "back" exactly. Never fill "extra" with a sentence that restates the question or a definition instead of the working.
 
 CARD TYPE
 ${TYPE_RULES[opts.cardType] || TYPE_RULES.mixed}
@@ -181,12 +182,19 @@ ${TYPE_RULES[opts.cardType] || TYPE_RULES.mixed}
 FOCUS: ${mode.label}
 ${mode.guide}
 ${DIFFICULTY[opts.difficulty] || ''}
-${opts.includeExtra === false ? 'Leave "extra" empty.' : '"extra": optional one-sentence explanation, example or mnemonic that deepens understanding (or "").'}
+${opts.includeExtra === false ? 'Leave "extra" empty, except on a calculated answer: there it holds the working (rule 13), always.' : '"extra": how you get the answer, not a restatement of it: the working for a calculated answer (rule 13), else one sentence on why the answer is true, or an example or mnemonic that makes it stick (or "").'}
 ${lang}
 
-${opts.visuals && opts.visuals !== 'off' ? '\n' + visualRules(opts.visuals) + '\n' : ''}
-Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","hint":"…","extra":"…","t":"m:ss","tags":["…"]${opts.visuals && opts.visuals !== 'off' ? ',"visual":{"kind":"none","title":"","x":"","y":"","expr":"","range":"","items":[]}' : ''}}]}`;
+${opts.visuals && opts.visuals !== 'off' ? '\n' + visualRules(opts.visuals) + '\n' : ''}${opts.figures ? '\n' + FIGURE_RULES + '\n' : ''}
+Reply with JSON only, exactly: {"cards":[{"type":"basic"|"cloze"|"reversed","front":"…","back":"…","hint":"…","extra":"…","t":"m:ss","tags":["…"]${opts.figures ? ',"figure":0' : ''}${opts.visuals && opts.visuals !== 'off' ? ',"visual":{"kind":"none","title":"","x":"","y":"","expr":"","range":"","items":[]}' : ''}}]}`;
 }
+
+// Pictures in a document: lib/pdf.js and lib/pdf-ocr.js put "[Figure n: …]" in the page text.
+export const FIGURE_RULES = `FIGURES
+"[Figure n: what it shows]" in the text marks a diagram, graph, map or picture on the page, with the words written in it. The card shows the picture when you set "figure" to n.
+- Make a card for each figure worth learning: what it shows, or what a label points to, e.g. "In the diagram of a plant cell, what is the structure labeled A?" with "figure" set.
+- A question that needs the picture to be answered must set "figure", and say "the diagram" or "the graph" in its words; never write "[Figure n]" in a card.
+- Every other card: "figure": 0.`;
 
 // Diagrams need a capable model: Chrome's on-device model is left out.
 export function wantsVisuals(settings) {
@@ -215,7 +223,15 @@ export function userPrompt({ meta, chunkText, chunkIndex, chunkCount, target, co
 
 // JSON Schema for structured output (OpenAI strict / Chrome responseConstraint / Anthropic tool).
 // cardsSchema({ visuals: true }) adds the "visual" object (see visuals.js).
-export function cardsSchema({ visuals = false } = {}) {
+export function cardsSchema({ visuals = false, figures = false } = {}) {
+  if (figures) {
+    const base = cardsSchema({ visuals });
+    const item = base.properties.cards.items;
+    return {
+      ...base,
+      properties: { cards: { ...base.properties.cards, items: { ...item, properties: { ...item.properties, figure: { type: 'integer' } }, required: [...item.required, 'figure'] } } },
+    };
+  }
   if (!visuals) return CARDS_SCHEMA;
   const item = CARDS_SCHEMA.properties.cards.items;
   return {
@@ -263,6 +279,7 @@ export const REWRITES = {
   cloze: 'Rewrite this as a single cloze card with one meaningful deletion.',
   reverse: 'Rewrite this as a "reversed" term/definition card that works in both directions.',
   example: 'Keep the card, but put a short concrete example that illustrates the answer in "extra".',
+  steps: 'Keep the question. Work the answer out again step by step and put the working in "extra" as a short <ol> (formula, numbers plugged in with the arithmetic written out, result with its unit). If your result differs from the card\'s answer, correct the "back".',
   hint: 'Add a hint',
   visual: 'Add a diagram',
 };
@@ -286,7 +303,7 @@ Reply with JSON only: {"cards":[…]} using the same card format (keep "t" as "$
 // One call per section that fixes the cards the checks flagged (quality.js): statements on the
 // front, references to the video, yes/no questions, long answers, math that fails a check.
 // items: [{ card, problems: ['…'] }].
-export const REPAIR_GUIDE = 'Turn each card into a real question with a short answer, or into a cloze with one meaningful deletion. Keep the same fact and the same type unless the type is the problem. Fix every problem listed for the card; when a math answer is wrong, recompute it carefully and correct it (or drop the card if you cannot be sure).';
+export const REPAIR_GUIDE = 'Turn each card into a real question with a short answer, or into a cloze with one meaningful deletion. Keep the same fact and the same type unless the type is the problem. Fix every problem listed for the card; when a math answer is wrong, recompute it carefully and correct it (or drop the card if you cannot be sure). When the note is missing the working for a calculated answer, work it out again and put the steps in "extra" as a short <ol> (formula, numbers plugged in with the arithmetic written out, result with its unit), correcting the "back" if your result differs.';
 
 export function repairPrompt(items, context) {
   const list = items.map(({ card, problems }, i) => `${i + 1}. ${JSON.stringify({ type: card.type, front: card.front, back: card.back, hint: card.hint || '', extra: card.extra || '' })}

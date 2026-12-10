@@ -808,10 +808,13 @@ export function cardToNote(card, opts = {}) {
   const { source, includeSource = true, includeMedia = true } = opts;
   const media = [];
   let mediaHtml = '';
+  let frontPicture = '';
   if (includeMedia && card.image) {
     const name = `cuedeck-${hash(card.image)}.${extForMime(dataUrlMime(card.image))}`;
     media.push({ name, dataUrl: card.image });
-    mediaHtml += `<img src="${name}">`;
+    // A picture the question needs goes on the front (it then shows on the back too, under the question).
+    if (card.imageSide === 'front' && card.type !== 'cloze') frontPicture = `<div class="cd-media"><img src="${name}"></div>`;
+    else mediaHtml += `<img src="${name}">`;
   }
   if (includeMedia && card.audio) {
     const name = `cuedeck-${hash(card.audio)}.${extForMime(dataUrlMime(card.audio))}`;
@@ -828,7 +831,7 @@ export function cardToNote(card, opts = {}) {
   const diagram = vis ? renderVisual(vis) : '';
   const fields = kind === 'cloze'
     ? { Text: ensureCloze(card.front || ''), Hint: hint, Extra: [card.back, card.extra].filter(Boolean).join('<br><br>'), Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip }
-    : { Front: card.front || '', Back: card.back || '', Hint: hint, Extra: card.extra || '', Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip };
+    : { Front: (card.front || '') + frontPicture, Back: card.back || '', Hint: hint, Extra: card.extra || '', Diagram: diagram, Context: context, Media: mediaHtml, Source: src, Clip: clip };
   // GUID from the source + original card id keeps re-imports of the same card as updates.
   const guid = 'cd' + hash((source?.videoId || source?.url || '') + '|' + (card.id || card.front));
   return { kind, model: buildModels(opts.design)[kind], fields, tags, guid, media };

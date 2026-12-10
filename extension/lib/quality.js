@@ -66,9 +66,111 @@ export function cardIssues(c) {
   } else if (stripHtml(front).length && words(front) <= 2 && c.type === 'basic' && !/\?$/.test(stripHtml(front))) {
     out.push({ code: 'vague', text: 'Very short prompt: the answer may not be clear from it.', fix: 'fix', fixLabel: 'Reword it' });
   }
-  const math = mathProblem(c);
-  if (math) out.push({ code: 'math', text: `This answer may be wrong: ${math}`, fix: 'fix', fixLabel: 'Fix it' });
+  const calc = mathProblem(c);
+  const sums = calc ? '' : arithmeticProblem(c);
+  if (calc || sums) out.push({ code: 'math', text: `This answer may be wrong: ${calc || sums}`, fix: sums ? 'steps' : 'fix', fixLabel: 'Fix it' });
+  else if (missingWorking(c)) {
+    out.push({ code: 'steps', text: 'The answer is calculated, but the note doesn\'t show how.', fix: 'steps', fixLabel: 'Show the working' });
+  }
   return out;
+}
+
+// ---- arithmetic in the working ----
+// Cards with a calculated answer carry their working in "extra" ("a = (19000 − 8000)/25 = 440 m/s²").
+// Pure-number steps are evaluated with visuals.compileExpr (no eval), so a step that doesn't add
+// up, or working that ends somewhere other than the answer on the back, is caught.
+
+const UNITS = new Set(('m s ms kg g mg km cm mm nm um µm h hr hrs min mins sec secs l ml mol n kn j kj w kw kwh pa kpa hz v a ohm ohms ω c °c °f ° k % '
+  + 'mph kph ft lb lbs cal kcal ev mi yd in oz gal rad deg years year yr yrs days day weeks months seconds second minutes minute hours hour '
+  + 'meters meter metres metre grams gram kilograms newtons newton joules joule watts watt liters liter litres litre moles volts amps dollars cents units $ € £').split(' '));
+const NUM_LIT = /^-?(?:\d+\.?\d*|\.\d+)$/;
+
+const decimals = (s) => { const m = /\.(\d+)/.exec(s); return m ? m[1].length : 0; };
+
+/** The value of one side of an "=", or null: plain arithmetic, or (when `unitOk`) a number and a unit. */
+function sideValue(raw, unitOk) {
+  let s = String(raw).replace(/\((,)\)/g, ',').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\$/g, ' $ ').trim();
+  if (!s || !/\d/.test(s)) return null;
+  if (!/[a-z°%$€£µω_]/i.test(s)) {
+    try {
+      const v = visuals.compileExpr(s)(0);
+      return Number.isFinite(v) ? { v, dec: NUM_LIT.test(s.replace(/\s+/g, '')) ? decimals(s) : 12, src: s } : null;
+    } catch { return null; }
+  }
+  if (!unitOk) return null;
+  const m = /^\$?\s*(-?(?:\d+\.?\d*|\.\d+))\s*(.+)$/.exec(s);
+  if (!m) return null;
+  const tokens = m[2].toLowerCase().split(/[\s/*^()·.-]+|\d+/).filter(Boolean);
+  if (!tokens.length || !tokens.every((t) => UNITS.has(t))) return null;
+  return { v: parseFloat(m[1]), dec: decimals(m[1]), src: m[1] };
+}
+
+function close(a, b, approx) {
+  const tol = Math.max(1e-9 * Math.max(Math.abs(a.v), Math.abs(b.v), 1), 0.5 * 10 ** -Math.min(a.dec, b.dec) + 1e-12, approx ? 0.01 * Math.abs(b.v) : 0);
+  return Math.abs(a.v - b.v) <= tol;
+}
+
+const fmt = (n) => String(+n.toPrecision(8));
+/** "((19000-8000)/(25))" → "(19000-8000)/25" for messages. */
+function tidy(src) {
+  let s = src.replace(/\s+/g, '');
+  for (let k = 0; k < 4; k++) s = s.replace(/\((-?[\d.]+)\)/g, '$1');
+  while (s[0] === '(' && s.endsWith(')')) {
+    let d = 0, wraps = true;
+    for (let i = 0; i < s.length - 1; i++) { d += s[i] === '(' ? 1 : s[i] === ')' ? -1 : 0; if (d === 0) { wraps = false; break; } }
+    if (!wraps) break;
+    s = s.slice(1, -1);
+  }
+  return s;
+}
+
+/** Steps of the working: [{ sides: [{v,dec,src}|null], approx }] per line of "extra". */
+function workingLines(extra) {
+  if (typeof visuals.mathText !== 'function' || typeof visuals.compileExpr !== 'function') return [];
+  return visuals.mathText(extra || '').split('¦').map((line) => {
+    const parts = line.split(/=|≈|≅/);
+    if (parts.length < 2) return null;
+    const lead = parts[0].trim();
+    // A unit is read only on the last side, and only when the line computes a named quantity
+    // ("a = … = 440 m/s²"), so "2x = 6" never reads x as a unit.
+    const named = !/\d/.test(lead);
+    return { approx: /≈|≅/.test(line), sides: parts.map((p, i) => sideValue(p, named && i === parts.length - 1)) };
+  }).filter(Boolean);
+}
+
+/** The answer on the back as one number (with an optional unit), else null. */
+function backValue(c) {
+  if (c.type === 'cloze' || typeof visuals.mathText !== 'function') return null;
+  const s = visuals.mathText(c.back || '').replace(/¦/g, ' ').replace(/^(?:about|approximately|approx\.?|≈|=)\s*/, '').replace(/[.;]\s*$/, '').trim();
+  if (!s || s.length > 40) return null;
+  return sideValue(s, true);
+}
+
+// The detail when a step of the written-out arithmetic is wrong, or the working's result is not
+// the card's answer, else ''.
+export function arithmeticProblem(c) {
+  if (!c) return '';
+  let last = null, approx = false;
+  for (const { sides, approx: ap } of workingLines(c.extra)) {
+    let prev = null;
+    for (const s of sides) {
+      if (!s) { prev = null; continue; }
+      if (prev && !close(prev, s, ap)) return `in the working, ${tidy(prev.src)} comes to ${fmt(prev.v)}, not ${tidy(s.src)}.`;
+      prev = s;
+      last = s;
+      approx = ap;
+    }
+  }
+  const back = backValue(c);
+  if (last && back && !close(last, back, approx)) return `the working in the note ends at ${fmt(last.v)}, but the answer says ${fmt(back.v)}.`;
+  return '';
+}
+
+/** A calculated answer (numbers in the question, a number on the back) with no working in "extra". */
+export function missingWorking(c) {
+  if (!c || c.type === 'cloze' || /=/.test(stripHtml(c.extra || ''))) return false;
+  const nums = (stripHtml(c.front || '').match(/\d[\d,]*(?:\.\d+)?/g) || []).length;
+  return nums >= 2 && !!backValue(c);
 }
 
 // The detail when a limit or derivative the card states fails a numeric check, else ''.

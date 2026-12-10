@@ -57,7 +57,15 @@ const llm = http.createServer((req, res) => {
     respond(j);
   });
   function respond(j) {
-    const user = j.messages?.at(-1)?.content || '';
+    const last = j.messages?.at(-1)?.content || '';
+    const user = Array.isArray(last) ? last.filter((p) => p.type === 'text').map((p) => p.text).join('\n') : last;
+    // A scanned page sent as a picture (lib/pdf-ocr.js): its text, and one figure.
+    if (/^Read this page\./.test(user)) {
+      const page = { text: 'The Cell\nThe nucleus holds the cell\'s DNA and controls the cell.\n[Figure 1]\nMitochondria release energy from glucose during respiration.', figures: [{ box: [380, 250, 700, 750], description: 'Diagram of an animal cell, labels: A, nucleus' }] };
+      res.writeHead(200, cors).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(page) }, finish_reason: 'stop' }] }));
+      return;
+    }
+    const system = j.messages?.[0]?.role === 'system' ? j.messages[0].content : '';
     const transcript = user.split('TRANSCRIPT:')[1] || user.split('PASSAGE:')[1] || user;
     const lines = transcript.split('\n').filter((l) => l.trim());
     const cards = lines.slice(0, 6).map((l, i) => {
@@ -68,6 +76,9 @@ const llm = http.createServer((req, res) => {
         ? { type: 'cloze', front: text.replace(word, `{{c1::${word}}}`), back: '', extra: '', t, tags: ['biology'] }
         : { type: 'basic', front: `Card ${i}: what does the video say about ${word.toLowerCase()}?`, back: text.slice(0, 80), extra: 'From the lecture.', t, tags: ['biology'] };
     });
+    // A document with pictures: the first card asks about the first one.
+    const fig = /FIGURES/.test(system) && /\[Figure (\d+)/.exec(transcript);
+    if (fig) cards.unshift({ type: 'basic', front: 'In the diagram of an animal cell, what is the structure labeled A?', back: 'The nucleus', extra: '', t: '', tags: ['biology'], figure: +fig[1] });
     if (/Return \{"ok": true\}/.test(user)) { res.writeHead(200, cors).end(JSON.stringify({ choices: [{ message: { content: '{"ok": true}' } }] })); return; }
     res.writeHead(200, cors).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ cards }) }, finish_reason: 'stop' }] }));
   }
@@ -472,11 +483,84 @@ try {
       const target = document.getElementById('view');
       for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
     });
-    await panel.getByText('This PDF is scanned images; no text to read.').waitFor({ timeout: 15000 });
-    check('P7 dropped scanned PDF: "no text to read" message', true);
+    await panel.getByText('This PDF is scanned pages: pictures of text.').waitFor({ timeout: 15000 });
+    check('P7 dropped scanned PDF with No AI: says why and offers to choose an AI', await panel.getByRole('button', { name: 'Choose an AI' }).isVisible());
     await panel.screenshot({ path: path.join(OUT, 'panel-pdf-scanned.png') });
     await panel.getByRole('button', { name: 'Close' }).click();
     check('P8 closing the message returns to the open PDF', await panel.evaluate(() => window.cuedeck.source?.kind === 'pdf' && !window.cuedeck.pdf));
+    await page.close(); await panel.close();
+  }
+
+  // ===== S. a scanned PDF (a phone scan: each page one photo) read by the AI, figure on a card =====
+  if (want('S')) {
+    const { page, panel } = await openPanel(`${FX}/article.html`, { settings: MOCK_SETTINGS });
+    await panel.getByText('No video here').waitFor({ timeout: 15000 });
+    const before = llmCalls.length;
+    await panel.evaluate(async () => {
+      // The page: printed text and a drawing, as a JPEG, as the only thing on a PDF page.
+      const c = document.createElement('canvas');
+      c.width = 1224; c.height = 1584;
+      const g = c.getContext('2d');
+      g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#222'; g.font = 'bold 56px serif'; g.fillText('The Cell', 120, 200);
+      g.font = '32px serif'; g.fillText("The nucleus holds the cell's DNA and controls the cell.", 120, 300);
+      g.lineWidth = 6; g.strokeStyle = '#333';
+      g.beginPath(); g.ellipse(612, 860, 260, 180, 0, 0, 2 * Math.PI); g.stroke();
+      g.fillStyle = '#888'; g.beginPath(); g.arc(612, 860, 70, 0, 2 * Math.PI); g.fill();
+      g.fillStyle = '#222'; g.fillText('A', 700, 780);
+      g.fillText('Mitochondria release energy from glucose during respiration.', 120, 1250);
+      const jpeg = Uint8Array.from(atob(c.toDataURL('image/jpeg', 0.85).split(',')[1]), (ch) => ch.charCodeAt(0));
+      const enc = new TextEncoder();
+      const parts = [];
+      let len = 0;
+      const add = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+      const content = 'q 612 0 0 792 0 0 cm /Im1 Do Q';
+      const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>',
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`, null];
+      const offs = [];
+      add('%PDF-1.4\n');
+      objs.forEach((o, i) => {
+        offs.push(len);
+        if (o) { add(`${i + 1} 0 obj\n${o}\nendobj\n`); return; }
+        add(`${i + 1} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+        add(jpeg);
+        add('\nendstream\nendobj\n');
+      });
+      const xref = len;
+      add(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+      const dt = new DataTransfer();
+      dt.items.add(new File(parts, 'Scan 9 Dec 2026.pdf', { type: 'application/pdf' }));
+      const target = document.getElementById('view');
+      for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    await panel.getByText('Text ready').waitFor({ timeout: 30000 });
+    const ocr = llmCalls.slice(before).find((j) => Array.isArray(j.messages?.at(-1)?.content));
+    const sent = ocr?.messages.at(-1).content.find((p) => p.type === 'image_url')?.image_url.url || '';
+    const got = await panel.evaluate(() => ({ text: window.cuedeck.transcript.segs.map((s) => s.text).join(' | '), read: window.cuedeck.transcript.readPages, empty: window.cuedeck.transcript.emptyPages,
+      figures: (window.cuedeck.set.figures || []).map((f) => ({ n: f.n, page: f.page, label: f.label, jpeg: /^data:image\/jpeg;base64,/.test(f.image), size: f.image.length })), note: document.querySelector('.tstatus')?.innerText }));
+    check('S1 scanned page sent to the AI as a picture', /^data:image\/jpeg;base64,/.test(sent) && sent.length > 20000, String(sent.length));
+    check('S2 the page text comes back with a figure marker; no pages left out', /nucleus holds/.test(got.text) && /\[Figure 1: Diagram of an animal cell, labels: A, nucleus\]/.test(got.text) && got.read.join() === '1' && got.empty.length === 0, JSON.stringify(got));
+    const pic = await panel.evaluate(async () => {
+      const f = window.cuedeck.set.figures[0];
+      const img = new Image(); img.src = f.image; await img.decode();
+      return { w: img.naturalWidth, h: img.naturalHeight };
+    });
+    // The AI boxed 50% × 32% of the page; trimmed to the drawing it is about 44% × 24%.
+    check('S3 the figure is cut out of the page, trimmed to the drawing, small enough to sync', got.figures.length === 1 && got.figures[0].jpeg && got.figures[0].size <= 110000 && pic.w > pic.h && pic.w < 0.5 * 1600, JSON.stringify({ ...got.figures[0], ...pic }));
+    check('S4 the source says the page was read with AI and a picture found', /1 scanned page read with AI/.test(got.note) && /1 picture found/.test(got.note), got.note);
+    await panel.screenshot({ path: path.join(OUT, 'panel-pdf-ocr.png') });
+    await panel.getByRole('button', { name: 'Make cards' }).click();
+    await panel.getByText(/Made \d+ cards?/).waitFor({ timeout: 30000 });
+    const gen = llmCalls.at(-1);
+    const cards = await panel.evaluate(() => window.cuedeck.set.cards.map((c) => ({ front: c.front, page: c.page, image: !!c.image, side: c.imageSide || null })));
+    check('S5 card prompt explains figures and asks for a "figure" field', /FIGURES/.test(gen.messages[0].content) && /"figure"/.test(JSON.stringify(gen.response_format || gen)), '');
+    const withPic = cards.filter((c) => c.image);
+    check('S6 the card about the diagram shows the picture with the question; others have none', withPic.length === 1 && withPic[0].side === 'front' && /labeled A/.test(withPic[0].front) && cards.length >= 3, JSON.stringify(cards));
+    await panel.getByRole('button', { name: /^Cards/ }).click();
+    await panel.locator('.cardrow .thumb img').first().waitFor({ timeout: 10000 });
+    check('S7 cards view shows the picture and "Show with the question" ticked', await panel.locator('.cardrow').filter({ has: panel.locator('.thumb') }).getByLabel('Show with the question').isChecked());
+    await panel.screenshot({ path: path.join(OUT, 'panel-pdf-ocr-cards.png') });
     await page.close(); await panel.close();
   }
 
