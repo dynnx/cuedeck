@@ -220,10 +220,13 @@ export function plainToTex(src) {
 }
 
 // ---------------------------------------------------------------- tidyMath
+const LOOSE_DOLLAR = /(^|[^$\\])\$(?=[^$\n]{0,199}?[\\^_{}])([^\s$][^$\n]{0,199}?(?<=[^\s\\]))\$(?![$\d])/g;
+
 function tidyText(text) {
   if (!/[a-zA-Z\d√∫π]/.test(text)) return text;
-  // $x^2$ written with single dollars: only when the inside clearly is TeX (prices stay).
-  text = text.replace(/(^|[^$\\])\$([^$\n]{1,200}?)\$(?!\$)/g, (m, pre, body) => (/[\\^_{}]/.test(body) && !/^\s|\s$/.test(body) ? `${pre}\\(${body}\\)` : m));
+  // $x^2$ left here (a bare "<" inside): the rule PROTECT uses, "<" allowed. No space just inside
+  // either dollar, no "\$" closing it, no digit after it, and TeX inside (prices stay).
+  text = text.replace(LOOSE_DOLLAR, (_, pre, body) => `${pre}\\(${body}\\)`);
   if (text.includes('\\(')) {
     // Re-split so the new \( … \) parts stay protected.
     return splitProtected(text).map((p) => (p.keep != null ? p.keep : tidyRuns(p.text))).join('');

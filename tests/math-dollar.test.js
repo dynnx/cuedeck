@@ -25,9 +25,8 @@ test('tidyMath: the shared single-dollar cases', () => {
 });
 
 test('single-dollar math renders, prices do not', () => {
-  // The cases with a note are tidyMath's own quirks ("$a\$ b" ends its TeX in a backslash): kept equal, not drawn.
-  for (const { input, output, note } of CASES) {
-    if (input === output || note) continue;
+  for (const { input, output } of CASES) {
+    if (input === output) continue;
     assert.match(renderMath(input), /<math/, input);
     assert.ok(hasMath(input), input);
   }

@@ -121,17 +121,38 @@
  },
  {
   "input": "$x^2$5",
-  "output": "\\(x^2\\)5",
-  "note": "As tidyMath does today; Pandoc would read it differently."
+  "output": "$x^2$5"
  },
  {
   "input": "$a\\$ b",
-  "output": "\\(a\\\\) b",
-  "note": "As tidyMath does today; Pandoc would read it differently."
+  "output": "$a\\$ b"
  },
  {
   "input": "$a<b^2$ before any sanitizing",
-  "output": "\\(a<b^2\\) before any sanitizing",
-  "note": "As tidyMath does today; Pandoc would read it differently."
+  "output": "\\(a<b^2\\) before any sanitizing"
+ },
+ {
+  "input": "$x^2$ 5",
+  "output": "\\(x^2\\) 5"
+ },
+ {
+  "input": "$x^2$5 and $y^2$",
+  "output": "$x^2$5 and \\(y^2\\)"
+ },
+ {
+  "input": "$x^2\\$ and $y_1$",
+  "output": "$x^2\\$ and \\(y_1\\)"
+ },
+ {
+  "input": "$a<b^2$5",
+  "output": "$a<b^2$5"
+ },
+ {
+  "input": "$a<b\\$ c",
+  "output": "$a<b\\$ c"
+ },
+ {
+  "input": "$a $b<c^2$",
+  "output": "$a \\(b<c^2\\)"
  }
 ]

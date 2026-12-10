@@ -409,8 +409,8 @@ final class MathTests: XCTestCase {
             XCTAssertEqual(MathText.tidy(input), output, input)
             XCTAssertEqual(MathText.singleDollars(input), output, input)
             XCTAssertEqual(MathText.tidy(output), output, "idempotent: \(input)")
-            // What changed is drawn (the noted cases are tidyMath's own quirks, kept equal only).
-            if input != output && c["note"] == nil { XCTAssertTrue(r.transform(input).contains("<math"), input) }
+            // What changed is drawn.
+            if input != output { XCTAssertTrue(r.transform(input).contains("<math"), input) }
         }
     }
 

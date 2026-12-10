@@ -15,8 +15,8 @@ public enum MathText {
     public static func tidy(_ html: String) -> String { tidy(html, plainText: true) }
 
     /// `$ … $` that clearly is TeX becomes `\( … \)`, exactly as tidyMath in extension/lib/math.js
-    /// does: no space just inside either dollar, no line break, no digit or dollar after the
-    /// closing one (but see `dollarsInText`), and a `\ ^ _ { }` inside, so prices ("$5 and $10"),
+    /// does: no space just inside either dollar, no line break, no `\$` as the closing one, no
+    /// digit or dollar after it, and a `\ ^ _ { }` inside, so prices ("$5 and $10"),
     /// `\$`, `$$ … $$`, code and tags stay. An escaped `&lt;` inside is fine (`$x^2&lt;4$`).
     /// Nothing else changes. The cases both sides pass: Tests/CueDeckCoreTests/Fixtures/single-dollar.json.
     public static func singleDollars(_ html: String) -> String { tidy(html, plainText: false) }
@@ -71,35 +71,22 @@ public enum MathText {
         #"\$\$[\s\S]*?\$\$"#, // $$ … $$
         // $ … $ that clearly is TeX (tidy makes it \( … \)), kept whole even with an &lt; inside.
         #"(?<![$\\])\$(?=[^$\n<]{0,199}?[\\^_{}])[^"# + jsSpace + #"$<][^$\n<]{0,199}?(?<=[^"# + jsSpace + #"\\])\$(?![$0-9])"#,
-        #"&[#\w]+;"#, // entities
-        #"(?:https?://|www\.)[^\s<]+"#, // URLs
+        // Entities and URLs as tidyMath's PROTECT has them: ASCII only, and a URL starts a word.
+        #"(?-i:&#?[A-Za-z0-9]+;)"#, // entities
+        #"(?-i:(?<![A-Za-z0-9_]))(?:https?://|www\.)[^"# + jsSpace + #"<]+"#, // URLs
     ].joined(separator: "|"), options: [.caseInsensitive])
 
-    /// `$ … $` left in plain text (the closing dollar before a digit, or a bare "<" inside) whose
-    /// inside is TeX with no space at either end: `\( … \)` (tidyText in extension/lib/math.js).
+    /// `$ … $` left in plain text (a bare "<" inside) by the rule protectedRe uses, "<" allowed:
+    /// no space just inside either dollar, no `\$` closing it, no digit after it, and TeX inside.
+    /// It becomes `\( … \)` (tidyText in extension/lib/math.js).
     static func dollarsInText(_ s: String) -> String {
         guard (s as NSString).contains("$"), s.range(of: "[a-zA-Z0-9√∫π]", options: .regularExpression) != nil else { return s }
-        let ns = s as NSString
-        var out = ""
-        var last = 0
-        for m in looseDollarRe.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            let body = ns.substring(with: m.range(at: 2))
-            let b = body as NSString
-            guard body.range(of: #"[\\^_{}]"#, options: .regularExpression) != nil,
-                  !isJSSpace(b.character(at: 0)), !isJSSpace(b.character(at: b.length - 1)) else { continue }
-            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            out += ns.substring(with: m.range(at: 1)) + "\\(" + body + "\\)"
-            last = m.range.location + m.range.length
-        }
-        return out + ns.substring(from: last)
+        return looseDollarRe.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length),
+                                                      withTemplate: #"$1\\($2\\)"#)
     }
 
-    static let looseDollarRe = try! NSRegularExpression(pattern: #"(^|[^$\\])\$([^$\n]{1,200}?)\$(?!\$)"#)
-
-    static func isJSSpace(_ c: unichar) -> Bool {
-        (0x09...0x0D).contains(c) || c == 0x20 || c == 0xA0 || c == 0x1680 || (0x2000...0x200A).contains(c)
-            || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
-    }
+    static let looseDollarRe = try! NSRegularExpression(pattern:
+        #"(^|[^$\\])\$(?=[^$\n]{0,199}?[\\^_{}])([^"# + jsSpace + #"$][^$\n]{0,199}?(?<=[^"# + jsSpace + #"\\]))\$(?![$0-9])"#)
 
     static func tidyText(_ s: String) -> String {
         let chars = Array(s)
