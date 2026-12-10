@@ -3,8 +3,9 @@
 // chrome.storage.local (lib/reviews.js) for sync.
 //
 // Routes (location.hash):  ''  decks  ·  #deck=<setId>  one deck  ·  #study=<setId|all>  study
-import { getAllSets, getSet, putSet, deleteSet } from '../lib/db.js';
+import { getAllSets, getSet, putSet, deleteSet, changeListeners } from '../lib/db.js';
 import { loadSettings, saveSettings } from '../lib/settings.js';
+import { sanitizeHtml } from '../lib/util.js';
 import { Scheduler, Rating, RATINGS, RATING_TITLES, label as ivlLabel, State } from '../lib/fsrs.js';
 import { deckFromSet, plan, nextCard, queueOf, studyCards, cardStage, progress, nextDue, dayKey, dayBounds, LEARN_AHEAD } from '../lib/studyqueue.js';
 import {
@@ -13,6 +14,7 @@ import {
 import { h, icon, plural } from './dom.js';
 import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './render.js';
 import { answerTime, sessionSummary } from './summary.js';
+import { CHANGE_KEY, editProblem, applyEdit, removeCard, restoreCard } from './edit.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -349,12 +351,16 @@ function confirmRemoveDeck(d) {
 const scheduler = () => new Scheduler({ retention: app.settings.retention });
 let session = null;
 
+/** The decks a session studies, from the page's current decks. */
+const sessionDecks = (target) => (target === 'all' ? app.decks : [deckById(target)].filter(Boolean));
+
 async function startStudy(target) {
-  const decks = target === 'all' ? app.decks : [deckById(target)].filter(Boolean);
+  const decks = sessionDecks(target);
   if (!decks.length) { go('#', true); return; }
   await clearUndo();
   session = {
-    target, decks, answered: 0, started: Date.now(), tally: { 1: 0, 2: 0, 3: 0, 4: 0 }, lastRatings: [],
+    // undo: what Z takes back, newest last: { kind: 'answer' } or { kind: 'delete', setId, card, index, studyId }.
+    target, decks, answered: 0, started: Date.now(), tally: { 1: 0, 2: 0, 3: 0, 4: 0 }, lastRatings: [], undo: [],
     card: null, shown: false, hintOpen: false, busy: false, back: target === 'all' ? '#' : '#deck=' + encodeURIComponent(target),
     total0: 0, activeMs: 0, lastAt: Date.now(),
   };
@@ -371,16 +377,19 @@ function buildStudyChrome() {
   const title = s.target === 'all' ? 'All decks' : s.decks[0].title;
   s.el = {
     counts: h('div', { class: 'study-counts' }),
-    undo: h('button', { class: 'btn ghost', type: 'button', onclick: doUndo, disabled: true, 'aria-label': 'Undo last answer', 'aria-keyshortcuts': 'Z' }, icon('undo'), h('span', { class: 'lbl' }, 'Undo'), h('kbd', {}, 'Z')),
+    undo: h('button', { class: 'btn ghost', type: 'button', onclick: doUndo, disabled: true, 'aria-label': 'Undo', 'aria-keyshortcuts': 'Z', title: 'Undo the last answer or delete (Z)' }, icon('undo'), h('span', { class: 'lbl' }, 'Undo'), h('kbd', {}, 'Z')),
+    edit: h('button', { class: 'btn ghost', type: 'button', onclick: openEdit, disabled: true, 'aria-label': 'Edit this card', 'aria-keyshortcuts': 'E', title: 'Edit this card (E)' }, icon('pencil'), h('span', { class: 'lbl' }, 'Edit')),
     del: h('button', { class: 'btn ghost', type: 'button', onclick: confirmDelete, disabled: true, 'aria-label': 'Delete this card', 'aria-keyshortcuts': 'Delete', title: 'Delete this card (Delete)' }, icon('trash'), h('span', { class: 'lbl' }, 'Delete')),
     progress: h('div', { class: 'study-progress', 'aria-hidden': 'true' }, h('span')),
-    stage: h('div', { class: 'stage' }),
+    // One live region for the whole session, so a screen reader reads each new side of a card.
+    stage: h('div', { class: 'stage', 'aria-live': 'polite' }),
     answer: h('div', { class: 'answer-bar', role: 'toolbar', 'aria-label': 'Answer' }),
   };
   bar.replaceChildren(
     h('button', { class: 'btn ghost back', type: 'button', onclick: leaveStudy, 'aria-label': 'Back (Esc)', 'aria-keyshortcuts': 'Escape' }, icon('back'), h('span', { class: 'lbl' }, title), h('kbd', {}, 'Esc')),
     s.el.counts,
-    h('div', { class: 'bar-right' }, s.el.del, s.el.undo, themeBtn(),
+    h('div', { class: 'bar-right' }, s.el.edit, s.el.del, s.el.undo, themeBtn(),
+      h('button', { class: 'btn ghost icon-only keys-btn', type: 'button', onclick: openKeys, 'aria-label': 'Keyboard shortcuts', 'aria-keyshortcuts': 'Shift+?', title: 'Keyboard shortcuts (?)' }, icon('keys')),
       h('button', { class: 'btn ghost icon-only', type: 'button', onclick: openSettings, 'aria-label': 'Study settings' }, icon('gear'))),
     s.el.progress);
   main.replaceChildren(h('section', { class: 'study' }, s.el.stage), s.el.answer);
@@ -410,8 +419,8 @@ function drawCounts() {
   const left = counts.new + counts.learn + counts.review;
   const pct = s.answered + left ? (s.answered / (s.answered + left)) * 100 : 100;
   s.el.progress.firstChild.style.width = `${pct}%`;
-  s.el.del.disabled = !s.card || s.busy;
-  getUndo().then((u) => { if (session === s) s.el.undo.disabled = !u.length || s.busy; });
+  s.el.del.disabled = s.el.edit.disabled = !s.card || s.busy;
+  getUndo().then((u) => { if (session === s) s.el.undo.disabled = !(s.undo.length || u.length) || s.busy; });
 }
 
 function deckOf(sc) { return session.decks.find((d) => d.id === sc.deckId) || null; }
@@ -462,7 +471,7 @@ function drawDone() {
     s.el.stage.replaceChildren(h('div', { class: 'column fade done' },
       h('div', { class: 'done-mark' }, icon('check', 22)),
       h('h2', {}, 'Nothing to study right now'),
-      h('p', { class: 'muted' }, 'There are no cards due in this deck right now.'),
+      h('p', { class: 'muted' }, s.target === 'all' ? 'There are no cards due in your decks right now.' : 'There are no cards due in this deck right now.'),
       next ? h('p', { class: 'muted small' }, next) : null,
       back));
     drawCounts();
@@ -520,6 +529,11 @@ async function answer(g) {
     s.activeMs += answerTime(s.lastAt, now);
     s.lastAt = now;
     s.lastRatings.push(g);
+    s.undo.push({ kind: 'answer' });
+  } catch (e) {
+    console.warn(e);
+    toast('Could not save the answer');
+    return;
   } finally {
     s.busy = false;
   }
@@ -529,6 +543,9 @@ async function answer(g) {
 async function doUndo() {
   const s = session;
   if (!s || s.busy) return;
+  // The newest thing to take back: a delete is undone here, an answer below.
+  if (s.undo.at(-1)?.kind === 'delete') { undoDelete(s, s.undo.pop()); return; }
+  s.undo.pop();
   s.busy = true;
   let e = null;
   try {
@@ -557,7 +574,43 @@ async function doUndo() {
   toast('Answer undone');
 }
 
-// ======================================================================= delete a card
+// ======================================================================= change a card
+
+/**
+ * Change a set's cards in the library: `fn(cards)` returns the new list (the same list when
+ * nothing changes). Saves it (sync sends it a few seconds later), keeps this page's decks in step
+ * and tells the side panel (study/edit.js CHANGE_KEY). Returns true when something was saved.
+ */
+async function changeCards(setId, fn, change) {
+  const set = await getSet(setId);
+  if (!set) return false;
+  const before = set.cards || [];
+  const cards = fn(before);
+  if (cards === before) return false;
+  const next = { ...set, cards };
+  await putSet(next);
+  // A deck with no cards left drops out; one that gets a card back comes back.
+  const d = deckFromSet({ ...next, updatedAt: Date.now() });
+  const others = app.decks.filter((x) => x.id !== d.id);
+  app.decks = d.cards.length ? (deckById(d.id) ? app.decks.map((x) => (x.id === d.id ? d : x)) : [d, ...others]) : others;
+  if (session) session.decks = sessionDecks(session.target);
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    chrome.storage.local.set({ [CHANGE_KEY]: { set: setId, at: Date.now(), ...change(cards) } }).catch(() => {});
+  }
+  return true;
+}
+
+/** Show a study card again, front first (after an undo), or go on when it's gone. */
+function showAgain(s, studyId) {
+  s.plan = planFor(s.decks);
+  s.card = s.decks.flatMap(studyCards).find((c) => c.id === studyId) || nextCard(s.plan, s.answered, Date.now());
+  s.shown = false;
+  s.hintOpen = false;
+  drawCounts();
+  drawCard();
+}
+
+// ---------------------------------------------------------------- delete
 
 /** Ask, then delete the card on screen from its library deck (both sides of a reversed card). */
 function confirmDelete() {
@@ -573,7 +626,7 @@ function confirmDelete() {
     h('div', { class: 'sheet-body' },
       h('div', { class: 'clip del-prompt', html: promptHtml(sc) }),
       h('p', { class: 'muted small' }, (both ? 'Both sides of this reversed card are removed' : 'It is removed')
-        + ` from ${deckOf(sc)?.title || 'its deck'} and its progress is lost. Your iPhone drops it on the next sync.`)),
+        + ` from ${deckOf(sc)?.title || 'its deck'}. Your iPhone drops it on the next sync. Undo (Z) puts it back, with its progress.`)),
     h('div', { class: 'sheet-foot' },
       h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'), ok)));
   dlg.addEventListener('close', () => { dlg.remove(); main.focus({ preventScroll: true }); });
@@ -587,21 +640,15 @@ async function deleteCard(sc) {
   const s = session;
   if (!s || s.busy) return;
   s.busy = true;
-  let gone = false;
+  let removed = null;
   try {
-    const set = await getSet(sc.deckId);
-    if (set) {
-      const cards = (set.cards || []).filter((c) => c?.id !== sc.card.id);
-      gone = cards.length !== (set.cards || []).length;
-      if (gone) {
-        const next = { ...set, cards };
-        await putSet(next);
-        // Keep the page's decks in step; a deck with no cards left drops out.
-        const d = deckFromSet({ ...next, updatedAt: Date.now() });
-        app.decks = d.cards.length ? app.decks.map((x) => (x.id === d.id ? d : x)) : app.decks.filter((x) => x.id !== d.id);
-        s.decks = s.decks.map((x) => app.decks.find((y) => y.id === x.id)).filter(Boolean);
-      }
-    }
+    // Its progress stays in study.reviews, so Undo brings the card back as it was.
+    await changeCards(sc.deckId, (cards) => {
+      const r = removeCard(cards, sc.card.id);
+      if (r.card) removed = r;
+      return r.cards;
+    }, () => ({ op: 'delete', id: sc.card.id }));
+    if (removed) s.undo.push({ kind: 'delete', setId: sc.deckId, card: removed.card, index: removed.index, studyId: sc.id });
   } catch (e) {
     console.warn(e);
     toast('Could not delete the card');
@@ -609,8 +656,151 @@ async function deleteCard(sc) {
     s.busy = false;
   }
   if (session !== s) return;
-  if (gone) toast('Card deleted');
+  if (removed) toast('Card deleted. Undo with Z.');
   advance();
+}
+
+async function undoDelete(s, e) {
+  s.busy = true;
+  let back = false;
+  try {
+    back = await changeCards(e.setId, (cards) => restoreCard(cards, e.card, e.index),
+      () => ({ op: 'restore', id: e.card.id, card: e.card, index: e.index }));
+  } catch (err) {
+    console.warn(err);
+  } finally {
+    s.busy = false;
+  }
+  if (session !== s) return;
+  toast(back ? 'Card restored' : 'Could not restore the card');
+  showAgain(s, e.studyId);
+}
+
+// ---------------------------------------------------------------- edit
+
+/** A rich-text box for one field, like the side panel's: HTML in, sanitized HTML out. */
+function editBox(id, label, html, placeholder) {
+  const el = h('div', { class: 'edit-box', id, contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': id + '-l', 'data-placeholder': placeholder, spellcheck: 'true' });
+  el.innerHTML = sanitizeHtml(html || '');
+  el.addEventListener('paste', (e) => {
+    e.preventDefault();
+    document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+  });
+  const row = h('div', { class: 'edit-row' }, h('div', { class: 'edit-label', id: id + '-l', onclick: () => el.focus() }, label), el);
+  return { el, row, value: () => sanitizeHtml(el.innerHTML.replace(/<div><br><\/div>/g, '<br>')).replace(/^(<br>)+|(<br>)+$/g, '') };
+}
+
+/** Edit the card on screen: its question, answer, hint and explanation. */
+function openEdit() {
+  const s = session;
+  if (!s?.card || s.busy || document.querySelector('dialog[open]')) return;
+  const sc = s.card;
+  const c = sc.card;
+  const cloze = c.type === 'cloze';
+  const boxes = {
+    front: editBox('ed-front', cloze ? 'Text' : 'Question', c.front, cloze ? 'Text with {{c1::the gap}}' : 'Question'),
+    back: editBox('ed-back', cloze ? 'Note' : 'Answer', c.back, cloze ? 'Optional' : 'Answer'),
+    hint: editBox('ed-hint', 'Hint', c.hint, 'Optional'),
+    extra: editBox('ed-extra', 'Explanation or example', c.extra, 'Optional'),
+  };
+  if (cloze) {
+    // Cmd/Ctrl+Shift+C wraps the selection in a new gap, as in the side panel and Anki.
+    boxes.front.el.addEventListener('keydown', (e) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'c') return;
+      e.preventDefault();
+      const sel = String(getSelection());
+      if (!sel) return;
+      const n = Math.max(0, ...[...boxes.front.value().matchAll(/\{\{c(\d+)::/g)].map((m) => +m[1])) + 1;
+      document.execCommand('insertText', false, `{{c${n}::${sel}}}`);
+    });
+  }
+  const err = h('p', { class: 'edit-error small', role: 'alert' });
+  const dlg = h('dialog', { class: 'sheet edit', 'aria-labelledby': 'ed-title' });
+  const close = () => dlg.close();
+  const save = (e) => {
+    e?.preventDefault();
+    const fields = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value()]));
+    const problem = editProblem(c.type, fields);
+    if (problem) { err.textContent = problem; boxes.front.el.focus(); return; }
+    close();
+    saveEdit(sc, fields);
+  };
+  dlg.append(h('form', { method: 'dialog', onsubmit: save },
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'ed-title' }, 'Edit card'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' },
+      boxes.front.row, boxes.back.row, boxes.hint.row, boxes.extra.row,
+      cloze ? h('p', { class: 'muted small' }, 'Each {{c1::…}} is a gap to fill in. Select text and press ', h('kbd', {}, navigator.platform?.startsWith('Mac') ? '⌘⇧C' : 'Ctrl+Shift+C'), ' to make a new one.') : null,
+      err),
+    h('div', { class: 'sheet-foot' },
+      h('span', { class: 'muted small foot-note' }, 'Your iPhone gets the change on the next sync.'),
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
+      h('button', { class: 'btn primary', type: 'submit', 'aria-keyshortcuts': 'Control+Enter Meta+Enter' }, 'Save'))));
+  // Cmd/Ctrl+Enter saves from inside a box.
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(e); });
+  dlg.addEventListener('close', () => { dlg.remove(); main.focus({ preventScroll: true }); });
+  document.body.append(dlg);
+  dlg.showModal();
+  const f = boxes.front.el;
+  f.focus();
+  getSelection()?.selectAllChildren(f);
+  getSelection()?.collapseToEnd();
+}
+
+async function saveEdit(sc, fields) {
+  const s = session;
+  if (!s || s.busy) return;
+  s.busy = true;
+  let saved = false;
+  try {
+    let card = null;
+    saved = await changeCards(sc.deckId, (cards) => {
+      const i = cards.findIndex((x) => x?.id === sc.card.id);
+      if (i < 0) return cards;
+      card = applyEdit(cards[i], fields);
+      return cards.map((x, j) => (j === i ? card : x));
+    }, () => ({ op: 'edit', id: sc.card.id, card }));
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    s.busy = false;
+  }
+  if (session !== s) return;
+  toast(saved ? 'Card saved' : 'Could not save the card');
+  if (!saved) return;
+  // The same card with its new text, on the same side; a removed cloze gap moves on.
+  s.plan = planFor(s.decks);
+  const fresh = s.decks.flatMap(studyCards).find((c) => c.id === sc.id);
+  if (!fresh) { advance(); return; }
+  if (s.card?.id === sc.id) s.card = fresh;
+  drawCounts();
+  drawCard();
+}
+
+// ---------------------------------------------------------------- keyboard shortcuts
+
+function openKeys() {
+  if (document.querySelector('dialog[open]')) return;
+  const keys = (...k) => h('span', { class: 'keys-inline' }, k.map((x) => h('kbd', {}, x)));
+  const rows = [
+    [keys('Space'), 'Show the answer'],
+    [keys('1', '2', '3', '4'), 'Again, Hard, Good, Easy'],
+    [keys('Space'), 'Good, once the answer shows'],
+    [keys('H'), 'Show the hint'],
+    [keys('E'), 'Edit the card'],
+    [keys('Delete'), 'Delete the card'],
+    [keys('Z'), 'Undo the last answer or delete'],
+    [keys('Esc'), 'Stop studying'],
+    [keys('?'), 'This list'],
+  ];
+  const dlg = h('dialog', { class: 'sheet keys', 'aria-labelledby': 'keys-title' });
+  const close = () => dlg.close();
+  dlg.append(
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'keys-title' }, 'Keyboard shortcuts'), h('button', { class: 'btn ghost icon-only', type: 'button', onclick: close, 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'sheet-body' }, h('table', { class: 'keys-table' }, h('tbody', {}, rows.map(([k, t]) => h('tr', {}, h('td', {}, k), h('td', {}, t)))))));
+  dlg.addEventListener('close', () => { dlg.remove(); main.focus({ preventScroll: true }); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 function leaveStudy() {
@@ -720,6 +910,8 @@ document.addEventListener('keydown', (e) => {
     if ((k === 'z' || k === 'Z') && !e.altKey && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
     if (session.card && (k === 'Delete' || (mod && k === 'Backspace'))) { e.preventDefault(); confirmDelete(); return; }
     if (mod || e.altKey) return;
+    if (k === '?') { e.preventDefault(); openKeys(); return; }
+    if (session.card && (k === 'e' || k === 'E') && !e.shiftKey) { e.preventDefault(); openEdit(); return; }
     // A focused button (Tab) answers Enter/Space itself.
     if ((k === 'Enter' || k === ' ') && e.target.closest?.('button, a')) return;
     if (!session.card) { if (k === 'Enter' || k === ' ') { e.preventDefault(); leaveStudy(); } return; }
@@ -745,15 +937,13 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     if (changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
     if (changes.settings?.newValue?.design) app.design = changes.settings.newValue.design;
     if (changes[KEYS.reviews] || changes[KEYS.settings]) {
-      if (session?.busy) return;
+      if (!app.settings || session?.busy) return; // not loaded yet, or this page's own answer
       app.reviews = await getReviews();
       app.settings = await getStudySettings();
       if (app.view !== 'study') refresh();
     }
   });
 }
-
-window.addEventListener('hashchange', route);
 
 // Progress travels to the iPhone through Phone & sync: pull on open, push a few seconds after
 // answers, and right away when the tab is hidden or closed.
@@ -762,9 +952,12 @@ const syncReady = async () => { try { const st = await loadSettings(); return st
 const syncSoon = () => sync?.scheduleSync();
 const syncNowQuiet = async () => { const st = await syncReady(); if (st) sync?.syncNow({ settings: st }).catch(() => {}); };
 reviewListeners.add(syncSoon);
+changeListeners.add(syncSoon); // a card edited or deleted here, a deck removed
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNowQuiet(); });
 syncNowQuiet();
 
 await load();
 document.body.dataset.math = capabilities.math ? 'on' : 'off';
+// Only now: a hash change while the page was still loading is picked up by this first route().
+window.addEventListener('hashchange', route);
 route();

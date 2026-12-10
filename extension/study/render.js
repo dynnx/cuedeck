@@ -100,7 +100,7 @@ export function answerHtml(sc) {
 export function renderFace(sc, side, { deck, design = {}, hintOpen = false, onHint } = {}) {
   const c = sc.card;
   const { question, answer, kind, cloze } = sides(sc);
-  const face = h('article', { class: `face ${side}${cloze ? ' is-cloze' : ''}`, 'aria-live': 'polite' });
+  const face = h('article', { class: `face ${side}${cloze ? ' is-cloze' : ''}` });
   face.append(h('div', { class: 'face-kind' }, kind));
   const hint = String(c.hint || '').trim();
 

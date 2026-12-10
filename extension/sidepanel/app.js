@@ -1087,6 +1087,18 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   app.render();
 });
 
+// A card edited, deleted or put back on the study page (study/edit.js): the same change to the
+// set open here, so the panel shows it and never saves its older copy over it. Cards made since
+// (a run still going) are kept.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  const ch = area === 'local' && changes['study.edited']?.newValue;
+  if (!ch || !app.set || app.set.id !== ch.set) return;
+  const { applyChange } = await import('../study/edit.js');
+  app.set.cards = applyChange(app.set.cards, ch);
+  updateBadge();
+  app.render();
+});
+
 // Light refresh: progress bars, clocks. Views register updaters in app.soft.
 app.soft = new Set();
 app.renderSoft = () => { for (const f of app.soft) { try { f(); } catch { app.soft.delete(f); } } };

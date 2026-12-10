@@ -564,6 +564,108 @@ try {
     await page.close(); await panel.close();
   }
 
+  // ===== T. study page: answer, edit, delete and undo; the side panel open on the set follows =====
+  if (want('T')) {
+    const { page, panel } = await openPanel(`${FX}/article.html`, { settings: MOCK_SETTINGS });
+    await panel.getByText('No video here').waitFor({ timeout: 15000 });
+    await panel.evaluate(async () => {
+      const { putSet, getSet } = await import('../lib/db.js');
+      await putSet({ id: 'study-e2e', key: 'e2e:study', source: { title: 'Cells, studied', url: 'https://www.youtube.com/watch?v=abc', videoId: 'abc', channel: 'Bio' }, createdAt: Date.now(),
+        cards: [
+          { id: 'se-1', type: 'basic', front: 'What holds the DNA?', back: 'The nucleus', hint: 'Starts with n' },
+          { id: 'se-2', type: 'cloze', front: 'The {{c1::mitochondria}} release energy', back: '' },
+          { id: 'se-3', type: 'basic', front: 'What makes proteins?', back: 'Ribosomes' },
+        ] });
+      window.cuedeck.set = await getSet('study-e2e');
+      window.cuedeck.go('cards');
+    });
+    const st = await ctx.newPage();
+    const errs = [];
+    st.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+    st.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+    const ids = () => st.evaluate(async () => ((await (await import('../lib/db.js')).getSet('study-e2e'))?.cards || []).map((c) => c.id));
+    const panelIds = () => panel.evaluate(() => window.cuedeck.set.cards.map((c) => c.id));
+    const question = () => st.locator('.face .q').first().innerText();
+    const counts = async () => (await st.locator('.study-counts').innerText()).split(/\s+/).map(Number);
+    // Straight to a session: the page starts it once it has loaded, with no errors on the way.
+    await st.goto(`chrome-extension://${extId}/study/index.html#study=study-e2e`);
+    await st.locator('.face').waitFor({ timeout: 10000 });
+    check('T1 opening the study page on a session starts it', (await question()) === 'What holds the DNA?' && (await counts()).join() === '3,0,0', (await counts()).join());
+    await st.keyboard.press('Space');
+    const rates = await st.locator('.rate').allInnerTexts();
+    check('T2 Space shows the answer and four ratings with their intervals', rates.length === 4 && /Again/.test(rates[0]) && /Easy/.test(rates[3]) && await st.locator('.face .a').innerText() === 'The nucleus', rates.join(' | ').replace(/\n/g, ' '));
+
+    await st.keyboard.press('e');
+    await st.locator('dialog.edit').waitFor();
+    await st.keyboard.press('ControlOrMeta+a');
+    await st.keyboard.type('Which part of the cell holds the DNA?');
+    await st.keyboard.press('ControlOrMeta+Enter');
+    await st.locator('dialog.edit').waitFor({ state: 'detached' });
+    await st.waitForTimeout(300);
+    const savedFront = await st.evaluate(async () => (await (await import('../lib/db.js')).getSet('study-e2e')).cards[0].front);
+    const panelFront = await panel.evaluate(() => window.cuedeck.set.cards[0].front);
+    check('T3 E edits the card: saved, shown on the same side, and the open side panel has it', savedFront === 'Which part of the cell holds the DNA?' && panelFront === savedFront
+      && /Which part of the cell/.test(await question()) && await st.locator('.rate').count() === 4, `${savedFront} | ${panelFront}`);
+    await st.keyboard.press('e');
+    await st.locator('#ed-back').click();
+    await st.keyboard.press('ControlOrMeta+a');
+    await st.keyboard.press('Backspace');
+    await st.getByRole('button', { name: 'Save' }).click();
+    const err = await st.locator('.edit-error').innerText();
+    await st.keyboard.press('Escape');
+    const back = await st.evaluate(async () => (await (await import('../lib/db.js')).getSet('study-e2e')).cards[0].back);
+    check('T4 an empty answer is not saved, and says why', /answer can't be empty/.test(err) && back === 'The nucleus', err);
+
+    await st.keyboard.press('3');
+    await st.locator('.face .q', { hasText: 'release energy' }).waitFor();
+    const before = await counts();
+    await st.keyboard.press('Delete');
+    await st.getByRole('dialog', { name: 'Delete this card?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+    await st.locator('.face .q', { hasText: 'makes proteins' }).waitFor();
+    await st.waitForTimeout(300);
+    const after = await counts();
+    check('T5 Delete removes the card from the queue, the library and the side panel; counts drop', (await ids()).join() === 'se-1,se-3' && (await panelIds()).join() === 'se-1,se-3' && after[0] === before[0] - 1,
+      `${before.join()} → ${after.join()}, library ${(await ids()).join()}`);
+    await st.keyboard.press('z');
+    await st.locator('.face .q', { hasText: 'release energy' }).waitFor();
+    await st.waitForTimeout(300);
+    check('T6 Z puts the deleted card back where it was and shows it again', (await ids()).join() === 'se-1,se-2,se-3' && (await panelIds()).join() === 'se-1,se-2,se-3' && (await counts())[0] === before[0], (await ids()).join());
+    await st.keyboard.press('z');
+    await st.locator('.face .q', { hasText: 'Which part of the cell' }).waitFor();
+    const review = await st.evaluate(async () => (await chrome.storage.local.get('study.reviews'))['study.reviews']['se-1|0']);
+    check('T7 Z again takes back the answer before it', review?.state === 0 && (await counts()).join() === '3,0,0', JSON.stringify(review));
+
+    await st.keyboard.press('?');
+    const keys = await st.getByRole('dialog', { name: 'Keyboard shortcuts' }).innerText();
+    await st.keyboard.press('Escape');
+    check('T8 ? lists the keyboard shortcuts; Esc closes it and keys work again', /Edit the card/.test(keys) && /Undo/.test(keys) && await st.evaluate(() => document.activeElement?.id) === 'main' && !(await st.locator('dialog[open]').count()));
+
+    await st.setViewportSize({ width: 380, height: 700 });
+    await st.waitForTimeout(200);
+    const boxes = await st.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      return { counts: r('.study-counts').right, right: r('.bar-right').left, page: document.documentElement.scrollWidth };
+    });
+    check('T9 small window: the counts don\'t run under the buttons, nothing scrolls sideways', boxes.counts <= boxes.right && boxes.page <= 380, JSON.stringify(boxes));
+    await st.screenshot({ path: path.join(OUT, 'study-narrow.png') });
+    await st.setViewportSize({ width: 1200, height: 800 });
+
+    // Delete every card: the deck leaves the study page; the set stays in the library, empty.
+    for (let i = 0; i < 3; i++) {
+      await st.locator('.face').waitFor();
+      await st.keyboard.press('Delete');
+      await st.getByRole('dialog', { name: 'Delete this card?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+      await st.waitForTimeout(300);
+    }
+    await st.getByText('Nothing to study right now').waitFor({ timeout: 5000 });
+    await st.keyboard.press('Enter');
+    await st.locator('.page-head h1').waitFor();
+    const listed = await st.locator('.deck-name', { hasText: 'Cells, studied' }).count();
+    check('T10 deleting the last card ends the session and drops the deck from the list', listed === 0 && (await ids()).length === 0 && (await panelIds()).length === 0, `listed ${listed}`);
+    check('T11 study page: no console errors', errs.length === 0, errs.slice(0, 3).join(' | '));
+    await st.close(); await page.close(); await panel.close();
+  }
+
   // ===== E. Videos without captions =====
   if (want('E')) {
     const { page, panel } = await openPanel(`${FX}/nocaps.html`, { settings: { provider: 'openai', stt: { engine: 'local', localModel: 'onnx-community/whisper-tiny.en' } } });
