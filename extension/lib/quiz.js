@@ -289,8 +289,9 @@ export function sameAnswer(a, b) {
  * Cards → quiz questions.
  * @param {object[]} cards
  * @param {object} [o]
- * @param {'local'|'ai'|'none'} [o.distractors='local'] 'ai' uses the AI wrong answers cached on each
- *   card (card.quiz) and fills any gaps locally; 'none' leaves wrong empty (Quizlet).
+ * @param {'local'|'ai'|'none'} [o.distractors='local'] a card's own wrong answers (card.wrong) come
+ *   first; 'ai' then uses the AI wrong answers cached on each card (card.quiz); gaps are filled
+ *   locally; 'none' leaves wrong empty (Quizlet).
  * @param {object[]} [o.pool] cards to draw local wrong answers from (default: cards). Use the whole deck.
  * @param {{question?: number, answer?: number}|null} [o.limits] character limits (Kahoot: 120 / 75).
  * @returns {Array<{id, question, correct, wrong: string[], kind, from}>} wrong has 3 answers when the
@@ -313,11 +314,13 @@ export function toQuizItems(cards, { distractors = 'local', pool, limits = null 
   if (distractors !== 'none') {
     const others = poolAnswers(pool || cards, aMax);
     for (const it of items) {
-      let wrong = [];
-      let from = 'local';
-      if (distractors === 'ai') {
-        const cached = cachedWrong(it.card, it, aMax);
-        if (cached.length) { wrong = cached; from = 'ai'; }
+      // A multiple-choice question's own other choices come first (`wrong` on cards made from an
+      // assignment on the iPhone, as QuizItems.make in QuizExport.swift).
+      let wrong = cleanWrong(it.card?.wrong, it, aMax);
+      let from = wrong.length ? 'card' : 'local';
+      if (distractors === 'ai' && wrong.length < 3) {
+        const cached = cachedWrong(it.card, it, aMax).filter((w) => !wrong.some((x) => sameAnswer(x, w)));
+        if (cached.length) { wrong = [...wrong, ...cached].slice(0, 3); if (from === 'local') from = 'ai'; }
       }
       if (wrong.length < 3) wrong = [...wrong, ...localDistractors(it, others, { max: aMax, exclude: wrong })].slice(0, 3);
       it.wrong = wrong;
@@ -528,7 +531,8 @@ export async function fetchAiDistractors(cards, { settings, provider, limits = n
   if (!settings || settings.provider === 'offline') return { asked: 0, got: 0, error: null };
   const base = toQuizItems(cards, { distractors: 'none', limits });
   const byId = new Map((cards || []).map((c) => [c.id, c]));
-  const todo = base.filter((it) => it.kind !== 'bool' && cachedWrong(byId.get(it.id), it, limits?.answer).length < 3);
+  const todo = base.filter((it) => it.kind !== 'bool' && cachedWrong(byId.get(it.id), it, limits?.answer).length < 3
+    && cleanWrong(byId.get(it.id)?.wrong, it, limits?.answer).length < 3);
   if (!todo.length) return { asked: 0, got: 0, error: null };
   const own = !provider;
   provider ||= makeProvider(settings);
@@ -564,7 +568,8 @@ export async function fetchAiDistractors(cards, { settings, provider, limits = n
 // ---------------------------------------------------------------- answer order
 /** The 2–4 options in a stable order, with the correct one's index (0-based). */
 export function arrange(item) {
-  const wrong = item.wrong || [];
+  // The games take 4 answers: more wrong ones would push the correct answer out of the sheet.
+  const wrong = (item.wrong || []).slice(0, 3);
   const pos = parseInt(hash(item.question + '|' + item.correct), 36) % (wrong.length + 1);
   const options = [...wrong];
   options.splice(pos, 0, item.correct);

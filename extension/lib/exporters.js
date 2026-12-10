@@ -47,7 +47,7 @@ export function toTwoColumn(cards) {
   return cards.map((c) => {
     const front = stripHtml(c.type === 'cloze' ? c.front.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, '____') : c.front);
     const back = stripHtml(c.type === 'cloze' ? (c.front.match(/\{\{c\d+::(.*?)(::.*?)?\}\}/g) || []).map((m) => m.replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/, '$1')).join(', ') : c.back);
-    return `${front.replace(/\t|\n/g, ' ')}\t${back.replace(/\t|\n/g, ' ')}`;
+    return `${front.replace(/[\t\r\n]+/g, ' ')}\t${back.replace(/[\t\r\n]+/g, ' ')}`;
   }).join('\n') + '\n';
 }
 
@@ -178,8 +178,15 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
 
 const oneLine = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ').replace(/ {2,}/g, ' ').trim();
 
+// A cell starting with = + - or @ runs as a formula when the file is opened in Excel, Numbers or
+// Google Sheets, and card text comes from videos and AI (a HYPERLINK or DDE call would run too).
+// A leading ' keeps it text; spreadsheets don't show it. Plain numbers ("-3", "+2.5") stay as they are.
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?\d[\d,]*(\.\d+)?%?$/;
+
 function csvCell(s) {
   s = String(s ?? '');
+  if (FORMULA_START.test(s) && !PLAIN_NUMBER.test(s)) s = "'" + s;
   return /[",\r\n]|^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 const csvRow = (cells, width = cells.length) => [...cells, ...Array(Math.max(0, width - cells.length)).fill('')].map(csvCell).join(',');

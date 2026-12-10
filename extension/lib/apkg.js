@@ -105,7 +105,8 @@ export async function buildApkg({ SQL, JSZip, deckName, cards, source, baseTags 
   for (const card of cards) {
     const note = cardToNote(card, { source, includeSource, includeMedia, baseTags, design });
     const m = note.model;
-    const flds = m.fields.map((f) => note.fields[f] ?? '');
+    // \x1f separates the fields in Anki's database: one inside a field would shift every field after it.
+    const flds = m.fields.map((f) => String(note.fields[f] ?? '').replace(/\x1f/g, ' '));
     const sortText = stripHtml(flds[0]);
     const csum = await sha1Int(sortText);
     const nid = id++;
