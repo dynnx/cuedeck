@@ -64,6 +64,13 @@ Voices:
 - **System voices**: `speechSynthesis`, ranked so Google, Natural, Premium and Enhanced voices in
   the lesson's language come first.
 
+On the iPhone the same Kokoro model reads English lessons (`ios/App/Lesson/NaturalVoice.swift`). It
+runs in a hidden web view with the Safari extension's copy of kokoro-js, transformers.js and ONNX
+Runtime. The model downloads once into Application Support/CueDeck/voice: the full model (about
+330 MB) when WebGPU works, which is iOS 26 and later on a real device, otherwise the 8-bit one
+(about 90 MB) on the CPU. The iPhone's own voice reads while it downloads, and it also reads other
+languages. The ⋯ speed menu in the player picks the Kokoro voice, or **iPhone voice**.
+
 At the end: **Replay**, **Try one like it** (the AI writes a new problem with a worked solution;
 type your answer, then the steps play, and they're math-checked too), **Ask a question** (a tutor
 that knows the lesson and replies aloud), and **Next card** in a queue.

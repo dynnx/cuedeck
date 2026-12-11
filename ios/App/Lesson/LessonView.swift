@@ -148,6 +148,7 @@ struct LessonPlayerView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let note { noteBar(note) }
+            if player.voiceOn && player.speaker.english, let v = voiceNote { noteBar(v) }
             ProgressView(value: player.progress)
                 .tint(.accentColor)
                 .padding(.horizontal, 16).padding(.top, 6)
@@ -209,6 +210,18 @@ struct LessonPlayerView: View {
                                textScale: typeSize.cardTextScale, reduceMotion: reduceMotion, math: CardMath.transform)
     }
 
+    /// The natural voice downloading, or unable to start.
+    private var voiceNote: String? {
+        let nv = NaturalVoice.shared
+        guard nv.usesNatural else { return nil }
+        switch nv.state {
+        case .downloading(let f):
+            return "Getting the natural voice: \(Int(f * 100))% (one time, about \(NaturalVoice.approxMB) MB). The iPhone's voice reads until it's ready."
+        case .failed(let why): return why
+        default: return nil
+        }
+    }
+
     private func noteBar(_ text: String) -> some View {
         Label(text, systemImage: "info.circle")
             .font(.footnote).foregroundStyle(.secondary)
@@ -249,6 +262,11 @@ struct LessonPlayerView: View {
             .lineLimit(typeSize.isAccessibilitySize ? 8 : 5)
             .padding(.horizontal, 18).padding(.vertical, 12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                if player.voiceOn && player.speaker.making {
+                    ProgressView().controlSize(.small).padding(10).accessibilityLabel("Making the voice")
+                }
+            }
             .padding(.horizontal, 12)
             .accessibilityLabel(text.isEmpty ? "No caption" : text)
             .accessibilityAddTraits(.updatesFrequently)
@@ -300,11 +318,19 @@ struct LessonPlayerView: View {
                 Picker("Speed", selection: $player.speed) {
                     ForEach(LessonPlayer.speeds, id: \.self) { s in Text(speedLabel(s)).tag(s) }
                 }
+                if player.speaker.english {
+                    Picker("Voice", selection: Binding(get: { NaturalVoice.shared.voice },
+                                                       set: { NaturalVoice.shared.voice = $0; player.voiceChanged() })) {
+                        ForEach(NaturalVoice.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        Text("iPhone voice").tag(NaturalVoice.iphone)
+                    }
+                    .pickerStyle(.menu)
+                }
             } label: {
                 Text(speedLabel(player.speed)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .frame(minWidth: 44, minHeight: 44)
             }
-            .accessibilityLabel("Speed")
+            .accessibilityLabel("Speed and voice")
             .accessibilityValue(speedLabel(player.speed))
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)

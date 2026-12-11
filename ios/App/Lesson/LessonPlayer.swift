@@ -4,11 +4,11 @@ import NaturalLanguage
 import Observation
 import CueDeckCore
 
-/// The system voice reading a lesson: the best voice the iPhone has in the lesson's language
-/// (premium, then enhanced; Settings › Accessibility › Spoken Content › Voices adds more), and
-/// the word being read, for the captions.
+/// The voice reading a lesson. English lessons use the natural voice (NaturalVoice, Kokoro on this
+/// iPhone) once it has downloaded; until then, and for other languages, the best system voice in
+/// the lesson's language (premium, then enhanced). Also the word being read, for the captions.
 @MainActor @Observable
-final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @ObservationIgnored private let synth = AVSpeechSynthesizer()
     @ObservationIgnored private var voice: AVSpeechSynthesisVoice?
     @ObservationIgnored private var current: AVSpeechUtterance?
@@ -16,13 +16,23 @@ final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     /// The part of the text being read now (for the captions).
     private(set) var range: NSRange?
     private(set) var voiceName = ""
+    /// Waiting for the natural voice to make this line.
+    private(set) var making = false
+
+    /// The lesson is in English, so the natural voice can read it.
+    @ObservationIgnored private(set) var english = false
+    @ObservationIgnored private var audio: AVAudioPlayer?
+    @ObservationIgnored private var request = 0
+    @ObservationIgnored private var naturalPaused = false
+    @ObservationIgnored private var captionTask: Task<Void, Never>?
+    @ObservationIgnored private var words: [(range: NSRange, end: Double)] = []
 
     override init() {
         super.init()
         synth.delegate = self
     }
 
-    var isPaused: Bool { synth.isPaused }
+    var isPaused: Bool { synth.isPaused || naturalPaused }
 
     /// Picks the voice for this language ("en", "es-MX"…).
     func choose(language: String) {
@@ -38,20 +48,112 @@ final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             voice = AVSpeechSynthesisVoice(language: language)
         }
         voiceName = voice?.name ?? ""
+        english = base.lowercased() == "en"
+    }
+
+    /// The natural voice reads this line (when it's ready, or downloaded and loading).
+    func natural(_ text: String) -> Bool {
+        let nv = NaturalVoice.shared
+        guard english && nv.usesNatural && NaturalVoice.englishish(text) else { return false }
+        switch nv.state {
+        case .ready, .loading: return true
+        case .idle: return NaturalVoice.isDownloaded
+        case .downloading, .failed: return false
+        }
+    }
+
+    /// Lines coming up, made while this one plays.
+    func prefetch(_ texts: [String], speed: Double) {
+        guard english else { return }
+        NaturalVoice.shared.prefetch(texts, speed: speed)
     }
 
     /// Speaks `text` at `speed` (1 = normal) and calls `done` when it has been read (not when stopped).
     func speak(_ text: String, speed: Double, done: @escaping () -> Void) {
         stop()
         activateAudio()
+        self.done = done
+        let nv = NaturalVoice.shared
+        if english && nv.usesNatural && NaturalVoice.englishish(text) {
+            if natural(text) {
+                request += 1
+                let r = request
+                making = true
+                Task { [weak self] in
+                    let d = await nv.audio(text, speed: speed)
+                    guard let self, r == self.request, self.done != nil else { return }
+                    self.making = false
+                    if let d, self.play(d, text: text) { return }
+                    self.speakSystem(text, speed: speed) // the natural voice failed: the iPhone's reads it
+                }
+                return
+            }
+            // Not downloaded yet: it downloads in the background; the iPhone's voice reads until then.
+            if case .failed = nv.state {} else { Task { await nv.prepare() } }
+        }
+        speakSystem(text, speed: speed)
+    }
+
+    private func speakSystem(_ text: String, speed: Double) {
         let u = AVSpeechUtterance(string: text)
         u.voice = voice
         u.rate = Self.rate(speed)
         u.postUtteranceDelay = 0.25
         current = u
-        self.done = done
         range = nil
         synth.speak(u)
+    }
+
+    /// Plays the natural voice's audio; false if it can't be played.
+    private func play(_ data: Data, text: String) -> Bool {
+        guard let p = try? AVAudioPlayer(data: data) else { return false }
+        p.delegate = self
+        p.prepareToPlay()
+        audio = p
+        words = Self.wordTimes(text)
+        if !naturalPaused { p.play(); followCaptions() }
+        return true
+    }
+
+    /// Each word's range, and how far through the line (0–1, by letters) it ends.
+    static func wordTimes(_ text: String) -> [(range: NSRange, end: Double)] {
+        let ns = text as NSString
+        var out: [(NSRange, Int)] = []
+        var total = 0
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: .byWords) { _, r, _, _ in
+            total += r.length + 1
+            out.append((r, total))
+        }
+        return out.map { ($0.0, Double($0.1) / Double(max(total, 1))) }
+    }
+
+    /// Moves the caption highlight along with the audio.
+    private func followCaptions() {
+        captionTask?.cancel()
+        captionTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let p = self.audio, p.isPlaying else { return }
+                // Speech has a little silence at each end.
+                let f = min(1, max(0, (p.currentTime - 0.1) / max(p.duration - 0.3, 0.1)))
+                if let w = self.words.first(where: { $0.end >= f }) ?? self.words.last, self.range != w.range { self.range = w.range }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let id = ObjectIdentifier(player)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let a = self.audio, ObjectIdentifier(a) == id else { return }
+                self.captionTask?.cancel()
+                self.audio = nil
+                self.range = nil
+                let d = self.done
+                self.done = nil
+                d?()
+            }
+        }
     }
 
     static func rate(_ speed: Double) -> Float {
@@ -59,13 +161,35 @@ final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         return min(max(r, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
     }
 
-    func pause() { synth.pauseSpeaking(at: .word) }
-    func resume() { synth.continueSpeaking() }
+    func pause() {
+        if audio != nil || making {
+            naturalPaused = true
+            audio?.pause()
+            captionTask?.cancel()
+        } else {
+            synth.pauseSpeaking(at: .word)
+        }
+    }
+
+    func resume() {
+        if naturalPaused {
+            naturalPaused = false
+            if let a = audio { a.play(); followCaptions() }
+        } else {
+            synth.continueSpeaking()
+        }
+    }
 
     func stop() {
         done = nil
         current = nil
         range = nil
+        request += 1
+        making = false
+        naturalPaused = false
+        captionTask?.cancel()
+        audio?.stop()
+        audio = nil
         if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
     }
 
@@ -162,6 +286,17 @@ final class LessonPlayer {
         let s = d.double(forKey: "lesson.speed")
         speed = Self.speeds.contains(s) ? s : 1
         speaker.choose(language: LessonSpeaker.language(of: lesson))
+        // Start loading the natural voice now, and make the first lines before they're needed.
+        if voiceOn, speaker.english, NaturalVoice.shared.usesNatural, NaturalVoice.isDownloaded {
+            let first = beats.prefix(2).map { spoken($0) }
+            let sp = speed
+            Task { for t in first where NaturalVoice.englishish(t) { _ = await NaturalVoice.shared.audio(t, speed: sp) } }
+        }
+    }
+
+    /// The voice was changed in the menu: read the current line again with it.
+    func voiceChanged() {
+        if playing && !waiting && voiceOn { runBeat() }
     }
 
     var beat: Beat? { beats.indices.contains(index) ? beats[index] : nil }
@@ -288,6 +423,10 @@ final class LessonPlayer {
         let text = spoken(b)
         if voiceOn {
             speaker.speak(text, speed: speed) { [weak self] in self?.beatDone(t) }
+            // The natural voice makes the next lines while this one plays: on the CPU, which is
+            // slower than speech, the rest of the lesson (as kokoro-voice.js's prepareAll).
+            let ahead = NaturalVoice.shared.device == "gpu" ? 3 : beats.count
+            speaker.prefetch(beats[(index + 1)..<min(index + 1 + ahead, beats.count)].map { spoken($0) }, speed: speed)
         } else {
             speaker.stop()
             let secs = Lessons.beatSeconds(text, rate: speed)

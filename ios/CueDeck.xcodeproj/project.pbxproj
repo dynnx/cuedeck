@@ -11,6 +11,7 @@
 		1A2BFCCA26C6A23DB4A90973 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */; };
 		1B870D7437332644569903EB /* DeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41F53BBEE4F211465ADAFC5F /* DeckView.swift */; };
 		2220B37719BA1305F2B933C9 /* SprintView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF94990E16EC19492C2A8814 /* SprintView.swift */; };
+		347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05400F760ADCEF59897D240A /* NaturalVoice.swift */; };
 		3BA592E4F81C7158D87A2F8D /* LessonExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = B068183DCAA59927D9277D1E /* LessonExtras.swift */; };
 		518EBD7649EF6AD715A5F764 /* temml.min.js in Resources */ = {isa = PBXBuildFile; fileRef = E405557101BD627B916B82AC /* temml.min.js */; };
 		55EC3031C14FF425FC0AE584 /* PracticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123451B38E0A8742CDFD0903 /* PracticeStore.swift */; };
@@ -70,6 +71,7 @@
 
 /* Begin PBXFileReference section */
 		04BB1F3032F2F858028F994D /* TestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestView.swift; sourceTree = "<group>"; };
+		05400F760ADCEF59897D240A /* NaturalVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NaturalVoice.swift; sourceTree = "<group>"; };
 		0710A93A639F8D99963E2EE5 /* Scratchpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scratchpad.swift; sourceTree = "<group>"; };
 		074086BD2BA90EAD352EE635 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		08D506EDE772F6A554D68F3E /* CardEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardEditView.swift; sourceTree = "<group>"; };
@@ -170,6 +172,7 @@
 				26040DE309E42A4083F192F3 /* LessonPlayer.swift */,
 				91DA75238303DAB099FCCEA8 /* LessonStore.swift */,
 				1352B4E48A641F2C70D0FF49 /* LessonView.swift */,
+				05400F760ADCEF59897D240A /* NaturalVoice.swift */,
 			);
 			path = Lesson;
 			sourceTree = "<group>";
@@ -374,6 +377,7 @@
 				688E3A19748F078C4E34DD83 /* LessonStore.swift in Sources */,
 				89734CC7859A4AC1E90D6DEE /* LessonView.swift in Sources */,
 				DAF9861A3C75FAE6288F65FC /* MatchView.swift in Sources */,
+				347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */,
 				5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */,
 				849C86918E1370247BF87FA2 /* PracticeParts.swift in Sources */,
 				55EC3031C14FF425FC0AE584 /* PracticeStore.swift in Sources */,
