@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CueDeck: Video to Anki Flashcards",
   "short_name": "CueDeck",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Turn any video's transcript into Anki flashcards. YouTube and most video sites, any length, no limits.",
   "minimum_chrome_version": "116",
   "icons": {
