@@ -64,12 +64,23 @@ Voices:
 - **System voices**: `speechSynthesis`, ranked so Google, Natural, Premium and Enhanced voices in
   the lesson's language come first.
 
-On the iPhone the same Kokoro model reads English lessons (`ios/App/Lesson/NaturalVoice.swift`). It
-runs in a hidden web view with the Safari extension's copy of kokoro-js, transformers.js and ONNX
-Runtime. The model downloads once into Application Support/CueDeck/voice: the full model (about
-330 MB) when WebGPU works, which is iOS 26 and later on a real device, otherwise the 8-bit one
-(about 90 MB) on the CPU. The iPhone's own voice reads while it downloads, and it also reads other
-languages. The ⋯ speed menu in the player picks the Kokoro voice, or **iPhone voice**.
+On the iPhone the same Kokoro model reads English lessons natively on the GPU
+(`ios/App/Lesson/NativeKokoro.swift`: KokoroSwift 1.0.10 on MLX Swift 0.29.1, both MIT, with
+MisakiSwift, Apache-2.0, for pronunciation, so there is no eSpeak). The weights
+(`prince-canuma/Kokoro-82M`, 327 MB) and each voice (0.5 MB) download once into Application
+Support/CueDeck/voice/mlx. On an iPhone 17 Pro Max the model loads in about 0.1 s. The first
+line is ready in about 1 s, and later lines are made about 7 times faster than they play. Lines
+already made are kept in Caches/CueDeck/speech, and the voice starts loading when a deck opens.
+
+Things tried that didn't work: WebGPU in a hidden web view. iOS ended the page within a few
+lines with the full model, the half-precision models were silent, and the 8-bit model was slower
+than speech. The web view is still the fallback in the Simulator, where MLX can't run. It uses
+the 8-bit model on the CPU, about half real time, because an app's web view has no
+SharedArrayBuffer for threads. Build for the Simulator with `CODE_SIGNING_ALLOWED=NO`: signing
+rejects KokoroSwift's resource bundle there. The iPhone's own voice reads while the model
+downloads, and it also reads other languages. The ⋯ speed menu in the player picks the Kokoro
+voice, or **iPhone voice**. Developer check: launch with `-CueDeckVoiceTest YES`, and the
+timings go to Documents/voice-test.json.
 
 At the end: **Replay**, **Try one like it** (the AI writes a new problem with a worked solution;
 type your answer, then the steps play, and they're math-checked too), **Ask a question** (a tutor

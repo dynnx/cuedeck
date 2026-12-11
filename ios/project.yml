@@ -5,12 +5,20 @@ name: CueDeck
 options:
   bundleIdPrefix: io.github.dynnx
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "18.0"
   createIntermediateGroups: true
   developmentLanguage: en
 packages:
   CueDeckCore:
     path: Core
+  # The lesson voice (Kokoro, 82M parameters) on the iPhone's GPU through MLX: MIT, with MisakiSwift
+  # (Apache-2.0) for pronunciation. The model downloads on first use (docs/LESSONS.md).
+  KokoroSwift:
+    url: https://github.com/mlalma/kokoro-ios
+    exactVersion: 1.0.10
+  mlx-swift:
+    url: https://github.com/ml-explore/mlx-swift
+    exactVersion: 0.29.1
 settings:
   base:
     MARKETING_VERSION: "1.8.0"
@@ -32,6 +40,11 @@ targets:
         buildPhase: resources
     dependencies:
       - package: CueDeckCore
+      - package: KokoroSwift
+        product: KokoroSwift
+        embed: true # a dynamic framework
+      - package: mlx-swift
+        product: MLX
       - target: CueDeckExtension
         embed: true
     # Opening a PDF shared to the app ("Open in CueDeck" from Files, Safari or Mail): the file is

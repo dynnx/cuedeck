@@ -45,6 +45,8 @@ struct DeckView: View {
             }
         }
         .navigationTitle(deck.displayName)
+        // Lessons are a tap away: have the voice loaded before one opens.
+        .task { NaturalVoice.shared.warm() }
         .navigationBarTitleDisplayMode(.inline)
         // Tapping the title opens this menu.
         .toolbarTitleMenu {

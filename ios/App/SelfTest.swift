@@ -61,6 +61,39 @@ enum SelfTest {
         }
     }
 
+    /// Developer check: `-CueDeckVoiceTest YES` loads the natural voice and makes three lines,
+    /// timing each part, into Documents/voice-test.json.
+    @MainActor static func voiceIfAsked() async {
+        guard UserDefaults.standard.bool(forKey: "CueDeckVoiceTest") else { return }
+        let out = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("voice-test.json")
+        var report: [String: Any] = ["started": Date().timeIntervalSince1970, "downloaded": NaturalVoice.isDownloaded]
+        // Times making lines, not playing kept ones.
+        try? FileManager.default.removeItem(at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("CueDeck/speech"))
+        try? await Task.sleep(for: .seconds(1))
+        let nv = NaturalVoice.shared
+        var t0 = Date()
+        report["ok"] = await nv.prepare()
+        report["load"] = Date().timeIntervalSince(t0)
+        report["parts"] = nv.timings
+        report["device"] = nv.device
+        report["error"] = nv.lastError
+        report["active"] = UIApplication.shared.applicationState == .active
+        var lines: [[String: Any]] = []
+        for text in ["Some number, doubled plus three, makes eleven. Which number is it?",
+                     "Take three from both sides.",
+                     "An equation is a balance. Whatever you do to one side, do to the other, and undo the operations in reverse order."] {
+            t0 = Date()
+            let d = await nv.audio(text, speed: 1)
+            if lines.isEmpty, let d { try? d.write(to: out.deletingLastPathComponent().appendingPathComponent("voice-test.wav")) }
+            let secs = Date().timeIntervalSince(t0)
+            var pk = 0
+            if let d, d.count > 44 { d.withUnsafeBytes { b in for i in stride(from: 44, to: d.count - 1, by: 2) { pk = max(pk, abs(Int(b.loadUnaligned(fromByteOffset: i, as: Int16.self)))) } } }
+            lines.append(["chars": text.count, "made": secs, "audio": Double(max((d?.count ?? 44) - 44, 0)) / 48000, "peak": Double(pk) / 32768])
+        }
+        report["lines"] = lines
+        if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: out) }
+    }
+
     static func runIfAsked() async {
         guard let name = UserDefaults.standard.string(forKey: "CueDeckModelTest"), !name.isEmpty else { return }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

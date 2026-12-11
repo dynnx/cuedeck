@@ -21,6 +21,7 @@ struct CueDeckApp: App {
                 .onChange(of: appearance) { _, a in Appearance.apply(a) }
                 .task { model.practiceStore = practice; await model.sync() }
                 .task { await SelfTest.runIfAsked() }
+                .task { await SelfTest.voiceIfAsked() }
                 .task { await SelfTest.assignmentIfAsked(model) }
                 // Load Temml once, off the main thread, before the first card needs it.
                 .task { await Task.detached(priority: .utility) { _ = CardMath.renderer }.value }

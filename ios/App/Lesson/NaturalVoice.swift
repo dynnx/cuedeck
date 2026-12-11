@@ -2,14 +2,15 @@ import Foundation
 import UIKit
 import WebKit
 import Observation
+import CryptoKit
 import os
 
-// The natural voice for lessons: Kokoro (82M parameters), the same model and code as the Chrome
-// study page (extension/study/kokoro-voice.js). It runs on this iPhone, in a hidden web view:
-// kokoro-js, transformers.js and ONNX Runtime come from the Safari extension this app already
-// carries (CueDeckExtension.appex/vendor), and the model (~90 MB, 8-bit) downloads from Hugging
-// Face once, into Application Support/CueDeck/voice, through the `cuedeckvoice:` scheme below.
-// After that it works offline. English only; other languages keep the iPhone's voice.
+// The natural voice for lessons: Kokoro (82M parameters), the model the Chrome lessons use
+// (extension/study/kokoro-voice.js). On an iPhone it runs natively on the GPU (NativeKokoro,
+// MLX): the model downloads once (327 MB) and a line takes a fraction of the time it plays. In the
+// Simulator, where MLX can't run, a hidden web view runs the extension's kokoro-js on the CPU
+// (slower than speech). Lines once made are kept in Caches/CueDeck/speech, so a lesson played
+// again starts at once. English only; other languages keep the iPhone's voice.
 
 @MainActor @Observable
 final class NaturalVoice: NSObject {
@@ -30,13 +31,13 @@ final class NaturalVoice: NSObject {
         ("bf_emma", "Emma (UK)"), ("bm_george", "George (UK)"), ("bm_fable", "Fable (UK)"),
     ]
     static let iphone = "iphone"
-    static let model = "onnx-community/Kokoro-82M-v1.0-ONNX"
-    /// The download: the full model on the GPU (fast), else the 8-bit one on the CPU (slower than speech).
-    static var approxMB: Int { UserDefaults.standard.bool(forKey: "lesson.voiceGPU") ? 330 : 92 }
+    static let webModel = "onnx-community/Kokoro-82M-v1.0-ONNX"
+    static var native: Bool { NativeKokoro.supported }
+    static var approxMB: Int { native ? 327 : 92 }
     static let log = Logger(subsystem: "io.github.dynnx.cuedeck", category: "voice")
 
     private(set) var state: State = .idle
-    /// "gpu" or "cpu", once loaded.
+    /// "native" (GPU) or "cpu" (the web fallback), once loaded.
     @ObservationIgnored private(set) var device = ""
     /// The chosen voice: one of `voices`, or `iphone`.
     var voice: String {
@@ -44,10 +45,16 @@ final class NaturalVoice: NSObject {
     }
     var usesNatural: Bool { voice != Self.iphone }
 
+    /// Seconds each part of the last load took, and why it failed, for the self-test.
+    @ObservationIgnored private(set) var timings: [String: Double] = [:]
+    @ObservationIgnored private(set) var lastError = ""
+
     @ObservationIgnored private var web: WKWebView?
     @ObservationIgnored private var loading: Task<Bool, Never>?
     @ObservationIgnored private var made: [String: Task<Data?, Never>] = [:]
     @ObservationIgnored private var order: [String] = []
+    @ObservationIgnored private var nativeQueue: Task<Void, Never>?
+    @ObservationIgnored private lazy var nav = PageWatch { [weak self] in self?.unload() }
     @ObservationIgnored private lazy var scheme = VoiceScheme { [weak self] f in self?.downloaded(f) }
 
     override init() {
@@ -60,7 +67,7 @@ final class NaturalVoice: NSObject {
         }
     }
 
-    /// Mostly English text (the phonemizer here is English), as kokoro-voice.js's englishish.
+    /// Mostly English text (the pronunciation here is English), as kokoro-voice.js's englishish.
     nonisolated static func englishish(_ s: String) -> Bool {
         let letters = s.unicodeScalars.filter { CharacterSet.letters.contains($0) }
         guard !letters.isEmpty else { return false }
@@ -70,8 +77,8 @@ final class NaturalVoice: NSObject {
 
     /// The model is on this iPhone (no download needed).
     static var isDownloaded: Bool {
-        let file = UserDefaults.standard.bool(forKey: "lesson.voiceGPU") ? "model.onnx" : "model_quantized.onnx"
-        return FileManager.default.fileExists(atPath: VoiceScheme.cached("\(model)/resolve/main/onnx/\(file)").path)
+        native ? NativeKokoro.isDownloaded
+            : FileManager.default.fileExists(atPath: VoiceScheme.cached("\(webModel)/resolve/main/onnx/model_quantized.onnx").path)
     }
 
     // MARK: Loading
@@ -88,32 +95,64 @@ final class NaturalVoice: NSObject {
         return ok
     }
 
+    /// Starts loading the voice in the background (a lesson is about to open), if it's on this iPhone.
+    func warm() {
+        guard usesNatural, Self.isDownloaded, state == .idle else { return }
+        Task { await prepare() }
+    }
+
     private func load() async -> Bool {
         state = Self.isDownloaded ? .loading : .downloading(0)
-        let web = webView()
+        let t0 = Date()
         do {
-            // The page's module runs after it loads; wait for it (up to 15 s).
-            for _ in 0..<150 {
-                if (try? await web.evaluateJavaScript("typeof window.cdLoad")) as? String == "function" { break }
-                try await Task.sleep(for: .milliseconds(100))
+            if Self.native {
+                if !NativeKokoro.isDownloaded {
+                    let u = URL(string: NativeKokoro.remote + NativeKokoro.modelFile)!
+                    try await VoiceDownload.fetch(u, to: NativeKokoro.modelURL, expected: NativeKokoro.modelBytes) { got, total in
+                        let f = Double(got) / Double(max(total, NativeKokoro.modelBytes))
+                        Task { @MainActor in NaturalVoice.shared.downloaded(min(f, 0.99)) }
+                    }
+                    timings["download"] = Date().timeIntervalSince(t0)
+                    // The web voice's models aren't needed any more.
+                    try? FileManager.default.removeItem(at: VoiceScheme.dir.appendingPathComponent("onnx-community"))
+                }
+                state = .loading
+                try await ensureVoice(voice)
+                let t1 = Date()
+                await NativeKokoro.shared.load()
+                timings["model"] = Date().timeIntervalSince(t1)
+                device = "native"
+            } else {
+                let web = webView()
+                // The page's module runs after it loads; wait for it (up to 15 s).
+                for _ in 0..<150 {
+                    if (try? await web.evaluateJavaScript("typeof window.cdLoad")) as? String == "function" { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                let how = try await web.callAsyncJavaScript(
+                    "try { return String(await window.cdLoad()); } catch (e) { return 'error: ' + String(e && (e.message || e)); }",
+                    arguments: [:], in: nil, contentWorld: .page) as? String ?? ""
+                if how.hasPrefix("error") { throw VoiceError.failed(how) }
+                device = how
+                timings["model"] = Date().timeIntervalSince(t0)
             }
-            // A GPU (WebGPU, iOS 26) makes speech faster than it plays; without one the CPU is slower.
-            if let gpu = try? await web.callAsyncJavaScript("return await window.cdHasGPU()", arguments: [:], in: nil, contentWorld: .page) as? Bool {
-                UserDefaults.standard.set(gpu, forKey: "lesson.voiceGPU")
-            }
-            let how = try await web.callAsyncJavaScript("return await window.cdLoad()", arguments: [:], in: nil, contentWorld: .page)
-            device = how as? String ?? ""
             state = .ready
-            let why = (try? await web.evaluateJavaScript("String(window.cdWhy || '')")) as? String ?? ""
-            Self.log.info("natural voice ready on the \(self.device, privacy: .public) \(why, privacy: .public)")
+            Self.log.info("natural voice ready (\(self.device, privacy: .public)) in \(Date().timeIntervalSince(t0), format: .fixed(precision: 2)) s")
             return true
         } catch {
+            lastError = "\(error)"
             Self.log.error("natural voice failed: \(error.localizedDescription, privacy: .public)")
             state = .failed(Self.isDownloaded ? "The natural voice couldn't start on this iPhone." : "The natural voice couldn't download. Check the connection and try again.")
-            self.web?.removeFromSuperview()
-            self.web = nil
+            web?.removeFromSuperview()
+            web = nil
             return false
         }
+    }
+
+    /// The voice's own file (0.5 MB), downloaded the first time it's used.
+    private func ensureVoice(_ id: String) async throws {
+        guard Self.native, !NativeKokoro.hasVoice(id) else { return }
+        try await VoiceDownload.fetch(URL(string: NativeKokoro.remote + "voices/\(id).safetensors")!, to: NativeKokoro.voiceURL(id))
     }
 
     private func downloaded(_ fraction: Double) {
@@ -129,6 +168,7 @@ final class NaturalVoice: NSObject {
         config.setURLSchemeHandler(scheme, forURLScheme: VoiceScheme.name)
         config.mediaTypesRequiringUserActionForPlayback = []
         let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: config)
+        w.navigationDelegate = nav
         w.isUserInteractionEnabled = false
         w.alpha = 0.01
         w.accessibilityElementsHidden = true
@@ -145,18 +185,52 @@ final class NaturalVoice: NSObject {
 
     private func key(_ text: String, _ speed: Double) -> String { "\(voice)|\(speed)|\(text)" }
 
+    /// Lines already made, kept across launches (Caches: iOS may clear them when space runs short).
+    private static var speechDir: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("CueDeck/speech", isDirectory: true)
+    }
+    private static func speechFile(_ key: String) -> URL {
+        let h = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return speechDir.appendingPathComponent("\(h).wav")
+    }
+
     /// WAV audio of `text` in the chosen voice (made once; nil if the voice can't).
     func audio(_ text: String, speed: Double) async -> Data? {
         let k = key(text, speed)
         if let t = made[k] { return await t.value }
         let v = voice
+        let file = Self.speechFile(k)
         let t = Task { @MainActor () -> Data? in
-            guard await self.prepare(), let web = self.web else { return nil }
+            if let d = try? Data(contentsOf: file) { return d }
+            guard await self.prepare() else { return nil }
             let t0 = Date()
-            let r = try? await web.callAsyncJavaScript("return await window.cdSpeak(text, voice, speed)",
-                                                       arguments: ["text": text, "voice": v, "speed": speed], in: nil, contentWorld: .page)
-            let d = (r as? String).flatMap { Data(base64Encoded: $0) }
-            Self.log.info("made \(text.count) chars in \(Date().timeIntervalSince(t0), format: .fixed(precision: 2)) s: \(d?.count ?? -1) bytes")
+            var d: Data?
+            if self.device == "native" {
+                // One line at a time, in order (the next lines are asked for while this one plays).
+                let before = self.nativeQueue
+                let job = Task<Data?, Never> {
+                    await before?.value
+                    do {
+                        try await self.ensureVoice(v)
+                        let samples = try await NativeKokoro.shared.speak(text, voice: v, speed: speed)
+                        return NativeKokoro.wav(samples)
+                    } catch {
+                        self.lastError = "\(error)"
+                        return nil
+                    }
+                }
+                self.nativeQueue = Task { _ = await job.value }
+                d = await job.value
+            } else if let web = self.web {
+                let r = try? await web.callAsyncJavaScript("return await window.cdSpeak(text, voice, speed)",
+                                                           arguments: ["text": text, "voice": v, "speed": speed], in: nil, contentWorld: .page)
+                d = (r as? String).flatMap { Data(base64Encoded: $0) }
+            }
+            Self.log.info("made \(text.count) chars in \(Date().timeIntervalSince(t0), format: .fixed(precision: 2)) s")
+            if let d {
+                try? FileManager.default.createDirectory(at: Self.speechDir, withIntermediateDirectories: true)
+                try? d.write(to: file, options: .atomic)
+            }
             return d
         }
         made[k] = t
@@ -175,7 +249,7 @@ final class NaturalVoice: NSObject {
         }
     }
 
-    /// Frees the model (memory warning, or the voice switched to the iPhone's).
+    /// Frees the model (memory warning, or the web page's process ended).
     func unload() {
         loading?.cancel()
         loading = nil
@@ -183,8 +257,18 @@ final class NaturalVoice: NSObject {
         order = []
         web?.removeFromSuperview()
         web = nil
+        Task { await NativeKokoro.shared.unload() }
         if state != .idle { state = .idle }
     }
+}
+
+enum VoiceError: Error { case failed(String) }
+
+/// Notices the voice page's process ending (then the voice starts over on the next line).
+private final class PageWatch: NSObject, WKNavigationDelegate {
+    let died: @MainActor () -> Void
+    init(died: @escaping @MainActor () -> Void) { self.died = died }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { MainActor.assumeIsolated { died() } }
 }
 
 /// Serves the voice page, the extension's scripts and the model files to the hidden web view.
@@ -233,7 +317,7 @@ final class VoiceScheme: NSObject, WKURLSchemeHandler {
         }
         if path.hasPrefix("hf/") {
             let rel = String(path.dropFirst(3))
-            guard rel.hasPrefix(NaturalVoice.model + "/") else { return fail(task) }
+            guard rel.hasPrefix(NaturalVoice.webModel + "/") else { return fail(task) }
             let file = Self.cached(rel)
             if let d = try? Data(contentsOf: file, options: .mappedIfSafe) { return send(task, d, mime: Self.mime(rel)) }
             download(rel, to: file, task: task)
@@ -277,7 +361,7 @@ final class VoiceScheme: NSObject, WKURLSchemeHandler {
         sizes[rel] = (got, max(total, got))
         let all = sizes.values.reduce((got: Int64(0), total: Int64(0))) { ($0.got + $1.got, $0.total + $1.total) }
         // The model file is nearly all of it; small files alone don't count as progress.
-        let expected = max(all.total, Int64(NaturalVoice.approxMB) * 1_000_000)
+        let expected = max(all.total, 92_000_000)
         let f = Double(all.got) / Double(expected)
         Task { @MainActor in self.progress(min(f, 1)) }
     }
@@ -322,11 +406,9 @@ final class VoiceScheme: NSObject, WKURLSchemeHandler {
       if (s.startsWith(HF)) s = ROOT + 'hf/' + s.slice(HF.length);
       return realFetch(s, o);
     };
-    let tts = null, loading = null, queue = Promise.resolve(), adapter;
-    window.cdHasGPU = async () => {
-      try { adapter ??= navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch { adapter = null; }
-      return !!adapter;
-    };
+    let tts = null, loading = null, queue = Promise.resolve();
+    // The 8-bit model on the CPU (the GPU in a web page isn't steady enough on iOS: NativeKokoro
+    // runs the voice on the GPU instead, and this page is its fallback, as in the Simulator).
     window.cdLoad = () => {
       loading ||= (async () => {
         const { env } = await import(ROOT + 'ext/vendor/transformers.min.js');
@@ -337,17 +419,9 @@ final class VoiceScheme: NSObject, WKURLSchemeHandler {
           mjs: ROOT + 'ext/vendor/ort/ort-wasm-simd-threaded.asyncify.mjs',
           wasm: ROOT + 'ext/vendor/ort/ort-wasm-simd-threaded.asyncify.wasm',
         };
-        if (self.crossOriginIsolated) env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
+        env.backends.onnx.wasm.numThreads = 1; // no SharedArrayBuffer in an app's web view
         const { KokoroTTS } = await import(ROOT + 'ext/vendor/kokoro/kokoro.js');
-        // As kokoro-voice.js: the full model on the GPU, else the 8-bit one on the CPU.
-        if (await window.cdHasGPU()) {
-          try {
-            tts = await KokoroTTS.from_pretrained('\(NaturalVoice.model)', { dtype: 'fp32', device: 'webgpu' });
-            await tts.generate('Hi.', { voice: 'af_heart' });
-            return 'gpu';
-          } catch (e) { window.cdWhy = 'gpu failed: ' + (e && e.message || e); tts = null; }
-        } else { window.cdWhy = navigator.gpu ? 'no GPU adapter' : 'no WebGPU'; }
-        tts = await KokoroTTS.from_pretrained('\(NaturalVoice.model)', { dtype: 'q8', device: 'wasm' });
+        tts = await KokoroTTS.from_pretrained('\(NaturalVoice.webModel)', { dtype: 'q8', device: 'wasm' });
         return 'cpu';
       })();
       loading.catch(() => { loading = null; });

@@ -72,7 +72,7 @@ struct LessonScreen: View {
                 writing
             }
         }
-        .onAppear { LessonStage.warmUp() }
+        .onAppear { LessonStage.warmUp(); NaturalVoice.shared.warm() }
         .task(id: "\(card.id)#\(fresh)") { await load() }
     }
 

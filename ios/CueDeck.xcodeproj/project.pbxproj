@@ -7,14 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		053985642182FD5A421CA5F4 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = DABF3EE7B1A2A9BC0E7E8F64 /* MLX */; };
 		15D37E40F99DE96E2D48D1D0 /* CardWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DA859CBEB802580427997 /* CardWebView.swift */; };
 		1A2BFCCA26C6A23DB4A90973 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */; };
 		1B870D7437332644569903EB /* DeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41F53BBEE4F211465ADAFC5F /* DeckView.swift */; };
+		1BCA229C0BF2390418DE1765 /* NativeKokoro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33197895D40948D518506747 /* NativeKokoro.swift */; };
 		2220B37719BA1305F2B933C9 /* SprintView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF94990E16EC19492C2A8814 /* SprintView.swift */; };
 		347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05400F760ADCEF59897D240A /* NaturalVoice.swift */; };
 		3BA592E4F81C7158D87A2F8D /* LessonExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = B068183DCAA59927D9277D1E /* LessonExtras.swift */; };
 		518EBD7649EF6AD715A5F764 /* temml.min.js in Resources */ = {isa = PBXBuildFile; fileRef = E405557101BD627B916B82AC /* temml.min.js */; };
 		55EC3031C14FF425FC0AE584 /* PracticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123451B38E0A8742CDFD0903 /* PracticeStore.swift */; };
+		5CA26CDADC2A254728607FF9 /* KokoroSwift in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 4C5E7DA92A7D7A692AF9C783 /* KokoroSwift */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE9850591FE970E6B44BCBD /* PDFReader.swift */; };
 		60C4D984FF95DAE23AE62A2F /* LessonMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B93ACE1F4627F71FF49EEF1 /* LessonMaker.swift */; };
 		62565D60B17FD08C54A4835C /* ImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F556C4865EC56454BF0B82A /* ImportView.swift */; };
@@ -41,6 +44,7 @@
 		DAF9861A3C75FAE6288F65FC /* MatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A429B1242BF0B02D41B45D2 /* MatchView.swift */; };
 		E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA69F1388D72719B1F507695 /* CueDeckCore */; };
 		E96878D594FE0F288C5AF8CE /* FlashcardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA0DBC59C6D8701DF03E264 /* FlashcardsView.swift */; };
+		F5FE78E3AEC262E9F893F7E6 /* KokoroSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 4C5E7DA92A7D7A692AF9C783 /* KokoroSwift */; };
 		F60778E802B49C7650946C4A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074086BD2BA90EAD352EE635 /* Keychain.swift */; };
 		F6D2A232E980D2B07695B830 /* CardMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D385CD9B9BAB9A417BE1321A /* CardMaker.swift */; };
 /* End PBXBuildFile section */
@@ -56,6 +60,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		15785ADFD636CB21C71D2292 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				5CA26CDADC2A254728607FF9 /* KokoroSwift in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8FF3AD6F48FAF1DC5F895165 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -79,6 +94,7 @@
 		1352B4E48A641F2C70D0FF49 /* LessonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonView.swift; sourceTree = "<group>"; };
 		26040DE309E42A4083F192F3 /* LessonPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonPlayer.swift; sourceTree = "<group>"; };
 		2B281854FBB55096789A9EE5 /* ExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportView.swift; sourceTree = "<group>"; };
+		33197895D40948D518506747 /* NativeKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeKokoro.swift; sourceTree = "<group>"; };
 		35A7079A9E0AA665EBBA5B2B /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		3DF2D0591563D60545FB4CDB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		41F53BBEE4F211465ADAFC5F /* DeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckView.swift; sourceTree = "<group>"; };
@@ -117,6 +133,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				E092A38BEA8F5A3B645EFA8E /* CueDeckCore in Frameworks */,
+				F5FE78E3AEC262E9F893F7E6 /* KokoroSwift in Frameworks */,
+				053985642182FD5A421CA5F4 /* MLX in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -172,6 +190,7 @@
 				26040DE309E42A4083F192F3 /* LessonPlayer.swift */,
 				91DA75238303DAB099FCCEA8 /* LessonStore.swift */,
 				1352B4E48A641F2C70D0FF49 /* LessonView.swift */,
+				33197895D40948D518506747 /* NativeKokoro.swift */,
 				05400F760ADCEF59897D240A /* NaturalVoice.swift */,
 			);
 			path = Lesson;
@@ -235,6 +254,7 @@
 				85EE7305EBF93B597FB44838 /* Resources */,
 				A8525D43E81810FA3A0D06DB /* Frameworks */,
 				8FF3AD6F48FAF1DC5F895165 /* Embed Foundation Extensions */,
+				15785ADFD636CB21C71D2292 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -244,6 +264,8 @@
 			name = CueDeck;
 			packageProductDependencies = (
 				BA69F1388D72719B1F507695 /* CueDeckCore */,
+				4C5E7DA92A7D7A692AF9C783 /* KokoroSwift */,
+				DABF3EE7B1A2A9BC0E7E8F64 /* MLX */,
 			);
 			productName = CueDeck;
 			productReference = DF03E4ABC803AC9EE0847C9C /* CueDeck.app */;
@@ -296,6 +318,8 @@
 			mainGroup = 1F921C94B57BA4F7795BC19D;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				430A6F85D48FA16EE879D9E4 /* XCRemoteSwiftPackageReference "kokoro-ios" */,
+				BAA7F1E14FFAAFD813827E9A /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				9B8727F7D1AF557FBEEE73C2 /* XCLocalSwiftPackageReference "Core" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -377,6 +401,7 @@
 				688E3A19748F078C4E34DD83 /* LessonStore.swift in Sources */,
 				89734CC7859A4AC1E90D6DEE /* LessonView.swift in Sources */,
 				DAF9861A3C75FAE6288F65FC /* MatchView.swift in Sources */,
+				1BCA229C0BF2390418DE1765 /* NativeKokoro.swift in Sources */,
 				347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */,
 				5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */,
 				849C86918E1370247BF87FA2 /* PracticeParts.swift in Sources */,
@@ -457,7 +482,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.8.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -535,7 +560,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.8.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -658,10 +683,39 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		430A6F85D48FA16EE879D9E4 /* XCRemoteSwiftPackageReference "kokoro-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mlalma/kokoro-ios";
+			requirement = {
+				kind = exactVersion;
+				version = 1.0.10;
+			};
+		};
+		BAA7F1E14FFAAFD813827E9A /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 0.29.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		4C5E7DA92A7D7A692AF9C783 /* KokoroSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 430A6F85D48FA16EE879D9E4 /* XCRemoteSwiftPackageReference "kokoro-ios" */;
+			productName = KokoroSwift;
+		};
 		BA69F1388D72719B1F507695 /* CueDeckCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CueDeckCore;
+		};
+		DABF3EE7B1A2A9BC0E7E8F64 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BAA7F1E14FFAAFD813827E9A /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

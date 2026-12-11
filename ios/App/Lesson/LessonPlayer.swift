@@ -423,9 +423,9 @@ final class LessonPlayer {
         let text = spoken(b)
         if voiceOn {
             speaker.speak(text, speed: speed) { [weak self] in self?.beatDone(t) }
-            // The natural voice makes the next lines while this one plays: on the CPU, which is
-            // slower than speech, the rest of the lesson (as kokoro-voice.js's prepareAll).
-            let ahead = NaturalVoice.shared.device == "gpu" ? 3 : beats.count
+            // The natural voice makes the next lines while this one plays: on the GPU a few ahead;
+            // on the CPU (the Simulator), slower than speech, the rest of the lesson.
+            let ahead = NaturalVoice.shared.device == "native" ? 3 : beats.count
             speaker.prefetch(beats[(index + 1)..<min(index + 1 + ahead, beats.count)].map { spoken($0) }, speed: speed)
         } else {
             speaker.stop()
