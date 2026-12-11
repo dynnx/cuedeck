@@ -470,6 +470,26 @@ export function normalizePractice(p) {
   };
 }
 
+/**
+ * Practice records from two devices (sync's `practice`, docs/SYNC.md): per deck the record changed
+ * last wins (on a tie `a` stays), and the best Match time and Sprint score are the best of both.
+ * 'all' (practice on every deck at once) stays on its device.
+ */
+export function mergePractice(a = {}, b = {}) {
+  const out = {};
+  for (const id of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+    if (id === 'all') continue;
+    const x = a?.[id] ? normalizePractice(a[id]) : null;
+    const y = b?.[id] ? normalizePractice(b[id]) : null;
+    if (!x || !y) { out[id] = x || y; continue; }
+    const win = y.updated > x.updated ? y : x;
+    const lo = (p, q) => (p == null ? q : q == null ? p : Math.min(p, q));
+    const hi = (p, q) => (p == null ? q : q == null ? p : Math.max(p, q));
+    out[id] = { ...win, best: { match: lo(x.best.match, y.best.match), sprint: hi(x.best.sprint, y.best.sprint) } };
+  }
+  return out;
+}
+
 /** A best score kept: lower is better for match (ms), higher for sprint. → { best, record, first } */
 export function keepBest(prev, value, lowerIsBetter) {
   if (prev == null) return { best: value, record: false, first: true };

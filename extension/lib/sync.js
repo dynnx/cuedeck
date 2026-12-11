@@ -17,6 +17,7 @@ import { DEFAULTS } from './settings.js';
 import { phoneDecksFrom, PHONE_DECKS_KEY } from './phone-decks.js';
 import { shownName, templateDeckName, renameSet } from './deck-name.js';
 import { mergeExams } from './exam.js';
+import { mergePractice } from './practice.js';
 
 export const FORMAT = 'cuedeck-sync';
 export const VERSION = 1;
@@ -323,6 +324,12 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
     if (Object.keys(exams).length) doc.exams = exams; else delete doc.exams;
   }
 
+  // Practice records (stars, Learn mastery, best scores): per deck the newer one, best scores combined.
+  if (local.practice || base?.practice) {
+    const practice = mergePractice(base?.practice, local.practice);
+    if (Object.keys(practice).length) doc.practice = practice; else delete doc.practice;
+  }
+
   // iPhone edits: keys this browser has seen go, as do entries older than 30 days.
   if (base?.edits && typeof base.edits === 'object') {
     const drop = new Set(dropEdits);
@@ -510,6 +517,18 @@ async function defaultExams() {
   const { getExams, setExams } = await import('./reviews.js');
   return { get: getExams, set: setExams };
 }
+// Practice records kept by the study page (chrome.storage 'practice'), minus 'all'.
+async function defaultPractice() {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
+  const { mergePractice } = await import('./practice.js');
+  return {
+    get: async () => mergePractice((await chrome.storage.local.get('practice'))?.practice?.decks || {}),
+    set: async (decks) => {
+      const cur = (await chrome.storage.local.get('practice'))?.practice || {};
+      await chrome.storage.local.set({ practice: { ...cur, decks: { ...(cur.decks || {}), ...decks } } });
+    },
+  };
+}
 async function defaultSets() {
   const { getAllSets } = await import('./db.js');
   return getAllSets();
@@ -551,7 +570,7 @@ export function syncNow(deps = {}) {
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, exams, save = defaultSave, phoneStore = defaultPhoneStore, fileMax = FILE_MAX } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, exams, practice, save = defaultSave, phoneStore = defaultPhoneStore, fileMax = FILE_MAX } = {}) {
   // The library as it is when edits are saved (tests that pass `sets` have no library to read).
   if (reload === undefined) reload = sets ? null : defaultSets;
   settings = settings || await defaultSettings();
@@ -608,9 +627,14 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     const myExams = examStore ? await examStore.get() : null;
     if (myExams && Object.keys(myExams).length) local.exams = myExams;
 
+    const practiceStore = practice === undefined ? await defaultPractice() : practice;
+    const myPractice = practiceStore ? await practiceStore.get() : null;
+    if (myPractice && Object.keys(myPractice).length) local.practice = myPractice;
+
     const merged = mergeDocs(local, remote, now, { dropEdits: ed.drop });
     if (store && stable(merged.doc.reviews || {}) !== stable(mine)) await store.set(merged.doc.reviews || {});
     if (examStore && stable(merged.doc.exams || {}) !== stable(myExams || {})) await examStore.set(merged.doc.exams || {});
+    if (practiceStore && merged.doc.practice && stable(merged.doc.practice) !== stable(myPractice || {})) await practiceStore.set(merged.doc.practice);
     let { doc, changed } = merged;
     if (!gistId || changed || !fileThere) {
       // Over the size limit, pictures stay out of the file (fitDoc). What is left may be the file

@@ -27,6 +27,10 @@ final class AppModel {
     /// Edits of browser decks' cards, and their renames, not yet in the gist ("<deckId>/<cardId>"
     /// or "<deckId>/#title" → entry, see CardEdits).
     private(set) var pendingEdits: [String: [String: Any]] = [:]
+    /// Practice records (stars, Learn mastery, best scores): sent and merged with each sync.
+    var practiceStore: PracticeStore? {
+        didSet { practiceStore?.onChange = { [weak self] in self?.changed() } }
+    }
     /// A PDF handed to the app ("Open in CueDeck"), waiting for the import screen.
     var openedPDF: URL?
     /// Bumped once a minute so due counts move on their own.
@@ -139,6 +143,8 @@ final class AppModel {
         guard PhoneDecks.isPhoneId(id) else { return }
         phoneDecks[id] = PhoneDecks.tombstone(id: id, updated: nowMs())
         savePhoneDecks()
+        practiceStore?.remove(id)
+        exams[id] = nil
         apply(doc)
         changed()
         Task { await sync() }
@@ -343,7 +349,8 @@ final class AppModel {
             let sentEdits = pendingEdits
             let startChanges = changes
             let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews,
-                                                phone: sentPhone, edits: sentEdits, exams: exams, now: nowMs())
+                                                phone: sentPhone, edits: sentEdits, exams: exams,
+                                                practice: practiceStore?.records ?? [:], now: nowMs())
             gistId = res.gistId
             // Anything changed while the request was out (answers, decks, edits) is kept.
             phoneDecks = SyncReconcile.phone(result: res.phone, sent: sentPhone, current: phoneDecks)
@@ -355,6 +362,7 @@ final class AppModel {
             if let doc = res.doc {
                 reviews = SyncReconcile.reviews(result: res.reviews, current: reviews, now: nowMs())
                 exams = Exam.merge(res.exams, exams, now: nowMs())
+                practiceStore?.takeSynced(res.practice)
                 apply(doc)
                 gistHasNoDecks = false
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }

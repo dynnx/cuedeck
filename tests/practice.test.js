@@ -227,3 +227,25 @@ test('shuffle keeps every item', () => {
   const a = shuffle([1, 2, 3, 4, 5], rng(9));
   assert.deepEqual([...a].sort(), [1, 2, 3, 4, 5]);
 });
+
+test('practice records merge across devices: newer wins, best scores combine', async () => {
+  const { mergePractice } = await import('../extension/lib/practice.js');
+  const { mergeDocs, emptyDoc } = await import('../extension/lib/sync.js');
+  const phone = { A: { learn: { 'c1|0': 2 }, starred: ['c1|0'], best: { match: 9000, sprint: 400 }, updated: 200 },
+    B: { learn: {}, starred: [], best: { match: null, sprint: 100 }, updated: 50 } };
+  const chrome = { A: { learn: { 'c2|0': 1 }, starred: [], best: { match: 7000, sprint: 300 }, updated: 100 },
+    C: { learn: { 'c9|0': 2 }, starred: [], best: { match: null, sprint: null }, updated: 10 }, all: { learn: {}, starred: [], best: {}, updated: 999 } };
+  const m = mergePractice(phone, chrome);
+  assert.deepEqual(Object.keys(m).sort(), ['A', 'B', 'C'], "'all' stays on its device");
+  assert.deepEqual(m.A.learn, { 'c1|0': 2 });
+  assert.deepEqual(m.A.starred, ['c1|0']);
+  assert.deepEqual(m.A.best, { match: 7000, sprint: 400 });
+  assert.equal(m.A.updated, 200);
+  assert.deepEqual(mergePractice(m, chrome), m, 'merging again changes nothing');
+  const remote = { ...emptyDoc(), updated: 1, practice: phone };
+  const { doc, changed } = mergeDocs({ ...emptyDoc(), practice: chrome }, remote, 1000);
+  assert.ok(changed);
+  assert.deepEqual(doc.practice, m);
+  assert.equal(mergeDocs({ ...emptyDoc(), practice: m }, doc, 2000).changed, false);
+  assert.deepEqual(mergeDocs(emptyDoc(), doc, 2000).doc.practice, m, 'a browser with none keeps the file\'s');
+});

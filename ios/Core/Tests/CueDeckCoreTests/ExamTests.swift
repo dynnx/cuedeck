@@ -98,4 +98,29 @@ final class ExamTests: XCTestCase {
         res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], exams: res.exams, now: now + 1000)
         XCTAssertFalse(res.wrote, "nothing new, nothing written")
     }
+
+    func testPracticeRecordsMergeAcrossDevices() async throws {
+        func rec(_ learn: [String: Int], _ starred: [String], _ match: Int?, _ sprint: Int?, _ updated: Double) -> PracticeRecord {
+            var r = PracticeRecord(); r.learn = learn; r.starred = starred; r.bestMatch = match; r.bestSprint = sprint; r.updated = updated; return r
+        }
+        let phone = ["A": rec(["c1|0": 2], ["c1|0"], 9000, 400, 200), "B": rec([:], [], nil, 100, 50)]
+        let chrome = ["A": rec(["c2|0": 1], [], 7000, 300, 100), "C": rec(["c9|0": 2], [], nil, nil, 10), "all": rec([:], [], nil, nil, 999)]
+        let m = PracticeRecord.merge(phone, chrome)
+        XCTAssertEqual(Set(m.keys), ["A", "B", "C"])
+        XCTAssertEqual(m["A"], rec(["c1|0": 2], ["c1|0"], 7000, 400, 200))
+        XCTAssertEqual(PracticeRecord.merge(m, chrome), m)
+        // Same shape as Chrome's file.
+        let back = PracticeRecord.readSync(m.mapValues { $0.syncJSON })
+        XCTAssertEqual(back, m)
+        let gh = MockGitHub()
+        let file: [String: Any] = ["format": "cuedeck-sync", "version": 1, "updated": 1, "decks": [String: Any](), "reviews": [String: Any](),
+                                   "practice": chrome.mapValues { $0.syncJSON }]
+        gh.gists = [["id": "g", "files": [GistClient.file: ["content": String(decoding: try JSONSerialization.data(withJSONObject: file), as: UTF8.self)]]]]
+        let client = GistClient(token: "t", http: gh)
+        var res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], practice: phone, now: now)
+        XCTAssertTrue(res.wrote)
+        XCTAssertEqual(res.practice, PracticeRecord.merge(PracticeRecord.readSync(file["practice"]), phone))
+        res = try await SyncEngine.sync(client: client, gistId: "g", local: [:], practice: res.practice, now: now + 1000)
+        XCTAssertFalse(res.wrote)
+    }
 }

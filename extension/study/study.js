@@ -1136,6 +1136,11 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     if (area !== 'local') return;
     if (changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
     if (changes.settings?.newValue?.design) app.design = changes.settings.newValue.design;
+    // Practice records: saved here (send them) or merged in by sync (show them, between runs).
+    if (changes.practice && app.settings) {
+      if (app.view !== 'practice') { await loadPractice(); if (app.view === 'deck' || app.view === 'decks') refresh(); }
+      syncSoon();
+    }
     if (changes[KEYS.reviews] || changes[KEYS.settings] || changes[KEYS.exams]) {
       if (!app.settings || session?.busy) return; // not loaded yet, or this page's own answer
       app.reviews = await getReviews();

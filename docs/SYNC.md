@@ -113,6 +113,10 @@ last sync, last error, deletion tombstones) in `chrome.storage.local.syncState`.
   `day: ""` (kept, so the removal reaches the other side). What a date changes is in
   `extension/lib/exam.js` (`Exam.swift` on the iPhone): more new cards a day so all are seen two days
   before the test, no review scheduled after the day before it, and a readiness figure.
+- `practice`: practice records, `{ "<deckId>": { "learn": { "<cardId>|<ord>": 1|2 }, "starred": [...],
+  "best": { "match": ms|null, "sprint": points|null }, "updated": ms } }`, written by a browser's
+  study page and the iPhone app. Per deck the larger `updated` wins, and `best` is the best of both
+  (lowest Match time, highest Sprint score). Practice on all decks at once (`all`) is not synced.
 - `edits`: per key, the newer `updated` wins (the phone's side). A browser drops the keys it has
   applied or overruled (below) and entries older than 30 days; it leaves every other key alone.
 - `updated`: the max of both.

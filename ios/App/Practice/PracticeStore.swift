@@ -3,12 +3,14 @@ import Observation
 import CueDeckCore
 
 /// What practice keeps per deck: Learn mastery, starred items, best Match time and best Sprint
-/// score (docs/PRACTICE.md). On this iPhone only, in its own file: never synced, and practice never
-/// changes a card's reviews.
+/// score (docs/PRACTICE.md). Kept in its own file and synced as `practice` (per deck the newer
+/// record wins, best scores combined); practice never changes a card's reviews.
 @MainActor @Observable
 final class PracticeStore {
     private(set) var records: [String: PracticeRecord] = [:]
     private let url: URL
+    /// Called after a change made on this phone (AppModel marks it for the next sync).
+    var onChange: (() -> Void)?
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -27,6 +29,21 @@ final class PracticeStore {
         change(&r)
         r.updated = nowMs()
         records[deckId] = r
+        save()
+        onChange?()
+    }
+
+    /// After a sync: the merged records, plus anything changed here while it ran (newer wins).
+    func takeSynced(_ merged: [String: PracticeRecord]) {
+        let next = PracticeRecord.merge(merged, records).merging(records.filter { $0.key == "all" }) { a, _ in a }
+        guard next != records else { return }
+        records = next
+        save()
+    }
+
+    /// A deleted deck's practice goes with it.
+    func remove(_ deckId: String) {
+        guard records.removeValue(forKey: deckId) != nil else { return }
         save()
     }
 

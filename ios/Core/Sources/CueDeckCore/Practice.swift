@@ -730,3 +730,44 @@ private struct LenientString: Decodable {
     let value: String?
     init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
 }
+
+// MARK: - Sync (`practice` in the gist, docs/SYNC.md; mergePractice in lib/practice.js)
+
+extension PracticeRecord {
+    /// The record as the sync file has it (Chrome's shape).
+    public var syncJSON: [String: Any] {
+        ["learn": learn, "starred": starred, "updated": updated,
+         "best": ["match": bestMatch.map { $0 as Any } ?? NSNull(), "sprint": bestSprint.map { $0 as Any } ?? NSNull()]]
+    }
+
+    public init?(syncJSON o: Any?) {
+        guard let o = o as? [String: Any] else { return nil }
+        self.init()
+        for (k, v) in o["learn"] as? [String: Any] ?? [:] {
+            if let n = J.num(v), n.isFinite, n > 0 { learn[k] = Swift.min(Practice.mastered, Int(n)) }
+        }
+        starred = (o["starred"] as? [Any] ?? []).compactMap { $0 as? String }
+        let best = o["best"] as? [String: Any] ?? [:]
+        bestMatch = J.num(best["match"]).flatMap { $0.isFinite ? Int($0) : nil }
+        bestSprint = J.num(best["sprint"]).flatMap { $0.isFinite ? Int($0) : nil }
+        updated = J.num(o["updated"]) ?? 0
+    }
+
+    public static func readSync(_ raw: Any?) -> [String: PracticeRecord] {
+        (raw as? [String: Any] ?? [:]).compactMapValues { PracticeRecord(syncJSON: $0) }
+    }
+
+    /// Per deck the record changed last wins (on a tie `a` stays); best scores are the best of both.
+    public static func merge(_ a: [String: PracticeRecord], _ b: [String: PracticeRecord]) -> [String: PracticeRecord] {
+        var out: [String: PracticeRecord] = [:]
+        for id in Set(a.keys).union(b.keys) where id != "all" {
+            guard let x = a[id] else { out[id] = b[id]; continue }
+            guard let y = b[id] else { out[id] = x; continue }
+            var w = y.updated > x.updated ? y : x
+            w.bestMatch = [x.bestMatch, y.bestMatch].compactMap { $0 }.min()
+            w.bestSprint = [x.bestSprint, y.bestSprint].compactMap { $0 }.max()
+            out[id] = w
+        }
+        return out
+    }
+}

@@ -17,9 +17,9 @@ struct CueDeckApp: App {
                 .onOpenURL { url in
                     if url.isFileURL && url.pathExtension.lowercased() == "pdf" { model.openedPDF = url }
                 }
-                .onAppear { Appearance.apply(appearance) }
+                .onAppear { Appearance.apply(appearance); model.practiceStore = practice }
                 .onChange(of: appearance) { _, a in Appearance.apply(a) }
-                .task { await model.sync() }
+                .task { model.practiceStore = practice; await model.sync() }
                 .task { await SelfTest.runIfAsked() }
                 .task { await SelfTest.assignmentIfAsked(model) }
                 // Load Temml once, off the main thread, before the first card needs it.
