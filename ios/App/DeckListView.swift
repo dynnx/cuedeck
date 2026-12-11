@@ -233,6 +233,12 @@ private struct DeckRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(deck.displayName).font(.body.weight(.medium)).lineLimit(2)
                 Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                if let ex = model.exam(deck.id) {
+                    let n = ex.daysLeft(now: nowMs()) ?? 9
+                    Label(ex.label(now: nowMs()), systemImage: "calendar")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(n <= 1 ? Color.orange : Color.accentColor)
+                }
             }
             Spacer(minLength: 8)
             CountsView(counts: model.counts([deck]), size: .footnote)

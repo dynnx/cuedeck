@@ -12,6 +12,8 @@ final class AppModel {
     private(set) var decks: [Deck] = []
     private(set) var design = Design()
     private(set) var reviews: [String: Review] = [:]
+    /// Test dates by deck id (Exam; removed ones have day ""), synced as `exams`.
+    private(set) var exams: [String: Exam] = [:]
     private(set) var log = DayLog()
     private(set) var gistId: String?
     private(set) var lastSync: Date?
@@ -44,7 +46,12 @@ final class AppModel {
     private let dir: URL
 
     var scheduler: Scheduler { Scheduler(retention: retention) }
-    var limits: Limits { Limits(newPerDay: newPerDay, reviewsPerDay: reviewsPerDay) }
+    var limits: Limits {
+        let now = nowMs()
+        var per: [String: Int] = [:]
+        for d in decks { if let ex = exam(d.id, now: now) { per[d.id] = newLimit(d, ex, now: now) } }
+        return Limits(newPerDay: newPerDay, reviewsPerDay: reviewsPerDay, perDeckNew: per)
+    }
 
     init() {
         newPerDay = defaults.object(forKey: "newPerDay") as? Int ?? 20
@@ -80,10 +87,11 @@ final class AppModel {
             for (k, v) in r { if let x = v as? [String: Any], let rv = Review(json: x) { reviews[k] = rv } }
         }
         if let l = o["log"] as? String, let log = try? JSONDecoder().decode(DayLog.self, from: Data(l.utf8)) { self.log = log }
+        exams = Exam.merge(Exam.read(o["exams"]), exams, now: nowMs())
     }
 
     private func saveProgress() {
-        var o: [String: Any] = ["reviews": reviews.mapValues { $0.json }, "dirty": dirty]
+        var o: [String: Any] = ["reviews": reviews.mapValues { $0.json }, "dirty": dirty, "exams": exams.mapValues { $0.json }]
         if let gistId { o["gistId"] = gistId }
         if let lastSync { o["lastSync"] = lastSync.timeIntervalSince1970 }
         if let l = try? JSONEncoder().encode(log) { o["log"] = String(decoding: l, as: UTF8.self) }
@@ -104,6 +112,7 @@ final class AppModel {
         design = doc.design
         // Progress made on another device (or before a reinstall) comes back with the file.
         reviews = Merge.reviews(doc.reviews, reviews, now: nowMs())
+        exams = Exam.merge(Exam.read(doc.raw["exams"]), exams, now: nowMs())
     }
 
     // MARK: Studying
@@ -218,7 +227,42 @@ final class AppModel {
 
     func plan(_ subset: [Deck]) -> StudyQueue.Plan {
         _ = tick
-        return StudyQueue.plan(decks: subset, reviews: reviews, log: log, limits: limits, now: nowMs())
+        let now = nowMs()
+        // With a test date, cards scheduled past it come due the day before (Exam.dueForTest).
+        var rs = reviews
+        for d in subset { if let ex = exam(d.id, now: now) { rs = ex.dueForTest(rs, ids: d.studyCards.map(\.id), now: now) } }
+        return StudyQueue.plan(decks: subset, reviews: rs, log: log, limits: limits, now: now)
+    }
+
+    // MARK: Test dates
+
+    /// The deck's test date when it is today or later.
+    func exam(_ deckId: String, now: Double = nowMs()) -> Exam? {
+        guard let e = exams[deckId], e.isActive(now: now) else { return nil }
+        return e
+    }
+
+    /// The deck's set test date, even if it has passed (nil when none).
+    func examDate(_ deckId: String) -> Exam? { exams[deckId].flatMap { $0.day.isEmpty ? nil : $0 } }
+
+    /// Today's new-card limit for a deck with a test date.
+    func newLimit(_ deck: Deck, _ ex: Exam, now: Double) -> Int {
+        let unseen = deck.studyCards.filter { (reviews[$0.id]?.state ?? .new) == .new }.count
+        let seen = log.current(now).newSeen[deck.id] ?? 0
+        return ex.newLimit(unseen: unseen, seenToday: seen, base: newPerDay, now: now)
+    }
+
+    func newPerDay(for deck: Deck) -> Int {
+        let now = nowMs()
+        return exam(deck.id, now: now).map { newLimit(deck, $0, now: now) } ?? newPerDay
+    }
+
+    /// Set a deck's test date (nil removes it). Syncs.
+    func setExam(_ deckId: String, day: Date?) {
+        let now = nowMs()
+        exams[deckId] = Exam(day: day.map { Exam.dayString($0) } ?? "", updated: max(now, (exams[deckId]?.updated ?? 0) + 1))
+        changed()
+        Task { await sync() }
     }
 
     func counts(_ subset: [Deck]) -> Counts { plan(subset).counts }
@@ -228,7 +272,9 @@ final class AppModel {
         let before = reviews[card.id]
         undoStack.append((card.id, before, log))
         if undoStack.count > 50 { undoStack.removeFirst() }
-        reviews[card.id] = scheduler.answer(before, rating, now: now)
+        let after = scheduler.answer(before, rating, now: now)
+        // With a test date, no card is put past the day before the test.
+        reviews[card.id] = exam(card.deckId, now: now)?.clamp(after, now: now) ?? after
         log.record(card, before: before, now: now)
         changed()
     }
@@ -297,7 +343,7 @@ final class AppModel {
             let sentEdits = pendingEdits
             let startChanges = changes
             let res = try await SyncEngine.sync(client: GistClient(token: token), gistId: gistId, local: reviews,
-                                                phone: sentPhone, edits: sentEdits, now: nowMs())
+                                                phone: sentPhone, edits: sentEdits, exams: exams, now: nowMs())
             gistId = res.gistId
             // Anything changed while the request was out (answers, decks, edits) is kept.
             phoneDecks = SyncReconcile.phone(result: res.phone, sent: sentPhone, current: phoneDecks)
@@ -308,6 +354,7 @@ final class AppModel {
             }
             if let doc = res.doc {
                 reviews = SyncReconcile.reviews(result: res.reviews, current: reviews, now: nowMs())
+                exams = Exam.merge(res.exams, exams, now: nowMs())
                 apply(doc)
                 gistHasNoDecks = false
                 if let d = try? doc.data() { try? d.write(to: docURL, options: .atomic) }

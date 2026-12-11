@@ -12,6 +12,7 @@ struct DeckView: View {
     @State private var exporting = false
     @State private var renaming: Deck?
     @State private var practicing: PracticeTarget?
+    @State private var teaching: LessonTarget?
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -63,6 +64,7 @@ struct DeckView: View {
         .sheet(item: $editing) { t in CardEditView(target: t) }
         .deleteCardDialog($deleting)
         .fullScreenCover(item: $practicing) { t in PracticeView(target: t) }
+        .fullScreenCover(item: $teaching) { t in LessonSheet(target: t) }
     }
 
     @ViewBuilder
@@ -85,6 +87,9 @@ struct DeckView: View {
             }
             .padding(.vertical, 6)
         }
+        ExamSection(deck: deck,
+                    finalReview: { ids in practicing = PracticeTarget(deckId: deck.id, mode: .test, only: ids) },
+                    teach: { c in teaching = LessonTarget(card: c.card, deckId: deck.id) })
         PracticeSection(deck: deck) { mode in practicing = PracticeTarget(deckId: deck.id, mode: mode) }
         Section("Progress") { ProgressRows(deck: deck) }
         if deck.source.kind == "pdf" {
@@ -139,6 +144,126 @@ struct DeckView: View {
             return "Done for now. Next card " + next.formatted(.relative(presentation: .named)) + "."
         }
         return "Done for today."
+    }
+}
+
+/// "I have a test on…": set a date, then the countdown, readiness and the weakest cards (Exam).
+private struct ExamSection: View {
+    @Environment(AppModel.self) private var model
+    let deck: Deck
+    let finalReview: ([String]) -> Void
+    let teach: (StudyCard) -> Void
+    @State private var picking = false
+    @State private var date = Calendar.current.date(byAdding: .day, value: 7, to: Date())!
+
+    var body: some View {
+        let now = nowMs()
+        if let ex = model.exam(deck.id, now: now) {
+            planned(ex, now: now)
+        } else {
+            Section {
+                Button { picking = true } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.examDate(deck.id) == nil ? "Set a test date" : "Set a new test date")
+                            Text("CueDeck plans each day so every card is seen in time.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "calendar.badge.plus") }
+                }
+            }
+            .sheet(isPresented: $picking) { pickSheet }
+        }
+    }
+
+    @ViewBuilder private func planned(_ ex: Exam, now: Double) -> some View {
+        let cards = deck.studyCards
+        let ids = cards.map(\.id)
+        let rd = ex.readiness(ids: ids, reviews: model.reviews, scheduler: model.scheduler)
+        let n = ex.daysLeft(now: now) ?? 0
+        let perDay = model.newPerDay(for: deck)
+        let at = ex.testTime()
+        let weak = ex.weakest(ids: ids, reviews: model.reviews, n: ids.count, scheduler: model.scheduler)
+            .filter { id in model.reviews[id].map { $0.state != .new && Exam.recall($0, at: at, scheduler: model.scheduler) < 0.9 } ?? false }
+            .prefix(5).compactMap { id in cards.first { $0.id == id } }
+        Section {
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle().stroke(Color(.systemGray5), lineWidth: 8)
+                    Circle().trim(from: 0, to: CGFloat(rd.pct) / 100).stroke(Color.green, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 0) {
+                        Text("\(rd.pct)%").font(.title3.weight(.bold)).monospacedDigit()
+                        Text("ready").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 78, height: 78)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(rd.pct) percent ready")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ex.label(now: now)).font(.headline)
+                    Text(planLine(unseen: rd.unseen, perDay: perDay, daysLeft: n)).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+            Button { finalReview(ex.weakest(ids: ids, reviews: model.reviews, n: 20, scheduler: model.scheduler)) } label: {
+                Label(n <= 1 ? "Final review: test your weakest cards" : "Practice test on your weakest cards", systemImage: "checklist")
+                    .fontWeight(n <= 1 ? .semibold : .regular)
+            }
+            ForEach(weak) { c in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CardPage.plain(c.card.type == .reversed && c.ord == 1 ? c.card.back : Cloze.render(c.card.front, n: c.ord + 1, reveal: false)))
+                            .lineLimit(2)
+                        if let r = model.reviews[c.id], r.lapses > 0 {
+                            Text("Missed \(r.lapses) \(r.lapses == 1 ? "time" : "times")").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button { teach(c) } label: { Label("Teach me", systemImage: "play.circle") }
+                        .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
+                        .accessibilityLabel("Teach me this card")
+                }
+            }
+        } header: {
+            HStack {
+                Text("Test date")
+                Spacer()
+                Menu {
+                    Button { if let d = Exam.midnight(ex.day) { date = Date(timeIntervalSince1970: d / 1000) }; picking = true } label: { Label("Change Date", systemImage: "calendar") }
+                    Button(role: .destructive) { model.setExam(deck.id, day: nil) } label: { Label("Remove Test Date", systemImage: "xmark") }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Test date options")
+            }
+        } footer: {
+            Text(weak.isEmpty ? "No card is scheduled after the day before the test." : "Most likely to slip, from your answers so far. No card is scheduled after the day before the test.")
+        }
+        .sheet(isPresented: $picking) { pickSheet }
+    }
+
+    private func planLine(unseen: Int, perDay: Int, daysLeft n: Int) -> String {
+        if unseen > 0 {
+            return "\(unseen) \(unseen == 1 ? "card" : "cards") not seen yet: \(perDay) new a day " + (n > 2 ? "gets you through them two days early." : "until the test.")
+        }
+        return n <= 1 ? "Every card seen. Go over the weakest ones." : "Every card seen. Keep up with what's due."
+    }
+
+    private var pickSheet: some View {
+        NavigationStack {
+            Form {
+                DatePicker("Test date", selection: $date, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+            }
+            .navigationTitle("When is the test?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { model.setExam(deck.id, day: date); picking = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

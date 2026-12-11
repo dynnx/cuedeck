@@ -27,8 +27,10 @@ public struct DayLog: Codable, Equatable, Sendable {
 public struct Limits: Equatable, Sendable {
     public var newPerDay: Int
     public var reviewsPerDay: Int
-    public init(newPerDay: Int = 20, reviewsPerDay: Int = 200) {
-        self.newPerDay = newPerDay; self.reviewsPerDay = reviewsPerDay
+    /// Deck id → new cards a day for that deck (a test date, Exam.newLimit).
+    public var perDeckNew: [String: Int] = [:]
+    public init(newPerDay: Int = 20, reviewsPerDay: Int = 200, perDeckNew: [String: Int] = [:]) {
+        self.newPerDay = newPerDay; self.reviewsPerDay = reviewsPerDay; self.perDeckNew = perDeckNew
     }
 }
 
@@ -68,7 +70,7 @@ public enum StudyQueue {
             let cards = deck.studyCards
             var answeredToday = Set<String>()
             for c in cards { if let r = reviews[c.id], r.last >= start { answeredToday.insert(c.card.id) } }
-            var newLeft = max(limits.newPerDay - (today.newSeen[deck.id] ?? 0), 0)
+            var newLeft = max((limits.perDeckNew[deck.id] ?? limits.newPerDay) - (today.newSeen[deck.id] ?? 0), 0)
             var reviewLeft = max(limits.reviewsPerDay - (today.reviewed[deck.id] ?? 0), 0)
             var reviewsDue: [(StudyCard, Double)] = []
             for c in cards {

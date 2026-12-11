@@ -197,6 +197,8 @@ public struct SyncResult: @unchecked Sendable {
     public var phone: [String: [String: Any]] = [:]
     /// The phone's edits are in the file now (written, or already there): they can be forgotten.
     public var editsSent = false
+    /// Test dates after the merge (`exams`).
+    public var exams: [String: Exam] = [:]
 }
 
 public enum SyncEngine {
@@ -205,7 +207,7 @@ public enum SyncEngine {
     /// in the gist and nothing from the phone to put there).
     public static func sync(client: GistClient, gistId: String?, local: [String: Review],
                             phone: [String: [String: Any]] = [:], edits: [String: [String: Any]] = [:],
-                            now: Double) async throws -> SyncResult {
+                            exams: [String: Exam] = [:], now: Double) async throws -> SyncResult {
         var id = gistId
         var data: Data?
         var found = false
@@ -222,7 +224,7 @@ public enum SyncEngine {
         }
         // Only the phone's own decks would start a file; reviews alone have no decks to belong to.
         let hasPhoneDecks = phone.values.contains { !PhoneDecks.deleted($0) }
-        if data == nil && !hasPhoneDecks { return SyncResult(gistId: id, doc: nil, reviews: local, wrote: false, phone: phone) }
+        if data == nil && !hasPhoneDecks { return SyncResult(gistId: id, doc: nil, reviews: local, wrote: false, phone: phone, exams: exams) }
 
         var doc = try data.map { try SyncDoc(data: $0) } ?? SyncDoc.empty()
         let remote = doc.reviews
@@ -245,12 +247,19 @@ public enum SyncEngine {
             doc.raw["edits"] = out
             changed = true
         }
+        // Test dates: per deck the newer one wins, from either side.
+        let remoteExams = Exam.read(doc.raw["exams"])
+        let mergedExams = Exam.merge(remoteExams, exams, now: now)
+        if mergedExams != remoteExams {
+            doc.raw["exams"] = mergedExams.mapValues { $0.json }
+            changed = true
+        }
         var wrote = false
         if changed {
             doc.raw["updated"] = max(Stamp.seen(doc.updated, now: now), now)
             if let id { try await client.write(id, try doc.data()) } else { id = try await client.create(try doc.data()) }
             wrote = true
         }
-        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote, phone: m.phone, editsSent: true)
+        return SyncResult(gistId: id, doc: doc, reviews: merged, wrote: wrote, phone: m.phone, editsSent: true, exams: mergedExams)
     }
 }

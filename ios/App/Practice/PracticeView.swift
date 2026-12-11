@@ -36,7 +36,9 @@ enum PracticeMode: String, CaseIterable, Identifiable {
 struct PracticeTarget: Identifiable {
     let deckId: String
     let mode: PracticeMode
-    var id: String { deckId + "/" + mode.rawValue }
+    /// Only these study cards (a test date's final review: the weakest cards).
+    var only: [String]? = nil
+    var id: String { deckId + "/" + mode.rawValue + (only == nil ? "" : "/weak") }
 }
 
 /// The options every mode reads (Answer with, Learn's question types, Test's size and kinds).
@@ -186,9 +188,10 @@ struct PracticeView: View {
     }
 
     @ViewBuilder private func content(_ deck: Deck) -> some View {
-        let all = Practice.items(deck.studyCards)
+        let every = Practice.items(deck.studyCards)
+        let all = target.only.map { keep in every.filter { keep.contains($0.id) } }.flatMap { $0.isEmpty ? nil : $0 } ?? every
         let starred = store.record(deck.id).starred
-        let items = starredOnly ? all.filter { starred.contains($0.id) } : all
+        let items = starredOnly && target.only == nil ? all.filter { starred.contains($0.id) } : all
         if all.isEmpty {
             ContentUnavailableView("No cards", systemImage: "rectangle.stack", description: Text("This deck has no cards to practice."))
         } else if items.isEmpty {
