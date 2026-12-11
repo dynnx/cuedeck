@@ -32,7 +32,7 @@ Close the line to hide it until the next version. Releases are built by `.github
 
 ### Learning a language?
 
-CueDeck's sister project [**Subling**](https://github.com/dynnx/subling) puts two subtitles on any video (YouTube, Netflix and more), shows what each word means, tracks the words you know and makes cards from lines. It also comes as a Mac app, **Subling for Harbor**, for films in Harbor and songs in Apple Music or Cider, installed with one line: see [Subling's install guide](https://github.com/dynnx/subling#install).
+CueDeck's sister project [**Subling**](https://github.com/dynnx/subling) puts two subtitles on any video (YouTube, Netflix and more), shows what each word means, tracks the words you know and makes cards from lines. On a Mac, its app **Subling for Harbor** shows the lyrics of the song playing in **Apple Music** or Cider with translations, in time with the song, and lays Subling over films in Harbor. It installs with one line: see [Subling's install guide](https://github.com/dynnx/subling#mac-apple-music-cider-and-harbor).
 
 ## iPhone app
 
