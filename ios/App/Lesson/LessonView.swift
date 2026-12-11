@@ -72,6 +72,7 @@ struct LessonScreen: View {
                 writing
             }
         }
+        .onAppear { LessonStage.warmUp() }
         .task(id: "\(card.id)#\(fresh)") { await load() }
     }
 
@@ -140,6 +141,9 @@ struct LessonPlayerView: View {
     @State private var writingProblem = false
     @State private var problemFailed = false
     @State private var askedProblems: [String] = []
+    /// The stage's first page has loaded (the first web view in a launch takes about a second):
+    /// the narration waits for it, so the voice never runs ahead of a blank stage.
+    @State private var stageReady = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -151,8 +155,10 @@ struct LessonPlayerView: View {
                 .accessibilityValue("Scene \(player.sceneIndex + 1) of \(player.lesson.scenes.count)")
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: player.progress)
             LessonStage(html: stageHTML, sceneKey: "\(player.sceneIndex)|\(typeSize)|\(reduceMotion)",
-                        step: player.step, reduceMotion: reduceMotion)
+                        step: player.step, reduceMotion: reduceMotion, onLoad: { begin() })
                 .frame(maxHeight: .infinity)
+                .opacity(stageReady ? 1 : 0)
+                .overlay { if !stageReady { ProgressView().controlSize(.large).accessibilityLabel("Loading the lesson") } }
             if player.scene.kind == .check && !player.finished { checkPanel }
             if player.finished {
                 endPanel
@@ -174,7 +180,11 @@ struct LessonPlayerView: View {
                 }
             }
         }
-        .onAppear { player.start() }
+        .task {
+            // Never wait more than 2 s for the stage.
+            try? await Task.sleep(for: .seconds(2))
+            begin()
+        }
         .onDisappear { player.close() }
         .sheet(isPresented: $tutoring) { TutorView(lesson: player.lesson, card: card, voiceOn: player.voiceOn) }
         .fullScreenCover(item: $problem) { p in ProblemSheet(player: p, card: card) }
@@ -183,6 +193,13 @@ struct LessonPlayerView: View {
         } message: {
             Text("Apple Intelligence couldn't write a problem like this one right now. Try again in a moment.")
         }
+    }
+
+    /// Show the stage and start playing, once.
+    private func begin() {
+        guard !stageReady else { return }
+        stageReady = true
+        player.start()
     }
 
     private var stageHTML: String {
@@ -383,6 +400,17 @@ struct LessonStage: UIViewRepresentable {
     let sceneKey: String
     let step: Int
     let reduceMotion: Bool
+    /// Called after each page load (the first one shows the stage).
+    var onLoad: (() -> Void)? = nil
+
+    /// Starts the web content process before a lesson needs it (call when a lesson is opened).
+    @MainActor static func warmUp() {
+        guard warm == nil else { return }
+        let w = WKWebView(frame: .zero)
+        w.loadHTMLString("<html></html>", baseURL: nil)
+        warm = w
+    }
+    @MainActor private static var warm: WKWebView?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -403,6 +431,7 @@ struct LessonStage: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {
         let c = context.coordinator
         c.reduceMotion = reduceMotion
+        c.onLoad = onLoad
         if c.sceneKey != sceneKey {
             c.sceneKey = sceneKey
             c.step = step
@@ -424,6 +453,7 @@ struct LessonStage: UIViewRepresentable {
         var loaded = false
         var html = ""
         var reduceMotion = false
+        var onLoad: (() -> Void)?
 
         func apply(_ web: WKWebView) {
             let want = step
@@ -444,6 +474,7 @@ struct LessonStage: UIViewRepresentable {
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             loaded = true
             if step != loadedStep { apply(web) }
+            onLoad?()
             if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .screenChanged, argument: web) }
         }
 

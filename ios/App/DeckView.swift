@@ -211,9 +211,10 @@ private struct ExamSection: View {
                     .fontWeight(n <= 1 ? .semibold : .regular)
             }
             ForEach(weak) { c in
+                let prompt = CardPage.plain(c.card.type == .reversed && c.ord == 1 ? c.card.back : Cloze.render(c.card.front, n: c.ord + 1, reveal: false))
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(CardPage.plain(c.card.type == .reversed && c.ord == 1 ? c.card.back : Cloze.render(c.card.front, n: c.ord + 1, reveal: false)))
+                        Text(prompt)
                             .lineLimit(2)
                         if let r = model.reviews[c.id], r.lapses > 0 {
                             Text("Missed \(r.lapses) \(r.lapses == 1 ? "time" : "times")").font(.caption).foregroundStyle(.secondary)
@@ -222,7 +223,7 @@ private struct ExamSection: View {
                     Spacer()
                     Button { teach(c) } label: { Label("Teach me", systemImage: "play.circle") }
                         .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
-                        .accessibilityLabel("Teach me this card")
+                        .accessibilityLabel("Teach me: \(prompt)")
                 }
             }
         } header: {
