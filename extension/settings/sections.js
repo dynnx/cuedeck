@@ -96,6 +96,10 @@ export function aiSection(ctx) {
   const first = card(ctx.compact ? h('h2', {}, 'How cards are written') : null, choose);
   if (!ctx.compact) first.classList.add('flush');
   const cfg = providerConfig(ctx);
+  if (!ctx.compact && s.provider !== 'offline') {
+    cfg.append(switchRow(ctx, 'Make lessons ahead of time', s.lessonsAhead !== false, (v) => ctx.save((x) => { x.lessonsAhead = v; }),
+      'While a deck is open, write "Teach me" lessons for its next cards so they open at once. Only with Chrome\'s built-in AI, Gemini, or a local model.'));
+  }
   if (ctx.compact) { if (cfg.childNodes.length) first.append(h('div', { class: 'sep' }), ...cfg.childNodes); return [first]; }
   return cfg.childNodes.length ? [first, cfg] : [first];
 }

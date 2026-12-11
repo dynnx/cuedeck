@@ -61,6 +61,50 @@ enum SelfTest {
         }
     }
 
+    /// Developer check: `-CueDeckAheadTest YES` makes lessons ahead for the deck with the most cards
+    /// that have none (nothing is deleted), then asks the tutor about it, into Documents/ahead-test.json.
+    @MainActor static func aheadIfAsked(_ model: AppModel) async {
+        guard UserDefaults.standard.bool(forKey: "CueDeckAheadTest") else { return }
+        var out: [String: Any] = ["model": LessonMaker.modelReady]
+        func write() {
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ahead-test.json")
+            try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]).write(to: url)
+        }
+        for _ in 0..<40 where model.decks.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+        guard let deck = model.decks.max(by: { a, b in a.cards.filter { !LessonStore.shared.has($0) }.count < b.cards.filter { !LessonStore.shared.has($0) }.count }) else {
+            out["error"] = "no decks"; write(); return
+        }
+        let missing = deck.cards.filter { !LessonStore.shared.has($0) }
+        out["deckCards"] = deck.cards.count
+        out["missingBefore"] = missing.count
+        let t0 = Date()
+        LessonAhead.start(deck) { model.review(for: $0) }
+        var made = 0
+        var times: [Double] = []
+        while Date().timeIntervalSince(t0) < 150 {
+            try? await Task.sleep(for: .seconds(1))
+            let n = missing.filter { LessonStore.shared.has($0) }.count
+            if n > made { made = n; times.append(Date().timeIntervalSince(t0)) }
+            out["made"] = made; out["madeAt"] = times; out["lastError"] = LessonMaker.lastError; write()
+            if made >= min(3, missing.count) { break }
+        }
+        // The tutor (while a lesson is still being made ahead: the question goes first), about the deck and about a lesson.
+        var t1 = Date()
+        let q = "Which card here is the hardest, and why?"
+        out["deckAnswer"] = await LessonMaker.deckTutor(deck: deck.displayName, cards: deck.cards, history: [], question: q) ?? "(none)"
+        out["deckAnswerSeconds"] = Date().timeIntervalSince(t1)
+        if let card = deck.cards.first(where: { LessonStore.shared.has($0) }), let lesson = LessonStore.shared.lesson(for: card) {
+            t1 = Date()
+            out["lessonQuestion"] = "How does this connect to the other cards?"
+            out["lessonAnswer"] = await LessonMaker.tutor(lesson, card: card, history: [], question: "How does this connect to the other cards?", deckCards: deck.cards) ?? "(none)"
+            out["lessonAnswerSeconds"] = Date().timeIntervalSince(t1)
+            out["lessonShows"] = lesson.scenes.map(\.show).filter { !$0.isEmpty }
+        }
+        LessonAhead.stop()
+        out["done"] = true
+        write()
+    }
+
     /// Developer check: `-CueDeckVoiceTest YES` loads the natural voice and makes three lines,
     /// timing each part, into Documents/voice-test.json.
     @MainActor static func voiceIfAsked() async {

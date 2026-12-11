@@ -30,7 +30,12 @@ body.in-lesson { overflow: hidden; }
 .l-show { font-size: clamp(17px, 2.3vw, 26px); line-height: 1.4; color: #d9e1f2; max-width: 760px; animation: l-write .9s .25s cubic-bezier(.3, .7, .2, 1) backwards; }
 .l-scene.same .l-show { animation: none; }
 .l-show.big { font-size: clamp(22px, 3vw, 34px); font-weight: 650; color: #fff6dc; text-shadow: 0 0 28px hsl(45 100% 60% / .35); }
-.l-stage math { font-size: 1.08em; }
+.l-stage math { font-family: math, "STIX Two Math", "Cambria Math", serif; font-size: 1.15em; }
+/* a formula on its own: a lit panel, large */
+.l-show.formula { margin-top: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: clamp(28px, 4.4vw, 54px); line-height: 1.2; color: #fff; padding: .45em 1.1em; border-radius: 20px; background: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .03)); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 18px 50px rgba(0, 0, 0, .35), 0 0 60px hsl(var(--hue, 215) 80% 55% / .18), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.l-show.formula .l-lead { font-size: max(13px, .3em); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: hsl(var(--hue, 215) 85% 78%); }
+.l-show.formula math { font-size: 1em; }
+.l-show.formula.big { color: #fff6dc; }
 
 /* worked steps: lines arrive one at a time, the current one lit */
 .l-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; align-items: stretch; min-width: min(560px, 100%); counter-reset: step; }

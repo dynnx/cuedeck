@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LESSON_SCHEMA, normalizeLesson, mathProblems, texToExpr, offlineLesson, beats, beatSeconds, lessonSeconds, lessonKey, speakable,
   rankVoices, normalizeProblem, tutorText, lessonUser, SCENE_KINDS,
-  answerLine,
+  answerLine, asciiMath,
 } from '../extension/lib/lesson.js';
 
 const none = { kind: 'none', title: '', x: '', y: '', expr: '', range: '', items: [] };
@@ -134,4 +134,16 @@ test('"one like it" problems are checked too; tutor text is plain', () => {
 test('offline answers read naturally', () => {
   assert.equal(answerLine('Lima'), "It's Lima.");
   assert.equal(answerLine('Its last stage rebuilds RuBP, so it can run again.'), 'The answer: Its last stage rebuilds RuBP, so it can run again.');
+});
+
+test('asciiMath turns plain-text formulas into LaTeX and leaves sentences alone', () => {
+  assert.equal(asciiMath('a = (v_f - v_i) / t'), '\\(a = \\frac{v_{f} - v_{i}}{t}\\)');
+  assert.equal(asciiMath('Acceleration: a = Δv / t'), 'Acceleration: \\(a = \\frac{\\Delta v}{t}\\)');
+  assert.equal(asciiMath('A = πr²'), '\\(A = \\pi r^{2}\\)');
+  assert.equal(asciiMath('Take the derivative'), 'Take the derivative');
+  assert.equal(asciiMath('and/or'), 'and/or');
+  assert.equal(asciiMath('\\(x = 4\\)'), '\\(x = 4\\)');
+  assert.equal(asciiMath('The speed of the car goes up every second because of force'), 'The speed of the car goes up every second because of force');
+  const l = normalizeLesson({ scenes: [{ kind: 'explain', title: 'A', show: 'F = m * a', say: 'Force.' }, { kind: 'recap', title: 'B', say: 'Done.' }] });
+  assert.equal(l.scenes[0].show, '\\(F = m \\cdot a\\)');
 });

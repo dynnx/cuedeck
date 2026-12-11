@@ -230,6 +230,68 @@ public enum Lessons {
     /// HTML the model may have added comes out; LaTeX and plain text stay.
     static func clean(_ v: Any?, _ max: Int = 400) -> String { str(decodeEntities(stripHtml(J.str(v))), max) }
 
+    // MARK: plain-text formulas → LaTeX (asciiMath in lesson.js)
+
+    static let greek: [(String, String)] = [("π", "pi"), ("Δ", "Delta"), ("δ", "delta"), ("θ", "theta"), ("α", "alpha"), ("β", "beta"),
+                                            ("γ", "gamma"), ("λ", "lambda"), ("μ", "mu"), ("ω", "omega"), ("σ", "sigma"), ("ρ", "rho"), ("φ", "phi")]
+    static let mathFuncs: Set<String> = ["sin", "cos", "tan", "log", "ln", "exp", "sqrt", "max", "min"]
+
+    /// Each match of `pattern`, replaced by `f(groups)` (only the first when `once`).
+    static func sub(_ s: String, _ pattern: String, once: Bool = false, _ f: ([String]) -> String) -> String {
+        guard let r = try? NSRegularExpression(pattern: pattern) else { return s }
+        let ns = s as NSString
+        var ms = r.matches(in: s, range: NSRange(location: 0, length: ns.length))
+        if once { ms = Array(ms.prefix(1)) }
+        var out = s as NSString
+        for m in ms.reversed() {
+            let g = (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+            out = out.replacingCharacters(in: m.range, with: f(g)) as NSString
+        }
+        return out as String
+    }
+
+    static func has(_ s: String, _ pattern: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
+
+    /// Plain-text math the model sometimes writes ("a = (v_f - v_i) / t") → \( LaTeX \), so the stage
+    /// shows subscripts and fractions. Text that has LaTeX already, or reads as a sentence, stays.
+    public static func asciiMath(_ t: String) -> String {
+        if t.isEmpty || has(t, #"\\\(|\\\[|\$"#) { return t }
+        guard let r = try? NSRegularExpression(pattern: #"^([^:]*:\s+)?([^:]*)$"#),
+              let m = r.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) else { return t }
+        let ns = t as NSString
+        let lead = m.range(at: 1).location == NSNotFound ? "" : ns.substring(with: m.range(at: 1))
+        let f = ns.substring(with: m.range(at: 2))
+        guard has(f, #"^[A-Za-z0-9_\s=+\-−*×·/^().,√π²³'Δδθαβγλμωσρφ]+$"#) else { return t }
+        guard has(f, "=") || has(f, #"[A-Za-z0-9)]_[A-Za-z0-9]|\^|²|³|√|\bsqrt\("#) else { return t }
+        var prose = 0
+        _ = sub(f, "[A-Za-z]{3,}") { g in if !mathFuncs.contains(g[0].lowercased()) { prose += 1 }; return g[0] }
+        let words = f.split(whereSeparator: { $0.isWhitespace }).count
+        if prose > 3 || words > 14 { return t }
+        return "\(lead)\\(\(texOf(f.trimmingCharacters(in: .whitespaces)))\\)"
+    }
+
+    static func texOf(_ f: String) -> String {
+        var s = re(f, #"\s+"#, " ").replacingOccurrences(of: "−", with: "-")
+        s = re(s, "[*×·]", #" \\cdot "#).replacingOccurrences(of: "²", with: "^2").replacingOccurrences(of: "³", with: "^3")
+        for (g, name) in greek { s = s.replacingOccurrences(of: g, with: "\\\(name) ") }
+        s = re(s, #"(?:√|\bsqrt)\s*\(([^()]*)\)"#, #"\\sqrt{$1}"#)
+        s = re(s, #"√\s*([A-Za-z0-9.]+)"#, #"\\sqrt{$1}"#)
+        s = re(s, #"([A-Za-z0-9)])_([A-Za-z0-9]+)"#, "$1_{$2}")
+        s = re(s, #"\^\(([^()]*)\)"#, "^{$1}")
+        s = re(s, #"\^(-?[A-Za-z0-9.]+)"#, "^{$1}")
+        s = sub(s, #"(?<![\\{A-Za-z])([A-Za-z]{2,})(?![A-Za-z}])"#) { g in
+            mathFuncs.contains(g[1].lowercased()) ? "\\\(g[1].lowercased()) " : "\\text{\(g[1])}"
+        }
+        let names = greek.map(\.1).joined(separator: "|")
+        let term = #"(\([^()]*\)|\\text\{[^}]*\}|\\sqrt\{[^}]*\}|-?(?:\\(?:"# + names + #") ?)?[A-Za-z0-9.]*[A-Za-z0-9.](?:_\{[^}]*\})?(?:\^\{[^}]*\})?|\\(?:"# + names + "))"
+        let frac = term + #"\s*/\s*"# + term
+        func bare(_ x: String) -> String { x.hasPrefix("(") && x.hasSuffix(")") ? String(x.dropFirst().dropLast()) : x }
+        for _ in 0..<6 where has(s, frac) {
+            s = sub(s, frac, once: true) { g in "\\frac{\(bare(g[1]))}{\(bare(g[2]))}" }
+        }
+        return squash(s)
+    }
+
     /// The voice reads this: no LaTeX, no markdown.
     public static func speakable(_ v: Any?) -> String {
         var s = str(v, 900)
@@ -293,12 +355,12 @@ public enum Lessons {
         for item in list {
             guard let s = item as? [String: Any] else { continue }
             let kind = SceneKind(rawValue: J.str(s["kind"])) ?? .explain
-            var sc = LessonScene(kind: kind, title: clean(s["title"], 80), say: speakable(s["say"]), show: clean(s["show"], 400))
+            var sc = LessonScene(kind: kind, title: clean(s["title"], 80), say: speakable(s["say"]), show: asciiMath(clean(s["show"], 400)))
             if let steps = s["steps"] as? [Any] {
                 sc.steps = steps.compactMap { $0 as? [String: Any] }
                     .filter { !J.str($0["show"]).isEmpty || !J.str($0["say"]).isEmpty }
                     .prefix(stepsMax)
-                    .map { LessonStep(show: clean($0["show"], 200), say: speakable($0["say"])) }
+                    .map { LessonStep(show: asciiMath(clean($0["show"], 200)), say: speakable($0["say"])) }
             }
             if let v = s["visual"] as? [String: Any], !J.str(v["kind"]).isEmpty, J.str(v["kind"]) != "none" {
                 sc.visual = LessonVisual.normalize(v)
@@ -316,9 +378,9 @@ public enum Lessons {
                     ?? choices.first { !answer.isEmpty && $0.lowercased().hasPrefix(bare) }
                 // A check without a right answer is worse than none.
                 guard !clean(s["question"]).isEmpty, choices.count >= 2, let hit else { continue }
-                sc.question = clean(s["question"], 300)
-                sc.choices = choices
-                sc.answer = hit
+                sc.question = asciiMath(clean(s["question"], 300))
+                sc.choices = choices.map(asciiMath)
+                sc.answer = asciiMath(hit)
                 sc.why = speakable(s["why"])
             }
             if sc.kind == .visual && sc.visual == nil { sc.kind = .explain }
@@ -611,14 +673,48 @@ public enum Lessons {
         public init(mine: Bool, text: String) { self.mine = mine; self.text = text }
     }
 
-    public static func tutorUser(_ lesson: Lesson, _ card: Card, history: [ChatLine], question: String) -> String {
+    public static func tutorUser(_ lesson: Lesson, _ card: Card, history: [ChatLine], question: String, related: [Card] = []) -> String {
         let said = lesson.scenes.map { s in ([s.title, s.say] + s.steps.map(\.show)).filter { !$0.isEmpty }.joined(separator: " ") }
             .joined(separator: " / ")
         var lines = ["Lesson: \(lesson.title)", "Card: \(plainOf(card.front)) → \(plainOf(card.back))",
-                     "What the lesson says: \(String(said.prefix(3000)))"]
+                     "What the lesson says: \(String(said.prefix(related.isEmpty ? 3000 : 2000)))"]
+        if !related.isEmpty { lines.append("Other cards in this deck (the student may ask about these too):\n" + cardList(related, 1200)) }
         for m in history.suffix(6) { lines.append("\(m.mine ? "Student" : "Tutor"): \(m.text)") }
         lines += ["Student: \(question)", "Tutor:"]
         return lines.joined(separator: "\n")
+    }
+
+    public static let deckTutorSystem = #"""
+    You are a patient tutor helping a student study a deck of flashcards. Answer their question in 1 to 5 short sentences a voice can read aloud (math in words, no LaTeX, no lists, no markdown), as JSON {"answer": "…"}. Use the cards; if a card looks wrong, say so and give the right fact. Be correct; if the cards don't cover it, answer from what you know and say the deck doesn't cover it.
+    """#
+
+    /// A question about a whole deck: the cards most related to it (the model's context is small).
+    public static func deckTutorUser(deck: String, cards: [Card], history: [ChatLine], question: String) -> String {
+        let pick = related(to: ([question] + history.suffix(2).map(\.text)).joined(separator: " "), in: cards, limit: 30)
+        var lines = ["Deck: \(deck) (\(cards.count) cards)", "Cards most related to the question:\n" + cardList(pick, 2600)]
+        for m in history.suffix(6) { lines.append("\(m.mine ? "Student" : "Tutor"): \(m.text)") }
+        lines += ["Student: \(question)", "Tutor:"]
+        return lines.joined(separator: "\n")
+    }
+
+    /// The cards sharing the most words with `text`, best first (then deck order).
+    public static func related(to text: String, in cards: [Card], limit: Int) -> [Card] {
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
+        }
+        let q = words(text)
+        let scored = cards.enumerated().map { i, c in (words(plainOf(c.front) + " " + plainOf(c.back)).intersection(q).count, i, c) }
+        return scored.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }.prefix(limit).map(\.2)
+    }
+
+    static func cardList(_ cards: [Card], _ max: Int) -> String {
+        var out = ""
+        for c in cards {
+            let line = "- \(String(plainOf(c.front).prefix(160))) → \(String(plainOf(c.back).prefix(200)))\n"
+            if out.count + line.count > max { break }
+            out += line
+        }
+        return out.trimmingCharacters(in: .newlines)
     }
 
     /// The tutor's reply as plain spoken text (the model may wrap it in JSON or markdown anyway).

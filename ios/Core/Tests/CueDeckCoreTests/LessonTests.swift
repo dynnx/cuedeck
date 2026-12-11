@@ -283,4 +283,17 @@ final class LessonTests: XCTestCase {
         XCTAssertEqual(answerLine("Lima"), "It's Lima.")
         XCTAssertEqual(answerLine("Its last stage rebuilds RuBP, so it can run again."), "The answer: Its last stage rebuilds RuBP, so it can run again.")
     }
+
+    func testAsciiMathMatchesLessonJS() {
+        // The same cases as tests/lesson.test.js.
+        XCTAssertEqual(Lessons.asciiMath("a = (v_f - v_i) / t"), #"\(a = \frac{v_{f} - v_{i}}{t}\)"#)
+        XCTAssertEqual(Lessons.asciiMath("Acceleration: a = Δv / t"), #"Acceleration: \(a = \frac{\Delta v}{t}\)"#)
+        XCTAssertEqual(Lessons.asciiMath("A = πr²"), #"\(A = \pi r^{2}\)"#)
+        XCTAssertEqual(Lessons.asciiMath("KE = 1/2 m v^2"), #"\(\text{KE} = \frac{1}{2} m v^{2}\)"#)
+        XCTAssertEqual(Lessons.asciiMath("y = (x + 1)/(x - 1)"), #"\(y = \frac{x + 1}{x - 1}\)"#)
+        XCTAssertEqual(Lessons.asciiMath("F = m * a"), #"\(F = m \cdot a\)"#)
+        XCTAssertEqual(Lessons.asciiMath("Take the derivative"), "Take the derivative")
+        XCTAssertEqual(Lessons.asciiMath("and/or"), "and/or")
+        XCTAssertEqual(Lessons.asciiMath(#"\(x = 4\)"#), #"\(x = 4\)"#)
+    }
 }

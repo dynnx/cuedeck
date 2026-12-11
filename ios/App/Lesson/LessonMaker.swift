@@ -36,14 +36,48 @@ enum LessonMaker {
         }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
-            if let l = await ModelLessons.make(card, deck: deck), !Task.isCancelled {
-                LessonStore.shared.save(l, for: card)
+            asked += 1
+            defer { asked -= 1 }
+            // Someone is waiting: a lesson being made ahead for another card stops (it's made again later).
+            for (k, t) in aheadTasks where k != Lessons.key(card) { t.cancel() }
+            if let l = await shared(card, deck: deck, ahead: false), !Task.isCancelled {
                 return Made(lesson: l)
             }
             return Made(lesson: offline, note: "Apple Intelligence couldn't write a lesson for this card, so here's a simple one made from the card.")
         }
         #endif
         return Made(lesson: offline, note: "A simple lesson made from the card.")
+    }
+
+    // MARK: one lesson made once, whoever asks first
+
+    /// Lessons someone is waiting for. Making ahead waits while this is above 0.
+    @MainActor static var asked = 0
+    /// Why the model's last lesson failed (for the developer self-test).
+    nonisolated(unsafe) static var lastError = ""
+    @MainActor private static var inflight: [String: Task<Lesson?, Never>] = [:]
+    @MainActor static var aheadTasks: [String: Task<Lesson?, Never>] = [:]
+
+    /// The model's lesson for the card, saved; a lesson already being made is shared, not made twice.
+    @available(iOS 26.0, *)
+    @MainActor
+    static func shared(_ card: Card, deck: String, ahead: Bool) async -> Lesson? {
+        #if canImport(FoundationModels)
+        let key = Lessons.key(card)
+        if let t = inflight[key] { return await t.value }
+        let t = Task { @MainActor () -> Lesson? in
+            let l = await ModelLessons.make(card, deck: deck)
+            if let l, !Task.isCancelled { LessonStore.shared.save(l, for: card) }
+            inflight[key] = nil
+            aheadTasks[key] = nil
+            return Task.isCancelled ? nil : l
+        }
+        inflight[key] = t
+        if ahead { aheadTasks[key] = t }
+        return await t.value
+        #else
+        return nil
+        #endif
     }
 
     /// "Try one like it": a new problem with worked steps, checked; nil when the model can't.
@@ -56,10 +90,31 @@ enum LessonMaker {
     }
 
     /// The tutor's answer to a question about the lesson; nil when the model can't.
-    static func tutor(_ lesson: Lesson, card: Card, history: [Lessons.ChatLine], question: String) async -> String? {
+    @MainActor
+    static func tutor(_ lesson: Lesson, card: Card, history: [Lessons.ChatLine], question: String, deckCards: [Card] = []) async -> String? {
         guard modelReady else { return nil }
+        asked += 1
+        defer { asked -= 1 }
+        aheadTasks.values.forEach { $0.cancel() } // a question goes before lessons made ahead
+        let others = Lessons.related(to: question, in: deckCards.filter { $0.id != card.id }, limit: 12)
+        let user = Lessons.tutorUser(lesson, card, history: history, question: question, related: others)
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *) { return await ModelLessons.tutor(lesson, card: card, history: history, question: question) }
+        if #available(iOS 26.0, *) { return await ModelLessons.ask(Lessons.tutorSystem, user) }
+        #endif
+        return nil
+    }
+
+    /// The tutor's answer to a question about a whole deck; nil when the model can't.
+    @MainActor
+    static func deckTutor(deck: String, cards: [Card], history: [Lessons.ChatLine], question: String) async -> String? {
+        guard modelReady else { return nil }
+        asked += 1
+        defer { asked -= 1 }
+        aheadTasks.values.forEach { $0.cancel() }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            return await ModelLessons.ask(Lessons.deckTutorSystem, Lessons.deckTutorUser(deck: deck, cards: cards, history: history, question: question))
+        }
         #endif
         return nil
     }
@@ -193,10 +248,11 @@ enum ModelLessons {
             let r = try await session.respond(to: prompt, generating: GeneratedLesson.self,
                                               options: GenerationOptions(temperature: 0.5, maximumResponseTokens: 2200))
             let lesson = Lessons.normalize(r.content.json, card: card)
-            if lesson == nil { lessonLog.error("lesson: the model's lesson was unusable") }
+            if lesson == nil { lessonLog.error("lesson: the model's lesson was unusable"); LessonMaker.lastError = "unusable lesson" }
             return lesson
         } catch {
             lessonLog.error("lesson: \(String(describing: error), privacy: .public)")
+            LessonMaker.lastError = String(describing: error)
             return nil
         }
     }
@@ -220,11 +276,10 @@ enum ModelLessons {
         return best
     }
 
-    static func tutor(_ lesson: Lesson, card: Card, history: [Lessons.ChatLine], question: String) async -> String? {
-        let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: Lessons.tutorSystem)
+    static func ask(_ system: String, _ user: String) async -> String? {
+        let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: system)
         do {
-            let r = try await session.respond(to: Lessons.tutorUser(lesson, card, history: history, question: question),
-                                              options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 300))
+            let r = try await session.respond(to: user, options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 350))
             let t = Lessons.tutorText(r.content)
             return t.isEmpty ? nil : t
         } catch {
@@ -283,4 +338,54 @@ final class VisualRenderer: @unchecked Sendable {
         context = ctx
         fn = ctx.objectForKeyedSubscript("__cueVisual")
     }
+}
+
+
+/// Makes the lessons for a deck's next cards in the background while the deck is open, so
+/// "Teach me" opens at once: cards you keep missing and cards due soonest, then new ones.
+/// Apple Intelligence runs on the iPhone, so this costs nothing. Settings can turn it off.
+@MainActor
+enum LessonAhead {
+    static let key = "lessonsAhead"
+    static let perVisit = 8
+    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    private static var run = 0
+
+    static func start(_ deck: Deck, reviews: (StudyCard) -> Review?) {
+        guard on, LessonMaker.modelReady else { return }
+        run += 1
+        let me = run
+        var best: [String: (Double, Card)] = [:]
+        for (i, sc) in deck.studyCards.enumerated() {
+            let score: Double
+            if let r = reviews(sc), r.state != .new { score = Double(-r.lapses) * 1e13 + r.due } else { score = 1e14 + Double(i) }
+            if best[sc.card.id].map({ score < $0.0 }) ?? true { best[sc.card.id] = (score, sc.card) }
+        }
+        let cards = best.values.sorted { $0.0 < $1.0 }.map(\.1).filter { !LessonStore.shared.has($0) }.prefix(perVisit)
+        guard !cards.isEmpty else { return }
+        Task { @MainActor in
+            #if canImport(FoundationModels)
+            guard #available(iOS 26.0, *) else { return }
+            var made = 0, failedInARow = 0
+            for card in cards {
+                var tries = 0
+                while tries < 3 {
+                    while LessonMaker.asked > 0 && me == run { try? await Task.sleep(for: .milliseconds(800)) }
+                    guard me == run else { return }
+                    if LessonStore.shared.has(card) { break }
+                    if await LessonMaker.shared(card, deck: deck.displayName, ahead: true) != nil { made += 1; failedInARow = 0; break }
+                    // Stopped for a lesson someone asked for: try again after it.
+                    if LessonMaker.asked > 0 { tries += 1; continue }
+                    // This card failed: skip it. Three in a row means the model can't now.
+                    failedInARow += 1
+                    if failedInARow >= 3 { lessonLog.info("ahead: stopped after \(made, privacy: .public)"); return }
+                    break
+                }
+            }
+            lessonLog.info("ahead: made \(made, privacy: .public) lessons for a deck")
+            #endif
+        }
+    }
+
+    static func stop() { run += 1 }
 }

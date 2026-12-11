@@ -98,6 +98,37 @@ text, for the 300 most recent cards. Editing a card makes a new lesson. **Write 
 the ⋯ menu replaces one. Offline lessons aren't kept, so after you choose an AI, the next lesson is
 a full one. Lessons never sync and never change when cards are due.
 
+### Made ahead
+
+While a deck is open, its next lessons are written in the background, one at a time: cards you
+keep missing and cards due soonest first, then new cards in order (`lessonsAhead` in
+`study/lesson.js`, `LessonAhead` in `ios/App/Lesson/LessonMaker.swift`). This only happens with
+free AIs: Chrome's built-in AI (10 a visit), Gemini (4), a local model (6), and Apple Intelligence
+on the iPhone (8). Paid APIs make none. A lesson someone asks for goes first; a lesson already
+being made is shared, not made twice. A card the model fails on is skipped, and three failures in
+a row stop the run. It can be turned off: **Make lessons ahead of time** in Settings on both.
+
+## Formulas on the stage
+
+The model sometimes writes math as plain text ("a = (v_f - v_i) / t"). `asciiMath` (lib/lesson.js,
+`Lessons.asciiMath` in Swift, same cases in both test suites) turns a line that is clearly a formula
+into LaTeX: subscripts, powers, fractions, Greek letters, and words set upright. A line that is
+only a formula, perhaps after a label ("Rule: …"), is shown large in its own panel.
+
+## Asking questions
+
+On the iPhone, **Ask a question** is in the player's top bar at any time; the lesson pauses and
+picks up when the sheet closes. The tutor sees the lesson and the deck's 12 cards closest to the
+question. **Ask about this deck** (the deck screen's top bar) answers over the whole deck: the 30
+cards sharing the most words with the question go to the model, whose context is small. It also
+says when a card looks wrong. Questions go before lessons being made ahead.
+
+## The voice in Chrome
+
+The natural voice (Kokoro, Heart) is the default. Before, it was the computer's own voice; prefs
+saved before carry `voiceV` 1 and move to the natural voice once. **Computer voice** in the
+voice menu goes back.
+
 ## Third-party code
 
 `extension/vendor/kokoro/`: kokoro-js 1.2.1 and phonemizer 1.2.1 (both Apache-2.0). The phonemizer

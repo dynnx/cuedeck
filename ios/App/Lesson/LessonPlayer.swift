@@ -228,8 +228,9 @@ final class LessonSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     }
 
     /// The language a lesson is written in, by its narration.
-    static func language(of lesson: Lesson) -> String {
-        let text = lesson.scenes.map(\.say).joined(separator: " ")
+    static func language(of lesson: Lesson) -> String { language(text: lesson.scenes.map(\.say).joined(separator: " ")) }
+
+    static func language(text: String) -> String {
         let r = NLLanguageRecognizer()
         r.processString(text)
         let found = r.dominantLanguage?.rawValue ?? Locale.current.language.languageCode?.identifier ?? "en"

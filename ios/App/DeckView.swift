@@ -13,6 +13,7 @@ struct DeckView: View {
     @State private var renaming: Deck?
     @State private var practicing: PracticeTarget?
     @State private var teaching: LessonTarget?
+    @State private var asking = false
 
     var body: some View {
         if let deck = model.deck(deckId) {
@@ -46,7 +47,10 @@ struct DeckView: View {
         }
         .navigationTitle(deck.displayName)
         // Lessons are a tap away: have the voice loaded before one opens.
-        .task { NaturalVoice.shared.warm() }
+        .task(id: deckId) {
+            NaturalVoice.shared.warm()
+            if let d = model.deck(deckId) { LessonAhead.start(d) { model.review(for: $0) } }
+        }
         .navigationBarTitleDisplayMode(.inline)
         // Tapping the title opens this menu.
         .toolbarTitleMenu {
@@ -54,6 +58,12 @@ struct DeckView: View {
         }
         .searchable(text: $search, prompt: "Search cards")
         .toolbar {
+            if LessonMaker.modelReady && !deck.cards.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { asking = true } label: { Image(systemName: "bubble.left.and.text.bubble.right") }
+                        .accessibilityLabel("Ask about this deck")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { exporting = true } label: { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel("Export to Quizlet, Kahoot and more")
@@ -67,6 +77,7 @@ struct DeckView: View {
         .deleteCardDialog($deleting)
         .fullScreenCover(item: $practicing) { t in PracticeView(target: t) }
         .fullScreenCover(item: $teaching) { t in LessonSheet(target: t) }
+        .sheet(isPresented: $asking) { TutorView(deck: deck) }
     }
 
     @ViewBuilder

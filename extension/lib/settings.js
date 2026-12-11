@@ -2,6 +2,7 @@
 // provider you pick).
 export const DEFAULTS = {
   provider: 'builtin',
+  lessonsAhead: true, // make "Teach me" lessons for a deck's next cards while it's open (free AIs only)
   providers: {
     gemini: { apiKey: '', model: 'gemini-flash-latest' },
     openai: { preset: 'openai', baseUrl: '', apiKey: '', model: '' },

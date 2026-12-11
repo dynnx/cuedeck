@@ -1,13 +1,41 @@
 import SwiftUI
 import CueDeckCore
 
-/// "Ask a question": a short chat with a tutor (Apple Intelligence) about the lesson just seen.
-/// Answers are read aloud when the lesson's voice is on.
+/// "Ask a question": a short chat with a tutor (Apple Intelligence) about a lesson (and the deck's
+/// other cards), or about a whole deck. Answers are read aloud when the voice is on.
 struct TutorView: View {
+    enum Subject {
+        case lesson(Lesson, Card, deck: Deck?)
+        case deck(Deck)
+    }
     @Environment(\.dismiss) private var dismiss
-    let lesson: Lesson
-    let card: Card
+    let subject: Subject
     let voiceOn: Bool
+
+    init(lesson: Lesson, card: Card, deck: Deck? = nil, voiceOn: Bool) {
+        subject = .lesson(lesson, card, deck: deck)
+        self.voiceOn = voiceOn
+    }
+    init(deck: Deck, voiceOn: Bool = true) {
+        subject = .deck(deck)
+        self.voiceOn = voiceOn
+    }
+
+    private var intro: String {
+        switch subject {
+        case .lesson(_, _, let deck):
+            return deck == nil ? "Ask anything about this lesson. Answers come from Apple Intelligence on this iPhone and can be wrong."
+                : "Ask anything about this lesson or the deck's other cards. Answers come from Apple Intelligence on this iPhone and can be wrong."
+        case .deck(let d):
+            return "Ask anything about \(d.displayName): what a card means, how two ideas connect, or whether a card is right. Answers come from Apple Intelligence on this iPhone and can be wrong."
+        }
+    }
+    private var language: String {
+        switch subject {
+        case .lesson(let l, _, _): return LessonSpeaker.language(of: l)
+        case .deck(let d): return LessonSpeaker.language(text: d.cards.prefix(20).map { CardPage.plain($0.front + " " + $0.back) }.joined(separator: " "))
+        }
+    }
 
     @State private var lines: [Lessons.ChatLine] = []
     @State private var text = ""
@@ -20,7 +48,7 @@ struct TutorView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        Text("Ask anything about this lesson. Answers come from Apple Intelligence on this iPhone and can be wrong.")
+                        Text(intro)
                             .font(.footnote).foregroundStyle(.secondary)
                             .padding(.bottom, 4)
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
@@ -36,16 +64,18 @@ struct TutorView: View {
                 .onChange(of: lines.count) { withAnimation { proxy.scrollTo(lines.count - 1, anchor: .bottom) } }
             }
             .safeAreaInset(edge: .bottom) { inputBar }
-            .navigationTitle("Ask a Question")
+            .navigationTitle(isDeck ? "Ask About This Deck" : "Ask a Question")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear {
-                speaker.choose(language: LessonSpeaker.language(of: lesson))
+                speaker.choose(language: language)
                 focused = true
             }
             .onDisappear { speaker.stop() }
         }
     }
+
+    private var isDeck: Bool { if case .deck = subject { return true }; return false }
 
     private func bubble(_ line: Lessons.ChatLine) -> some View {
         HStack {
@@ -89,7 +119,13 @@ struct TutorView: View {
         text = ""
         thinking = true
         Task {
-            let a = await LessonMaker.tutor(lesson, card: card, history: history, question: q)
+            let a: String?
+            switch subject {
+            case .lesson(let lesson, let card, let deck):
+                a = await LessonMaker.tutor(lesson, card: card, history: history, question: q, deckCards: deck?.cards ?? [])
+            case .deck(let d):
+                a = await LessonMaker.deckTutor(deck: d.displayName, cards: d.cards, history: history, question: q)
+            }
             thinking = false
             let reply = a ?? "Sorry, I couldn't answer that right now. Try asking another way."
             lines.append(.init(mine: false, text: reply))

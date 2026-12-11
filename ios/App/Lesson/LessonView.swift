@@ -66,7 +66,7 @@ struct LessonScreen: View {
         Group {
             if let player, let made {
                 LessonPlayerView(player: player, card: card, note: made.note, next: next, nextTitle: nextTitle,
-                                 remake: LessonMaker.modelReady && !made.lesson.offline ? { remake() } : nil)
+                                 remake: LessonMaker.modelReady && !made.lesson.offline ? { remake() } : nil, deck: deck)
                     .id(ObjectIdentifier(player))
             } else {
                 writing
@@ -135,8 +135,11 @@ struct LessonPlayerView: View {
     var remake: (() -> Void)? = nil
     /// Playing a "Try one like it" problem: no problem or tutor of its own.
     var isProblem = false
+    /// The card's deck: the tutor can answer about its other cards too.
+    var deck: Deck? = nil
 
     @State private var tutoring = false
+    @State private var resumeAfterAsk = false
     @State private var problem: LessonPlayer?
     @State private var writingProblem = false
     @State private var problemFailed = false
@@ -172,6 +175,12 @@ struct LessonPlayerView: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.35), value: player.finished)
         .background(Color(.systemBackground))
         .toolbar {
+            if !isProblem && LessonMaker.modelReady {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { ask() } label: { Image(systemName: "bubble.left.and.text.bubble.right") }
+                        .accessibilityLabel("Ask a question")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if let remake {
                     Menu {
@@ -187,7 +196,9 @@ struct LessonPlayerView: View {
             begin()
         }
         .onDisappear { player.close() }
-        .sheet(isPresented: $tutoring) { TutorView(lesson: player.lesson, card: card, voiceOn: player.voiceOn) }
+        .sheet(isPresented: $tutoring, onDismiss: { if resumeAfterAsk { resumeAfterAsk = false; player.play() } }) {
+            TutorView(lesson: player.lesson, card: card, deck: deck, voiceOn: player.voiceOn)
+        }
         .fullScreenCover(item: $problem) { p in ProblemSheet(player: p, card: card) }
         .alert("Couldn't write a problem", isPresented: $problemFailed) {
             Button("OK", role: .cancel) {}
@@ -197,6 +208,13 @@ struct LessonPlayerView: View {
     }
 
     /// Show the stage and start playing, once.
+    /// Opens the tutor, pausing the lesson until it closes.
+    private func ask() {
+        resumeAfterAsk = player.playing && !player.finished
+        if player.playing { player.pause() }
+        tutoring = true
+    }
+
     private func begin() {
         guard !stageReady else { return }
         stageReady = true
@@ -369,7 +387,7 @@ struct LessonPlayerView: View {
                 }
             }
             if !isProblem && LessonMaker.modelReady {
-                Button { tutoring = true } label: {
+                Button { ask() } label: {
                     Label("Ask a Question", systemImage: "bubble.left.and.text.bubble.right").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)

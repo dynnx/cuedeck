@@ -32,8 +32,18 @@ public enum LessonPage {
         var body = k.caseInsensitiveCompare(scene.title) == .orderedSame ? "" : "<div class=\"kicker\"\(enter())>\(CardPage.esc(k))</div>"
         if !scene.title.isEmpty { body += "<h1\(enter())>\(m(scene.title))</h1>" }
         if !scene.show.isEmpty {
-            let big = scene.kind == .hook || scene.kind == .recap || scene.show.count < 60
-            body += "<div class=\"show\(big ? " big" : "")\"\(enter())>\(m(scene.show))</div>"
+            // A line that is just a formula (maybe after a label) gets its own panel, large.
+            let t = scene.show.trimmingCharacters(in: .whitespaces)
+            if let r = try? NSRegularExpression(pattern: #"^([^\\]*?:\s+)?(\\\(.*\\\))$"#),
+               let f = r.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)),
+               !(t as NSString).substring(with: f.range(at: 2)).dropFirst(2).dropLast(2).contains("\\(") {
+                let ns = t as NSString
+                let lead = f.range(at: 1).location == NSNotFound ? "" : ns.substring(with: f.range(at: 1)).replacingOccurrences(of: #":\s*$"#, with: "", options: .regularExpression)
+                body += "<div class=\"show formula\"\(enter())>\(lead.isEmpty ? "" : "<span class=\"lead\">\(CardPage.esc(lead))</span>")\(m(ns.substring(with: f.range(at: 2))))</div>"
+            } else {
+                let big = scene.kind == .hook || scene.kind == .recap || scene.show.count < 60
+                body += "<div class=\"show\(big ? " big" : "")\"\(enter())>\(m(scene.show))</div>"
+            }
         }
         if !scene.steps.isEmpty {
             body += "<ol class=\"steps\"\(enter())>"
@@ -83,6 +93,9 @@ public enum LessonPage {
         h1 { font-size: \(px(27)); line-height: 1.2; margin: 0 0 16px; font-weight: 700; letter-spacing: -.01em; }
         .show { font-size: 1em; color: var(--text); margin: 0 0 18px; }
         .show.big { font-size: 1.3em; font-weight: 600; line-height: 1.35; }
+        .show.formula { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 1.7em; line-height: 1.2; text-align: center; padding: 18px 14px; border-radius: 18px; background: var(--soft); overflow-x: auto; }
+        .show.formula .lead { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, #0a84ff); }
+        .show.formula math { font-size: 1em; }
         .k-hook .show.big, .k-recap .show.big { text-align: center; padding: 22px 12px; border-radius: 18px; background: var(--soft); }
         .k-mistake .show { padding: 14px 16px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 11%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
         ol.steps { list-style: none; margin: 4px 0 0; padding: 0; counter-reset: s; }

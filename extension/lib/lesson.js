@@ -91,6 +91,43 @@ export function repairUser(lesson, problems) {
 const str = (v, max = 400) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 /** Strips HTML the model may have added; LaTeX and plain text stay. */
 const clean = (v, max) => str(decodeEntities(stripHtml(String(v ?? ''))), max);
+const GREEK = { π: 'pi', Δ: 'Delta', δ: 'delta', θ: 'theta', α: 'alpha', β: 'beta', γ: 'gamma', λ: 'lambda', μ: 'mu', ω: 'omega', σ: 'sigma', ρ: 'rho', φ: 'phi' };
+const MATH_FUNCS = new Set(['sin', 'cos', 'tan', 'log', 'ln', 'exp', 'sqrt', 'max', 'min']);
+
+/** Plain-text math the model sometimes writes ("a = (v_f - v_i) / t", "KE = 1/2 m v^2") → \( LaTeX \),
+ * so the stage shows subscripts, powers and fractions instead of underscores and slashes. Text that
+ * already has LaTeX, or reads as a sentence, is left alone. */
+export function asciiMath(s) {
+  const t = String(s ?? '');
+  if (!t || /\\\(|\\\[|\$/.test(t)) return t;
+  // The formula: the whole line, or what follows a label ("Acceleration: a = …").
+  const m = /^([^:]*:\s+)?([^:]*)$/.exec(t);
+  if (!m) return t;
+  const lead = m[1] || '', f = m[2];
+  if (!/^[\w\s=+\-−*×·/^().,√π²³'Δδθαβγλμωσρφ]+$/.test(f)) return t;
+  if (!/=/.test(f) && !/[A-Za-z0-9)]_[A-Za-z0-9]|\^|²|³|√|\bsqrt\(/.test(f)) return t;
+  const prose = (f.match(/[A-Za-z]{3,}/g) || []).filter((w) => !MATH_FUNCS.has(w.toLowerCase()));
+  if (prose.length > 3 || f.trim().split(/\s+/).length > 14) return t;
+  return `${lead}\\(${texOf(f.trim())}\\)`;
+}
+
+function texOf(f) {
+  let s = f.replace(/\s+/g, ' ').replace(/−/g, '-').replace(/[*×·]/g, ' \\cdot ').replace(/²/g, '^2').replace(/³/g, '^3')
+    .replace(/[πΔδθαβγλμωσρφ]/g, (g) => `\\${GREEK[g]} `);
+  s = s.replace(/(?:√|\bsqrt)\s*\(([^()]*)\)/g, '\\sqrt{$1}').replace(/√\s*([A-Za-z0-9.]+)/g, '\\sqrt{$1}');
+  s = s.replace(/([A-Za-z0-9)])_([A-Za-z0-9]+)/g, '$1_{$2}');
+  s = s.replace(/\^\(([^()]*)\)/g, '^{$1}').replace(/\^(-?[A-Za-z0-9.]+)/g, '^{$1}');
+  // Words: functions as \sin…, other words (units, names) as upright text.
+  s = s.replace(/(?<![\\{A-Za-z])([A-Za-z]{2,})(?![A-Za-z}])/g, (w) => (MATH_FUNCS.has(w.toLowerCase()) ? `\\${w.toLowerCase()} ` : `\\text{${w}}`));
+  // Fractions, innermost first: (a + b) / c, x / y.
+  const greek = Object.values(GREEK).join('|');
+  const term = String.raw`(\([^()]*\)|\\text\{[^}]*\}|\\sqrt\{[^}]*\}|-?(?:\\(?:${greek}) ?)?[A-Za-z0-9.]*[A-Za-z0-9.](?:_\{[^}]*\})?(?:\^\{[^}]*\})?|\\(?:${greek}))`;
+  const frac = new RegExp(`${term}\\s*/\\s*${term}`);
+  const bare = (x) => (/^\(.*\)$/.test(x) ? x.slice(1, -1) : x);
+  for (let i = 0; i < 6 && frac.test(s); i++) s = s.replace(frac, (_, a, b) => `\\frac{${bare(a)}}{${bare(b)}}`);
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 /** The voice reads this: no LaTeX, no markdown. */
 export function speakable(s) {
   return str(s, 900)
@@ -121,12 +158,12 @@ export function normalizeLesson(raw, { card } = {}) {
       kind,
       title: clean(s.title, 80),
       say: speakable(s.say),
-      show: clean(s.show, 400),
+      show: asciiMath(clean(s.show, 400)),
       steps: [],
       visual: null,
     };
     if (Array.isArray(s.steps)) {
-      sc.steps = s.steps.filter((x) => x && (x.show || x.say)).slice(0, STEPS_MAX).map((x) => ({ show: clean(x.show, 200), say: speakable(x.say) }));
+      sc.steps = s.steps.filter((x) => x && (x.show || x.say)).slice(0, STEPS_MAX).map((x) => ({ show: asciiMath(clean(x.show, 200)), say: speakable(x.say) }));
     }
     if (s.visual && s.visual.kind && s.visual.kind !== 'none') {
       try { sc.visual = normalizeVisual(s.visual) || null; } catch { sc.visual = null; }
@@ -136,7 +173,7 @@ export function normalizeLesson(raw, { card } = {}) {
       const answer = clean(s.answer, 160);
       const hit = choices.find((c) => c.toLowerCase() === answer.toLowerCase()) || choices.find((c) => answer && c.toLowerCase().startsWith(answer.toLowerCase().replace(/^[a-d][).]\s*/, '')));
       if (!clean(s.question) || choices.length < 2 || !hit) continue; // a check without a right answer is worse than none
-      Object.assign(sc, { question: clean(s.question, 300), choices, answer: hit, why: speakable(s.why) });
+      Object.assign(sc, { question: asciiMath(clean(s.question, 300)), choices: choices.map(asciiMath), answer: asciiMath(hit), why: speakable(s.why) });
     }
     if (kind === 'visual' && !sc.visual) sc.kind = 'explain';
     if ((sc.kind === 'steps' || sc.kind === 'example') && !sc.steps.length) sc.kind = 'explain';

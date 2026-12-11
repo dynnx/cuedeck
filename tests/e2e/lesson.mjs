@@ -22,7 +22,7 @@ const sc = (o) => ({ kind: 'explain', title: '', say: '', show: '', steps: [], v
 const lesson = (fixed) => ({
   title: 'Solving 2x + 3 = 11',
   scenes: [
-    sc({ kind: 'hook', title: 'A mystery number', say: 'Double a number and add three, and you get eleven.', show: '\\(2x + 3 = 11\\)' }),
+    sc({ kind: 'hook', title: 'A mystery number', say: 'Double a number and add three, and you get eleven.', show: 'Rule: y = (x_1 + 3) / 2' }),
     sc({ kind: 'steps', title: 'Undo each step', say: 'Undo what was done, last thing first.', steps: [
       { show: '\\(2x + 3 = 11\\)', say: 'Start with the equation.' },
       { show: fixed ? '\\(2x = 8\\)' : '\\(2x = 9\\)', say: 'Take three from both sides.' },
@@ -79,9 +79,9 @@ await st.evaluate(async (baseUrl) => {
   settings.provider = 'openai';
   settings.providers = { ...(settings.providers || {}), openai: { preset: 'custom', baseUrl, apiKey: 'test', model: 'mock' } };
   settings.ui = { ...(settings.ui || {}), onboarded: true };
-  await chrome.storage.local.set({ settings, lessonPrefs: { voice: false, captions: true, rate: 1.75, voiceName: '' } });
+  await chrome.storage.local.set({ settings, lessonPrefs: { voice: false, captions: true, rate: 1.75, voiceName: '', voiceV: 2 } });
 }, llmUrl);
-const shot = async (n) => { await st.waitForTimeout(300); await st.screenshot({ path: path.join(OUT, `lesson-${n}.png`) }); };
+const shot = async (n) => { await st.waitForTimeout(+process.env.SHOT_WAIT || 300); await st.screenshot({ path: path.join(OUT, `lesson-${n}.png`) }); };
 
 // ---- 1. Study: reveal the card, press L
 await st.goto(base + '#study=ls-e2e');
@@ -170,6 +170,23 @@ await shot('learn-miss');
 await st.locator('.p-teach').click();
 await st.locator('.l-scene').waitFor({ timeout: 15000 });
 check('L18 it opens that card\'s lesson', (await st.locator('.lesson').count()) === 1);
+await st.keyboard.press('Escape');
+
+// ---- 5b. Opening a deck makes its lessons ahead of time (a local AI here)
+await st.evaluate(async () => chrome.storage.local.set({ lessons: {} }));
+await st.goto(base + '#deck=ls-e2e');
+await st.reload();
+let made = 0;
+for (let i = 0; i < 60 && made < 3; i++) { await st.waitForTimeout(500); made = await st.evaluate(async () => Object.keys((await chrome.storage.local.get('lessons')).lessons || {}).length); }
+check('L19a opening a deck makes its lessons ahead', made === 3, `${made} lessons made`);
+await st.goto(base + '#study=ls-e2e');
+await st.reload();
+await st.locator('.reveal').waitFor({ timeout: 10000 });
+await st.keyboard.press('Space');
+const t0 = Date.now();
+await st.keyboard.press('l');
+await st.locator('.l-scene').waitFor({ timeout: 10000 });
+check('L19b a lesson made ahead opens at once', Date.now() - t0 < 1500 && !(await st.locator('.l-status').innerText()).includes('Writing'), `${Date.now() - t0} ms`);
 await st.keyboard.press('Escape');
 
 // ---- 6. No AI: a lesson from the card alone

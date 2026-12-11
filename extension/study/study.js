@@ -20,7 +20,7 @@ import { answerTime, sessionSummary } from './summary.js';
 import { CHANGE_KEY, editProblem, applyEdit, removeCard, restoreCard } from './edit.js';
 import { renameSet, renameNote, NAME_MAX } from '../lib/deck-name.js';
 import { MODES, startPractice, stopPractice, practicing, practiceKey, practiceStats, loadPractice } from './practice.js';
-import { openLesson, lessonOpen } from './lesson.js';
+import { openLesson, lessonOpen, lessonsAhead, stopLessonsAhead } from './lesson.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -152,6 +152,7 @@ function countTrio(counts, { big = false, current = null } = {}) {
 // ======================================================================= decks screen
 
 function renderDecks() {
+  stopLessonsAhead(); app.aheadFor = null;
   app.view = 'decks';
   document.title = 'Study · CueDeck';
   topBar();
@@ -251,6 +252,7 @@ const stat = (n, l) => h('div', { class: 'stat' }, h('b', { class: 'num' }, n), 
 function renderDeck(id) {
   const d = deckById(id);
   if (!d) { go('#', true); return; }
+  if (app.view !== 'deck' || app.aheadFor !== d.id) { app.aheadFor = d.id; makeLessonsAhead(d); }
   app.view = 'deck';
   document.title = `${d.title} · CueDeck`;
   topBar(h('button', { class: 'btn ghost danger', type: 'button', onclick: () => confirmRemoveDeck(d), 'aria-label': `Remove the deck ${d.title}` },
@@ -623,6 +625,21 @@ function drawCard() {
     ab.replaceChildren(h('div', { class: 'answer-inner rates' }, btns), h('div', { class: 'teach-row' }, teach));
     main.focus({ preventScroll: true });
   }
+}
+
+/** The deck's lessons most likely wanted next, made in the background: cards you keep missing and
+ * cards due soonest, then new ones in order. */
+function makeLessonsAhead(d) {
+  const pool = (d.cards || []).slice(0, 60).map((c) => plainSides({ card: c, ord: 0 }).answer).filter(Boolean);
+  const best = new Map(); // card id → [score, card]
+  studyCards(d).forEach((sc, i) => {
+    const r = app.reviews[sc.id];
+    const seen = r && r.state !== State.new;
+    const score = seen ? (r.lapses || 0) * -1e13 + (r.due || 0) : 1e14 + i;
+    if (!best.has(sc.card.id) || score < best.get(sc.card.id)[0]) best.set(sc.card.id, [score, sc.card]);
+  });
+  const items = [...best.values()].sort((a, b) => a[0] - b[0]).map(([, card]) => ({ card, deck: d.title || '', pool }));
+  lessonsAhead(items).catch(() => {});
 }
 
 /** "Teach me" on a study card: its lesson, with the deck's other answers for the offline check question. */

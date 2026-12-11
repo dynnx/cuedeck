@@ -38,8 +38,15 @@ async function saveLesson(card, lesson) {
     await chrome.storage.local.set({ [CACHE]: all });
   } catch { /* a lesson we can't keep still plays */ }
 }
+const NATURAL_DEFAULT = 'kokoro:af_heart';
 async function loadPrefs() {
-  try { return { voice: true, captions: true, rate: 1, voiceName: '', ...((await chrome.storage.local.get(PREFS))[PREFS] || {}) }; } catch { return { voice: true, captions: true, rate: 1, voiceName: '' }; }
+  const base = { voice: true, captions: true, rate: 1, voiceName: NATURAL_DEFAULT, voiceV: 2 };
+  try {
+    const p = { ...base, ...((await chrome.storage.local.get(PREFS))[PREFS] || {}) };
+    // Before version 2 the default was the computer's own voice; move everyone to the natural one once.
+    if ((p.voiceV || 1) < 2) { if (!p.voiceName) p.voiceName = NATURAL_DEFAULT; p.voiceV = 2; }
+    return p;
+  } catch { return base; }
 }
 const savePrefs = (p) => chrome.storage.local.set({ [PREFS]: p }).catch(() => {});
 
@@ -54,7 +61,53 @@ async function aiProvider(onStatus) {
  * The lesson for a card: the kept one, else the AI's (math checked, fixed once if wrong), else the
  * offline lesson. → lesson (offline lessons aren't kept, so turning AI on later gives a real one)
  */
-export async function makeLesson(card, { deck = '', pool = [], fresh = false, signal, onStatus } = {}) {
+const inflight = new Map(); // lessonKey → the lesson being made, so a lesson made ahead isn't made twice
+let asked = 0; // lessons someone is waiting for: making ahead waits for these
+export async function makeLesson(card, opts = {}) {
+  if (opts.fresh) return makeLessonNow(card, opts);
+  const key = lessonKey(card);
+  if (!opts.ahead) asked++;
+  try {
+    if (!inflight.has(key)) inflight.set(key, makeLessonNow(card, opts).finally(() => inflight.delete(key)));
+    return await inflight.get(key);
+  } finally { if (!opts.ahead) asked--; }
+}
+
+// ======================================================================= making lessons ahead
+
+/** How many lessons to make ahead per deck visit: on-device and free AIs only, so it costs nothing. */
+const AHEAD_MAX = { builtin: 10, gemini: 4 };
+let aheadRun = 0;
+/**
+ * Makes the lessons for these cards ({ card, deck, pool }, most needed first) one at a time in the
+ * background, so "Teach me" opens at once. A newer call replaces this one; a lesson someone is
+ * waiting for goes first.
+ */
+export async function lessonsAhead(items) {
+  const run = ++aheadRun;
+  const [{ loadSettings }, { OPENAI_PRESETS }] = await Promise.all([import('../lib/settings.js'), import('../lib/providers.js')]);
+  const s = await loadSettings().catch(() => null);
+  if (!s || s.lessonsAhead === false) return 0;
+  const local = s.provider === 'openai' && (OPENAI_PRESETS[s.providers?.openai?.preset]?.local || /localhost|127\.0\.0\.1/.test(s.providers?.openai?.baseUrl || ''));
+  const max = local ? 6 : AHEAD_MAX[s.provider] || 0;
+  if (!max) return 0;
+  const have = await readCache();
+  const todo = items.filter((x) => x?.card && !have[lessonKey(x.card)]).slice(0, max);
+  let made = 0;
+  for (const x of todo) {
+    while (asked > 0 && run === aheadRun) await wait(800);
+    if (run !== aheadRun) break;
+    const l = await makeLesson(x.card, { deck: x.deck, pool: x.pool, ahead: true }).catch(() => null);
+    if (!l || l.note) break; // the AI isn't working right now: stop, don't keep asking
+    made++;
+    await wait(300);
+  }
+  return made;
+}
+/** Stops making lessons ahead (after the one in progress). */
+export function stopLessonsAhead() { aheadRun++; }
+
+async function makeLessonNow(card, { deck = '', pool = [], fresh = false, signal, onStatus } = {}) {
   if (!fresh) { const hit = await cachedLesson(card); if (hit) return hit; }
   const ai = await aiProvider(onStatus);
   if (!ai?.provider) return { ...offlineLesson(card, { pool, deck }), note: 'Made from the card alone. Choose an AI in Settings (Gemini is free) for full lessons.' };
@@ -128,8 +181,11 @@ function sceneNode(sc, { step = -1, onPick, picked } = {}) {
   const kids = [label.toLowerCase() === sc.title.toLowerCase() ? null : h('div', { class: 'l-kind' }, label)];
   if (sc.title) kids.push(h('h2', { class: 'l-title' }, ...sc.title.split(/\s+/).flatMap((w, i) => [i ? ' ' : null, vars(h('span', { class: 'l-w' }, w), { '--i': i })]).filter(Boolean)));
   if (sc.show && sc.kind !== 'check') {
-    const show = h('div', { class: `l-show${sc.kind === 'recap' ? ' big' : ''}` });
-    show.innerHTML = mathText(sc.show);
+    // A line that is just a formula (maybe after a label) gets its own panel, in a math font.
+    const f = /^([^\\]*?:\s+)?(\\\(.*\\\))$/.exec(sc.show.trim());
+    const formula = f && !/\\\)[^]*\\\(/.test(f[2]);
+    const show = h('div', { class: `l-show${sc.kind === 'recap' ? ' big' : ''}${formula ? ' formula' : ''}` });
+    show.innerHTML = formula ? `${f[1] ? `<span class="l-lead">${escapeHtml(f[1].replace(/:\s*$/, ''))}</span>` : ''}${mathText(f[2])}` : mathText(sc.show);
     kids.push(show);
   }
   if (sc.steps?.length) {
@@ -261,7 +317,7 @@ export async function openLesson({ card, deck = '', pool = [], queue = null, onC
   }
   async function fillVoices() {
     const all = rankVoices(await voices(), document.documentElement.lang || navigator.language);
-    voiceSel.replaceChildren(h('option', { value: '' }, 'Best system voice'),
+    voiceSel.replaceChildren(h('option', { value: '' }, 'Computer voice (no download)'),
       h('optgroup', { label: 'Natural voices (free, on this computer, one-time download)' }, KOKORO_VOICES.map(([id, name]) => h('option', { value: 'kokoro:' + id, selected: prefs.voiceName === 'kokoro:' + id }, name))),
       all.length ? h('optgroup', { label: 'This computer\'s voices' }, all.slice(0, 40).map((v) => h('option', { value: v.name, selected: v.name === prefs.voiceName }, `${v.name}${v.lang ? ` (${v.lang})` : ''}`))) : null);
   }
@@ -610,7 +666,7 @@ export async function openLesson({ card, deck = '', pool = [], queue = null, onC
   document.addEventListener('keydown', onKey, true);
   document.body.append(wrap);
   document.body.classList.add('in-lesson');
-  paintToggles(); paintPlay(); fillVoices(); warmKokoro();
+  paintToggles(); paintPlay(); fillVoices(); if (prefs.voice) warmKokoro();
   playBtn.focus();
   loadCard(qi);
   return open;

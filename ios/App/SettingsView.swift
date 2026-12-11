@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var signingIn = false
     @State private var showTokenField = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
+    @AppStorage(LessonAhead.key) private var lessonsAhead = true
 
     /// "Sign in with GitHub" needs the OAuth app's client id (App/Config.swift).
     static var canSignIn: Bool { !Config.githubClientID.isEmpty }
@@ -65,6 +66,14 @@ struct SettingsView: View {
                     Text("Scheduling")
                 } footer: {
                     Text("How likely you are to remember a card when it comes back. Higher means more reviews. CueDeck schedules with FSRS, the same method as Anki.")
+                }
+
+                Section {
+                    Toggle("Make Lessons Ahead of Time", isOn: $lessonsAhead)
+                } header: {
+                    Text("Teach me")
+                } footer: {
+                    Text("While a deck is open, Apple Intelligence writes lessons for its next cards on this iPhone, so they open at once.")
                 }
 
                 Section {
