@@ -8,6 +8,7 @@
     "test:practice": "node tests/e2e/practice.mjs",
     "test:import": "node tests/e2e/import.mjs",
     "test:lesson": "node tests/e2e/lesson.mjs",
+    "test:exam": "node tests/e2e/exam.mjs",
     "icons": "node scripts/make-icons.mjs",
     "package": "node scripts/package.mjs"
   },

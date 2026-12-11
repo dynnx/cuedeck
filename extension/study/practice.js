@@ -113,6 +113,11 @@ export async function startPractice(ctx, mode) {
 
 /** Items for this run: all, or starred only when that is on and any are starred. */
 function pool() {
+  if (P.ctx.only?.length) {
+    const keep = new Set(P.ctx.only);
+    const s = P.all.filter((it) => keep.has(it.id));
+    if (s.length) return s;
+  }
   const st = deckState(P.key);
   if (store.prefs.starredOnly) {
     const s = P.all.filter((it) => st.starred.includes(it.id));

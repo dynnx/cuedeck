@@ -16,6 +16,7 @@ import { sanitizeHtml } from './util.js';
 import { DEFAULTS } from './settings.js';
 import { phoneDecksFrom, PHONE_DECKS_KEY } from './phone-decks.js';
 import { shownName, templateDeckName, renameSet } from './deck-name.js';
+import { mergeExams } from './exam.js';
 
 export const FORMAT = 'cuedeck-sync';
 export const VERSION = 1;
@@ -315,6 +316,13 @@ export function mergeDocs(local, remote, now = Date.now(), { dropEdits = [] } = 
   }
   doc.reviews = reviews;
 
+  // Test dates (exam.js): per deck the newer one wins, from either side.
+  if (local.exams || base?.exams) {
+    const exams = mergeExams(base?.exams, local.exams);
+    for (const [k, e] of Object.entries(exams)) exams[k] = { ...e, updated: seenAt(e.updated, now) };
+    if (Object.keys(exams).length) doc.exams = exams; else delete doc.exams;
+  }
+
   // iPhone edits: keys this browser has seen go, as do entries older than 30 days.
   if (base?.edits && typeof base.edits === 'object') {
     const drop = new Set(dropEdits);
@@ -496,6 +504,12 @@ async function defaultReviews() {
     set: (map) => setReviews(map, { silent: true }),
   };
 }
+// Test dates set in this browser (study/ page). Null outside an extension page (tests).
+async function defaultExams() {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
+  const { getExams, setExams } = await import('./reviews.js');
+  return { get: getExams, set: setExams };
+}
 async function defaultSets() {
   const { getAllSets } = await import('./db.js');
   return getAllSets();
@@ -537,7 +551,7 @@ export function syncNow(deps = {}) {
   return running;
 }
 
-async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, save = defaultSave, phoneStore = defaultPhoneStore, fileMax = FILE_MAX } = {}) {
+async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(), settings, sets, reload, storage = defaultStorage, reviews: reviewStore, exams, save = defaultSave, phoneStore = defaultPhoneStore, fileMax = FILE_MAX } = {}) {
   // The library as it is when edits are saved (tests that pass `sets` have no library to read).
   if (reload === undefined) reload = sets ? null : defaultSets;
   settings = settings || await defaultSettings();
@@ -590,8 +604,13 @@ async function runSync({ fetch: fetchFn = (u, o) => fetch(u, o), now = Date.now(
     const mine = store ? await store.get() : {};
     if (store) local.reviews = mine;
 
+    const examStore = exams === undefined ? await defaultExams() : exams;
+    const myExams = examStore ? await examStore.get() : null;
+    if (myExams && Object.keys(myExams).length) local.exams = myExams;
+
     const merged = mergeDocs(local, remote, now, { dropEdits: ed.drop });
     if (store && stable(merged.doc.reviews || {}) !== stable(mine)) await store.set(merged.doc.reviews || {});
+    if (examStore && stable(merged.doc.exams || {}) !== stable(myExams || {})) await examStore.set(merged.doc.exams || {});
     let { doc, changed } = merged;
     if (!gistId || changed || !fileThere) {
       // Over the size limit, pictures stay out of the file (fitDoc). What is left may be the file

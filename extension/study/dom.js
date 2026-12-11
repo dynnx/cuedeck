@@ -40,6 +40,7 @@ const PATHS = {
   learn: '<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="3"/><circle cx="8" cy="8" r=".6" fill="currentColor"/>',
   test: '<rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>',
   match: '<rect x="1.8" y="2.5" width="5.2" height="4.5" rx="1"/><rect x="9" y="9" width="5.2" height="4.5" rx="1"/><path d="M7 4.75h2.2a1.5 1.5 0 0 1 1.5 1.5V9M9 11.25H6.8a1.5 1.5 0 0 1-1.5-1.5V7"/>',
+  calendar: '<rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5.5 1.8v2.4M10.5 1.8v2.4"/>',
   bolt: '<path d="M9 1.8 3.5 9h4l-1 5.2L12.5 7h-4z"/>',
   star: '<path d="m8 2 1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z"/>',
   starOn: '<path d="m8 2 1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z" fill="currentColor"/>',

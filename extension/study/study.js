@@ -5,12 +5,14 @@
 // Routes (location.hash):  ''  decks  ·  #deck=<setId>  one deck  ·  #study=<setId|all>  study
 //   ·  #practice=<setId|all>&mode=<mode>  practice (./practice.js: Learn, Test, Match, …)
 import { getAllSets, getSet, putSet, deleteSet, changeListeners } from '../lib/db.js';
+import { activeExam, daysLeft, newLimit, clampDue, dueForTest, readiness, weakest, recallAt, testTime, examLabel } from '../lib/exam.js';
 import { loadSettings, saveSettings } from '../lib/settings.js';
 import { sanitizeHtml } from '../lib/util.js';
 import { Scheduler, Rating, RATINGS, RATING_TITLES, label as ivlLabel, State } from '../lib/fsrs.js';
 import { deckFromSet, plan, nextCard, queueOf, studyCards, cardStage, progress, nextDue, dayKey, dayBounds, LEARN_AHEAD } from '../lib/studyqueue.js';
 import {
   getReviews, commitAnswer, undoLast, getUndo, clearUndo, getDayLog, getHistory, getStudySettings, saveStudySettings, KEYS, reviewListeners,
+  getExams, setExam,
 } from '../lib/reviews.js';
 import { h, icon, plural } from './dom.js';
 import { renderFace, plainSides, promptHtml, answerHtml, capabilities } from './render.js';
@@ -26,16 +28,17 @@ const bar = $('#bar');
 const DAY = 86_400_000;
 
 const app = {
-  decks: [], reviews: {}, log: null, settings: null, design: {}, history: {},
+  decks: [], reviews: {}, log: null, settings: null, design: {}, history: {}, exams: {},
   view: null, // 'decks' | 'deck' | 'study' | 'practice'
 };
 
 // ======================================================================= data
 
 async function load() {
-  const [sets, reviews, log, settings, history, ext] = await Promise.all([
-    getAllSets().catch(() => []), getReviews(), getDayLog(), getStudySettings(), getHistory(), loadSettings().catch(() => null), loadPractice(),
+  const [sets, reviews, log, settings, history, ext, , exams] = await Promise.all([
+    getAllSets().catch(() => []), getReviews(), getDayLog(), getStudySettings(), getHistory(), loadSettings().catch(() => null), loadPractice(), getExams(),
   ]);
+  app.exams = exams;
   app.decks = sets.map(deckFromSet).filter((d) => d.cards.length).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   app.reviews = reviews;
   app.log = log;
@@ -78,9 +81,27 @@ function paintThemeBtn(b) {
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(document.documentElement.dataset.theme));
 
-const limits = () => ({ newPerDay: app.settings.newPerDay, reviewsPerDay: app.settings.reviewsPerDay });
+const examOf = (deckId, now = Date.now()) => activeExam(app.exams[deckId], now);
+/** The deck's new-card limit today: higher with a test date, so every card is seen in time. */
+function newPerDayFor(d, now = Date.now()) {
+  const ex = examOf(d.id, now);
+  if (!ex) return app.settings.newPerDay;
+  const unseen = studyCards(d).filter((c) => (app.reviews[c.id]?.state ?? State.new) === State.new).length;
+  return newLimit(ex, { unseen, seenToday: app.log?.newSeen?.[d.id] || 0, base: app.settings.newPerDay }, now);
+}
+const limits = (now = Date.now()) => {
+  const perDeck = {};
+  for (const d of app.decks) if (examOf(d.id, now)) perDeck[d.id] = { newPerDay: newPerDayFor(d, now) };
+  return { newPerDay: app.settings.newPerDay, reviewsPerDay: app.settings.reviewsPerDay, perDeck };
+};
 const deckById = (id) => app.decks.find((d) => d.id === id) || null;
-const planFor = (decks, now = Date.now()) => plan({ decks, reviews: app.reviews, log: app.log, limits: limits(), now });
+/** The reviews with each test date applied (cards scheduled past it come due the day before). */
+function reviewsForPlan(decks, now) {
+  let r = app.reviews;
+  for (const d of decks) { const ex = examOf(d.id, now); if (ex) r = dueForTest(r, studyCards(d).map((c) => c.id), ex, now); }
+  return r;
+}
+const planFor = (decks, now = Date.now()) => plan({ decks, reviews: reviewsForPlan(decks, now), log: app.log, limits: limits(now), now });
 
 // ======================================================================= formatting
 
@@ -174,7 +195,8 @@ function renderDecks() {
       h('td', { class: 'deck-cell' },
         h('button', { class: 'deck-link', type: 'button', onclick: open },
           h('span', { class: 'deck-name' }, d.title),
-          h('span', { class: 'deck-sub' }, [d.source.channel, plural(n, 'card')].filter(Boolean).join(' · ')))),
+          h('span', { class: 'deck-sub' }, [d.source.channel, plural(n, 'card')].filter(Boolean).join(' · '),
+            examOf(d.id, now) ? h('span', { class: 'exam-badge' + (daysLeft(app.exams[d.id], now) <= 1 ? ' soon' : '') }, icon('calendar', 12), examLabel(app.exams[d.id], now)) : null))),
       cell('new', p.counts.new), cell('learn', p.counts.learn), cell('review', p.counts.review),
       h('td', { class: 'go' }, icon('chevron', 14)));
   });
@@ -257,7 +279,7 @@ function renderDeck(id) {
       h('div', { class: 'today-text' },
         h('h2', { class: 'section-title' }, 'Today'),
         h('p', { class: 'today-lead' }, total ? h('span', {}, h('b', { class: 'num' }, total), ` ${total === 1 ? 'card' : 'cards'} to study`) : h('span', {}, 'Nothing due right now')),
-        h('p', { class: 'muted small' }, total ? `Up to ${app.settings.newPerDay} new and ${app.settings.reviewsPerDay} reviews a day.` : (nd || 'All caught up.'))),
+        h('p', { class: 'muted small' }, total ? `Up to ${newPerDayFor(d, now)} new and ${app.settings.reviewsPerDay} reviews a day${examOf(d.id, now) ? ', for your test' : ''}.` : (nd || 'All caught up.'))),
       countTrio(p.counts, { big: true }),
       h('div', { class: 'today-go' }, start)));
 
@@ -306,7 +328,80 @@ function renderDeck(id) {
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Prompt'), h('th', { scope: 'col' }, 'Answer'), h('th', { scope: 'col' }, 'Status'), h('th', { scope: 'col' }, 'Due'))),
       tbody)));
 
-  main.replaceChildren(h('section', { class: 'page' }, head, overview, practicePanel(d.id, [d]), prog, browser));
+  main.replaceChildren(h('section', { class: 'page' }, head, overview, examPanel(d, now), practicePanel(d.id, [d]), prog, browser));
+}
+
+const WEAK_N = 20;
+
+/** A deck's test date: set one, or see the countdown, how ready you are and the weakest cards. */
+function examPanel(d, now) {
+  const ex = app.exams[d.id];
+  const n = daysLeft(ex, now);
+  const ids = studyCards(d).map((c) => c.id);
+  const picker = (value = '') => {
+    const input = h('input', { type: 'date', id: 'exam-day', class: 'exam-input', value, min: new Date(now - 4 * 3_600_000).toLocaleDateString('en-CA'), 'aria-label': 'Test date' });
+    const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.value)) { input.focus(); return; }
+      app.exams = await setExam(d.id, input.value);
+      toast(`Test date set. ${examLabel(app.exams[d.id], Date.now())}.`);
+      renderDeck(d.id);
+    } }, 'Save');
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+    return h('div', { class: 'exam-pick' }, input, save);
+  };
+  if (!ex?.day || n < 0) {
+    const open = h('button', { class: 'btn', type: 'button', id: 'exam-set', onclick: () => {
+      row.replaceChildren(picker());
+      row.querySelector('input').focus();
+    } }, icon('calendar', 14), 'Set a test date');
+    const row = h('div', { class: 'exam-row' }, open);
+    return h('section', { class: 'panel exam-panel empty-exam', 'aria-label': 'Test date' },
+      h('div', { class: 'exam-intro' },
+        h('div', {}, h('h2', { class: 'section-title' }, 'Have a test coming up?'),
+          h('p', { class: 'muted small' }, n < 0 ? `Your test on ${ex.day} has passed. Set a new date to plan for the next one.` : 'Set the date and CueDeck plans each day: every card seen in time, a last review the day before, and how ready you are.')),
+        row));
+  }
+  const rd = readiness(ids, app.reviews, ex);
+  const perDay = newPerDayFor(d, now);
+  // Studied cards you'd likely miss on the day (under 90%); unseen ones are counted in the plan line.
+  const weak = weakest(ids, app.reviews, ex, ids.length).filter((id) => { const r = app.reviews[id]; return r && r.state !== State.new && recallAt(r, testTime(ex)) < 0.9; })
+    .slice(0, 5).map((id) => studyCards(d).find((c) => c.id === id)).filter(Boolean);
+  const when = new Date(...ex.day.split('-').map((v, i) => (i === 1 ? +v - 1 : +v))).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  const plan = rd.unseen
+    ? `${plural(rd.unseen, 'card')} not seen yet: ${perDay} new a day ${n > 2 ? 'gets you through them two days early' : 'until the test'}.`
+    : n <= 1 ? 'Every card seen. Today, go over the weakest ones.' : 'Every card seen. Keep up with what\'s due and you\'re set.';
+  const ring = h('div', { class: 'exam-ring', role: 'img', 'aria-label': `${rd.pct}% ready`, style: { '--p': rd.pct } },
+    h('b', { class: 'num' }, `${rd.pct}%`), h('span', {}, 'ready'));
+  const change = h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Change the test date', onclick: () => {
+    head.querySelector('.exam-actions').replaceChildren(picker(ex.day));
+    head.querySelector('input').focus();
+  } }, icon('pencil', 14), 'Change');
+  const remove = h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Remove the test date', onclick: async () => {
+    app.exams = await setExam(d.id, '');
+    toast('Test date removed.');
+    renderDeck(d.id);
+  } }, icon('x', 14), 'Remove');
+  const head = h('div', { class: 'exam-head' },
+    h('div', {}, h('h2', { class: 'section-title' }, icon('calendar', 14), ' ', examLabel(ex, now)), h('p', { class: 'muted small' }, when)),
+    h('div', { class: 'exam-actions' }, change, remove));
+  const final = h('a', { class: 'btn' + (n <= 1 ? ' primary' : ''), id: 'exam-final', href: `#practice=${encodeURIComponent(d.id)}&mode=test&weak=1` },
+    icon('test', 14), n <= 1 ? 'Final review: test your weakest cards' : 'Practice test on your weakest cards');
+  const list = h('ol', { class: 'exam-weak' }, weak.map((sc) => {
+    const r = app.reviews[sc.id];
+    const plain = plainSides(sc);
+    return h('li', {},
+      h('span', { class: 'clip', html: promptHtml(sc) }),
+      h('span', { class: 'muted small num' }, !r || r.state === State.new ? 'Not seen' : `${r.lapses ? plural(r.lapses, 'miss', 'misses') + ' · ' : ''}${dueText(r.due, now)}`),
+      h('button', { class: 'btn ghost sm', type: 'button', onclick: () => teachCard(sc), 'aria-label': `Teach me: ${plain.prompt.slice(0, 60)}` }, icon('play', 12), 'Teach me'));
+  }));
+  return h('section', { class: 'panel exam-panel' + (n <= 1 ? ' soon' : ''), 'aria-label': 'Test date' },
+    head,
+    h('div', { class: 'exam-body' }, ring,
+      h('div', { class: 'exam-text' },
+        h('p', { class: 'exam-lead' }, plan),
+        h('p', { class: 'muted small' }, 'Ready is the share of cards you\'d likely recall on test day, from your answers so far. No card is scheduled after the day before the test.'),
+        final)),
+    weak.length ? h('div', { class: 'exam-weak-wrap' }, h('h3', { class: 'small muted' }, 'Most likely to slip'), list) : null);
 }
 
 /** Six practice modes as tiles, each with its own figure (Learn progress, best times). */
@@ -604,7 +699,8 @@ async function answer(g) {
     const now = Date.now();
     const sc = s.card;
     const before = app.reviews[sc.id] || null;
-    const after = scheduler().answer(before, g, now);
+    // With a test date, no card is put past the day before the test (exam.js).
+    const after = clampDue(scheduler().answer(before, g, now), app.exams[sc.deckId], now);
     const saved = await commitAnswer(sc, before, after, now);
     app.reviews[sc.id] = saved;
     app.log = await getDayLog(now);
@@ -964,7 +1060,7 @@ function go(hash, replace = false) {
 
 function parseHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  if (p.has('practice')) return { view: 'practice', id: p.get('practice'), mode: p.get('mode') || 'flashcards' };
+  if (p.has('practice')) return { view: 'practice', id: p.get('practice'), mode: p.get('mode') || 'flashcards', weak: p.get('weak') === '1' };
   if (p.has('study')) return { view: 'study', id: p.get('study') };
   if (p.has('deck')) return { view: 'deck', id: p.get('deck') };
   return { view: 'decks' };
@@ -974,19 +1070,21 @@ function route() {
   const r = parseHash();
   if (r.view !== 'study' && session) { session = null; document.body.classList.remove('studying'); }
   if (r.view !== 'practice') stopPractice();
-  if (r.view === 'practice') openPractice(r.id, r.mode);
+  if (r.view === 'practice') openPractice(r.id, r.mode, r.weak);
   else if (r.view === 'study') startStudy(r.id);
   else if (r.view === 'deck') renderDeck(r.id);
   else renderDecks();
 }
 
-function openPractice(target, mode) {
+function openPractice(target, mode, weak = false) {
   const decks = sessionDecks(target).filter((d) => d.cards.length);
   if (!decks.length) { go('#', true); return; }
   app.view = 'practice';
+  // Final review: only the cards you're most likely to miss on the test (exam.js weakest).
+  const only = weak && decks.length === 1 ? weakest(studyCards(decks[0]).map((c) => c.id), app.reviews, app.exams[decks[0].id], WEAK_N) : null;
   startPractice({
-    main, bar, decks, target, design: app.design, themeBtn, go, toast,
-    title: target === 'all' ? 'All decks' : decks[0].title,
+    main, bar, decks, target, design: app.design, themeBtn, go, toast, only,
+    title: (target === 'all' ? 'All decks' : decks[0].title) + (only ? ' · weakest cards' : ''),
     back: target === 'all' ? '#' : '#deck=' + encodeURIComponent(target),
   }, mode);
 }
@@ -1038,9 +1136,10 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     if (area !== 'local') return;
     if (changes.settings?.newValue?.ui?.theme) applyTheme(changes.settings.newValue.ui.theme);
     if (changes.settings?.newValue?.design) app.design = changes.settings.newValue.design;
-    if (changes[KEYS.reviews] || changes[KEYS.settings]) {
+    if (changes[KEYS.reviews] || changes[KEYS.settings] || changes[KEYS.exams]) {
       if (!app.settings || session?.busy) return; // not loaded yet, or this page's own answer
       app.reviews = await getReviews();
+      app.exams = await getExams();
       app.settings = await getStudySettings();
       if (app.view !== 'study' && app.view !== 'practice') refresh();
     }

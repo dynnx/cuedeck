@@ -6,16 +6,18 @@
 //   study.history   { "YYYY-MM-DD": answers }   answers per study day in this browser (last 400 days)
 //   study.undo      [{ key, before, log, history }]   newest last, at most UNDO_MAX
 //   study.settings  { newPerDay, reviewsPerDay, retention }
+//   study.exams     { deckId: { day: "YYYY-MM-DD" | "", updated } }   test dates (exam.js), synced
 //
 // Every change to study.reviews calls the listeners in `reviewListeners` (same page) and shows up
 // in chrome.storage.onChanged['study.reviews'] (every extension page and the service worker), so
 // sync can run scheduleSync() after the person studies.
 import { readReview, reviewJSON, newReview } from './fsrs.js';
 import { currentDayLog, recordAnswer, dayKey, emptyDayLog } from './studyqueue.js';
+import { mergeExams } from './exam.js';
 
 export const KEYS = Object.freeze({
   reviews: 'study.reviews', daylog: 'study.daylog', history: 'study.history',
-  undo: 'study.undo', settings: 'study.settings',
+  undo: 'study.undo', settings: 'study.settings', exams: 'study.exams',
 });
 export const STUDY_DEFAULTS = Object.freeze({ newPerDay: 20, reviewsPerDay: 200, retention: 0.9 });
 export const UNDO_MAX = 50;
@@ -83,6 +85,21 @@ export async function setReviews(map, { silent = false } = {}) {
   if (!silent) changed(null, null);
   return clean;
 }
+
+/** Test dates in this browser: { deckId: { day, updated } } (removed ones have day ""). */
+export async function getExams() { return mergeExams((await get(KEYS.exams)) || {}); }
+
+/** Set (or with day "" remove) a deck's test date. Listeners get (null, null), so sync runs. */
+export async function setExam(deckId, day, now = Date.now()) {
+  const all = await getExams();
+  all[deckId] = { day: day || '', updated: Math.max(now, (all[deckId]?.updated || 0) + 1) };
+  await set({ [KEYS.exams]: all });
+  changed(null, null);
+  return all;
+}
+
+/** Replace the whole map (sync writes the merged result here). */
+export async function setExams(map) { await set({ [KEYS.exams]: mergeExams(map) }); }
 
 /** Today's log for the limits (reset at 4 am). */
 export async function getDayLog(now = Date.now()) { return currentDayLog((await get(KEYS.daylog)) || emptyDayLog(), now); }

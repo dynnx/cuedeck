@@ -131,8 +131,10 @@ export function plan({ decks, reviews = {}, log = null, limits = DEFAULT_LIMITS,
     const cards = studyCards(deck);
     const answeredToday = new Set();
     for (const c of cards) { const r = reviews[c.id]; if (r && r.last >= start) answeredToday.add(c.card.id); }
-    let newLeft = Math.max(limits.newPerDay - (today.newSeen[deck.id] || 0), 0);
-    let reviewLeft = Math.max(limits.reviewsPerDay - (today.reviewed[deck.id] || 0), 0);
+    // limits.perDeck: { deckId: { newPerDay } } overrides for one deck (a test date, exam.js).
+    const lim = limits.perDeck?.[deck.id] ? { ...limits, ...limits.perDeck[deck.id] } : limits;
+    let newLeft = Math.max(lim.newPerDay - (today.newSeen[deck.id] || 0), 0);
+    let reviewLeft = Math.max(lim.reviewsPerDay - (today.reviewed[deck.id] || 0), 0);
     const reviewsDue = [];
     for (const c of cards) {
       const r = reviews[c.id];
