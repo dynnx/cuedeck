@@ -2,31 +2,50 @@
 
 A Chrome extension that reads the transcript of the video you are watching, or a PDF, and makes flashcards from it. Study them in Chrome or on the iPhone app with spaced repetition, quiz yourself with Learn, Test, Match and Sprint modes, send them to Anki, or export them to Quizlet, Kahoot, Blooket and Gimkit. It works on YouTube and most other video sites. There is no limit on video length, on the number of cards, or on how many videos you use it on.
 
-It is free and open source (MIT). It isn't on the Chrome Web Store; you load it yourself.
+It is free and open source (MIT). It isn't on the Chrome Web Store; [installing it](#install) takes about two minutes.
 
 ## Install
 
-1. Download this repository: **Code → Download ZIP** on GitHub, then unzip it (or `git clone https://github.com/dynnx/cuedeck`).
-2. Open `chrome://extensions`.
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose the `extension` folder inside it.
-5. Pin CueDeck from the puzzle-piece menu so its icon stays in the toolbar.
+Free, about two minutes. CueDeck isn't on the Chrome Web Store, so you load it yourself:
 
-To give someone a copy, run `npm run package`. That writes `dist/cuedeck-<version>.zip`. They unzip it and load that folder the same way.
+1. **Download** `cuedeck-extension-….zip` from the [latest release](https://github.com/dynnx/cuedeck/releases/latest) (under *Assets*).
+2. **Unzip it** (double-click) and move the folder it makes somewhere it can stay, such as Documents, and call it *CueDeck*. Chrome runs CueDeck from that folder, so don't delete it.
+3. **Open** `chrome://extensions` (type it in the address bar) and turn on **Developer mode** (top right).
+4. **Click Load unpacked** and choose the *CueDeck* folder.
+5. **Pin it:** click the puzzle piece in the toolbar, then the pin beside CueDeck.
+6. **Pick an AI service once:** click CueDeck's icon, then the gear. **Google Gemini** with a free key is the best choice; there are free options without a key too ([details](#pick-an-ai-service-once)).
+7. **Try it:** open a YouTube video and click the CueDeck button (two cards) in the player, then **Make cards**.
+
+It works in Edge, Brave, Arc, Opera and Vivaldi the same way (`edge://extensions`, `brave://extensions`). On the iPhone, see [iPhone app](#iphone-app).
+
+*Other ways:* **Code → Download ZIP** on this page (or `git clone https://github.com/dynnx/cuedeck`) and load its `extension` folder. To give someone a copy, run `npm run package`, which writes `dist/cuedeck-<version>.zip`.
 
 ### Updating
 
-An unpacked extension doesn't update itself. Once a day CueDeck checks this repository's latest release; when a newer version exists, the side panel shows one line, "CueDeck 1.5.1 is out · Download", with a **How to update** list:
+When a new version is out, CueDeck's side panel shows one line, "CueDeck 1.5.1 is out · Download" (it checks this repository's latest release once a day), with a **How to update** list:
 
 1. Download the zip and unzip it.
-2. Replace the CueDeck extension folder with the unzipped one, in the same place.
+2. Replace the CueDeck extension folder with the unzipped one (same place, same name: *CueDeck* if you followed the steps above).
 3. Open `chrome://extensions` and press **Reload** on CueDeck. Cards and settings stay.
 
 Close the line to hide it until the next version. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed; the tag must match the version in `extension/manifest.json`.
 
+### Learning a language?
+
+CueDeck's sister project [**Subling**](https://github.com/dynnx/subling) puts two subtitles on any video (YouTube, Netflix and more), shows what each word means, tracks the words you know and makes cards from lines. It also comes as a Mac app, **Subling for Harbor**, for films in Harbor and songs in Apple Music or Cider, installed with one line: see [Subling's install guide](https://github.com/dynnx/subling#install).
+
 ## iPhone app
 
-`ios/` holds a native iPhone app (`cd ios && xcodegen`, then build the CueDeck scheme with your own team). It studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: connect the same GitHub account under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
+**Install.** CueDeck isn't on the App Store, so you build it on a Mac with Xcode (free), about ten minutes the first time:
+
+1. Install **Xcode** from the Mac App Store and **Node.js** from [nodejs.org](https://nodejs.org).
+2. In Terminal: `git clone https://github.com/dynnx/cuedeck.git && cd cuedeck && node scripts/safari.mjs && open ios/CueDeck.xcodeproj`
+3. In Xcode, click the **CueDeck** project, and for each target open **Signing & Capabilities**: pick your Apple ID as the **Team** and change the bundle id to one of your own (for example `com.yourname.cuedeck`, and `com.yourname.cuedeck.Extension` for the extension).
+4. Plug in your iPhone, pick it at the top of Xcode and press **Run** (⌘R). The iPhone asks you to turn on Developer Mode (Settings → Privacy & Security) and to trust your developer account (Settings → General → VPN & Device Management) once.
+
+With a free Apple ID the app runs for 7 days at a time; press Run again to renew it (your decks stay). If you change the project's targets, regenerate it with `cd ios && xcodegen`.
+
+The app studies your decks with the same FSRS scheduler as the Chrome study page, draws math and diagrams, has a scratchpad for working problems by finger, and makes cards from PDFs on the device with Apple Intelligence. Decks and progress travel through a secret GitHub gist: connect the same GitHub account under **Phone & sync** in CueDeck's settings and in the app. The format is in `docs/SYNC.md`.
 
 **Sign in with a code.** **Phone & sync** shows **Sign in with GitHub**: CueDeck shows an 8-character code and opens github.com/login/device, where you type it and approve. CueDeck gets access to your gists only. The OAuth app's client id is in `extension/lib/config.js` (and `ios/App/Config.swift`); to use your own, create an OAuth app under github.com/settings/developers with Device Flow enabled (no client secret is needed). With an empty client id, or under **Advanced**, you paste a fine-grained token (Gists: read and write) instead.
 
