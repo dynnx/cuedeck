@@ -94,8 +94,14 @@ export async function pendingUpdate({ current, ...deps } = {}) {
 let known; // undefined: not checked yet in this panel; null: nothing to show; else the release
 let checking = null;
 
+/** A copy from the Chrome Web Store (or Edge's) carries update_url and updates itself. */
+export const updatesItself = (manifest) => !!manifest?.update_url;
+
 function currentVersion() {
-  try { return globalThis.chrome?.runtime?.getManifest?.().version || ''; } catch { return ''; }
+  try {
+    const m = globalThis.chrome?.runtime?.getManifest?.();
+    return updatesItself(m) ? '' : m?.version || ''; // '' = nothing to check
+  } catch { return ''; }
 }
 
 function check(app) {

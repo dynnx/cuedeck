@@ -12,6 +12,9 @@ export const KOKORO_VOICES = [
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 
 let ttsPromise = null;
+let shipped = null;
+/** Whether this copy has the natural voice: the Chrome Web Store package leaves it out (scripts/package.mjs). */
+export const hasKokoro = () => (shipped ||= fetch(chrome.runtime.getURL('vendor/kokoro/kokoro.js'), { method: 'HEAD' }).then((r) => r.ok, () => false));
 export const info = { device: '' };
 let ctx = null;
 

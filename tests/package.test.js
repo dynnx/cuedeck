@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { packageFiles, missingReferences, makeZip } from '../scripts/extension-files.mjs';
+import { packageFiles, missingReferences, makeZip, storeContents } from '../scripts/extension-files.mjs';
 
 const EXT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 
@@ -24,6 +24,18 @@ test('the package is the extension and only the extension', () => {
     assert.doesNotMatch(f, /(^|\/)\.|node_modules|(^|\/)tests?\/|\.test\.js$|Thumbs\.db/, f);
   }
   assert.ok(!files.includes('icons/icon.svg'), 'icon.svg is source art for scripts/make-icons.mjs');
+});
+
+test('the Chrome Web Store package has no GPL voice and no remote code address', async () => {
+  const files = packageFiles(EXT, { store: true });
+  assert.ok(!files.some((f) => f.startsWith('vendor/kokoro/')));
+  assert.ok(files.includes('vendor/ort/ort-wasm-simd-threaded.asyncify.wasm'), 'Whisper still needs its runtime');
+  const missing = missingReferences(EXT, files).map((m) => m.ref);
+  assert.ok(missing.every((r) => r.includes('vendor/kokoro/')), missing.join(' '));
+  const zip = await JSZip.loadAsync(await makeZip(EXT, { files, contents: storeContents, level: 1 }));
+  for (const f of files.filter((x) => /\.m?js$/.test(x))) {
+    assert.doesNotMatch(await zip.file(f).async('string'), /cdn\.jsdelivr\.net|unpkg\.com|cdnjs\./, f);
+  }
 });
 
 function fixture(tree) {

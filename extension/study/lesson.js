@@ -14,7 +14,7 @@ import {
   LESSON_SYSTEM, LESSON_SCHEMA, lessonUser, repairUser, normalizeLesson, mathProblems, offlineLesson, beats, beatSeconds,
   lessonKey, rankVoices, PROBLEM_SYSTEM, PROBLEM_SCHEMA, problemUser, normalizeProblem, TUTOR_SYSTEM, TUTOR_SCHEMA, tutorUser, tutorText, plainOf,
 } from '../lib/lesson.js';
-import { KOKORO_VOICES, loadKokoro, prepare, prepareAll, speakKokoro, englishish } from './kokoro-voice.js';
+import { KOKORO_VOICES, hasKokoro, loadKokoro, prepare, prepareAll, speakKokoro, englishish } from './kokoro-voice.js';
 
 const CACHE = 'lessons';
 const CACHE_MAX = 300;
@@ -45,6 +45,7 @@ async function loadPrefs() {
     const p = { ...base, ...((await chrome.storage.local.get(PREFS))[PREFS] || {}) };
     // Before version 2 the default was the computer's own voice; move everyone to the natural one once.
     if ((p.voiceV || 1) < 2) { if (!p.voiceName) p.voiceName = NATURAL_DEFAULT; p.voiceV = 2; }
+    if (p.voiceName?.startsWith('kokoro:') && !(await hasKokoro())) p.voiceName = '';
     return p;
   } catch { return base; }
 }
@@ -316,10 +317,11 @@ export async function openLesson({ card, deck = '', pool = [], queue = null, onC
     nextBtn.disabled = at >= bs.length - 1;
   }
   async function fillVoices() {
+    const natural = await hasKokoro();
     const all = rankVoices(await voices(), document.documentElement.lang || navigator.language);
-    voiceSel.replaceChildren(h('option', { value: '' }, 'Computer voice (no download)'),
-      h('optgroup', { label: 'Natural voices (free, on this computer, one-time download)' }, KOKORO_VOICES.map(([id, name]) => h('option', { value: 'kokoro:' + id, selected: prefs.voiceName === 'kokoro:' + id }, name))),
-      all.length ? h('optgroup', { label: 'This computer\'s voices' }, all.slice(0, 40).map((v) => h('option', { value: v.name, selected: v.name === prefs.voiceName }, `${v.name}${v.lang ? ` (${v.lang})` : ''}`))) : null);
+    voiceSel.replaceChildren(...[h('option', { value: '' }, 'Computer voice (no download)'),
+      natural && h('optgroup', { label: 'Natural voices (free, on this computer, one-time download)' }, KOKORO_VOICES.map(([id, name]) => h('option', { value: 'kokoro:' + id, selected: prefs.voiceName === 'kokoro:' + id }, name))),
+      all.length ? h('optgroup', { label: 'This computer\'s voices' }, all.slice(0, 40).map((v) => h('option', { value: v.name, selected: v.name === prefs.voiceName }, `${v.name}${v.lang ? ` (${v.lang})` : ''}`))) : null].filter(Boolean));
   }
   const kokoroName = () => (prefs.voiceName?.startsWith('kokoro:') ? prefs.voiceName.slice(7) : null);
   function warmKokoro() {

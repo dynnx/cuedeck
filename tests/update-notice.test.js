@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compareVersions, parseVersion, releaseInfo, latestRelease, pendingUpdate,
+  compareVersions, parseVersion, releaseInfo, latestRelease, pendingUpdate, updatesItself,
   CHECK_KEY, DISMISS_KEY, CHECK_EVERY, RELEASES_URL,
 } from '../extension/sidepanel/update-notice.js';
 
@@ -90,4 +90,13 @@ test('pendingUpdate: newer than this copy and not dismissed', async () => {
   // No releases yet (404) or garbage: nothing.
   assert.equal(await pendingUpdate({ current: '1.4.0', fetch: fakeFetch({ status: 404, body: {} }), storage: memStorage(), now }), null);
   assert.equal(await pendingUpdate({ current: '1.4.0', fetch: fakeFetch({ body: null }), storage: memStorage(), now }), null);
+});
+
+test('a copy from a store never checks: the store updates it', async () => {
+  assert.equal(updatesItself({ version: '1.8.0', update_url: 'https://clients2.google.com/service/update2/crx' }), true);
+  assert.equal(updatesItself({ version: '1.8.0' }), false);
+  assert.equal(updatesItself(undefined), false);
+  const f = fakeFetch({ body: RELEASE });
+  assert.equal(await pendingUpdate({ current: '', fetch: f, storage: memStorage() }), null);
+  assert.equal(f.calls.length, 0);
 });

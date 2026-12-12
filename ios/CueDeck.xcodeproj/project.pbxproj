@@ -16,6 +16,7 @@
 		347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05400F760ADCEF59897D240A /* NaturalVoice.swift */; };
 		3BA592E4F81C7158D87A2F8D /* LessonExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = B068183DCAA59927D9277D1E /* LessonExtras.swift */; };
 		518EBD7649EF6AD715A5F764 /* temml.min.js in Resources */ = {isa = PBXBuildFile; fileRef = E405557101BD627B916B82AC /* temml.min.js */; };
+		55381E2494C981199A039E35 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = CA82D62C5AF36DCEDB3DBF56 /* PrivacyInfo.xcprivacy */; };
 		55EC3031C14FF425FC0AE584 /* PracticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123451B38E0A8742CDFD0903 /* PracticeStore.swift */; };
 		5CA26CDADC2A254728607FF9 /* KokoroSwift in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 4C5E7DA92A7D7A692AF9C783 /* KokoroSwift */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		5E99640C73E40FC202F1863E /* PDFReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE9850591FE970E6B44BCBD /* PDFReader.swift */; };
@@ -120,6 +121,7 @@
 		B8A07F0C9AEE651EA20CF5E0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDeckApp.swift; sourceTree = "<group>"; };
+		CA82D62C5AF36DCEDB3DBF56 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D385CD9B9BAB9A417BE1321A /* CardMaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardMaker.swift; sourceTree = "<group>"; };
 		DF03E4ABC803AC9EE0847C9C /* CueDeck.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueDeck.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E405557101BD627B916B82AC /* temml.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = temml.min.js; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				3DF2D0591563D60545FB4CDB /* Info.plist */,
 				074086BD2BA90EAD352EE635 /* Keychain.swift */,
 				7CE9850591FE970E6B44BCBD /* PDFReader.swift */,
+				CA82D62C5AF36DCEDB3DBF56 /* PrivacyInfo.xcprivacy */,
 				0710A93A639F8D99963E2EE5 /* Scratchpad.swift */,
 				B9859B5C5C9C2E515555E2C8 /* SelfTest.swift */,
 				A8A57FE7D0BB78837E27C248 /* SettingsView.swift */,
@@ -339,6 +342,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */,
+				55381E2494C981199A039E35 /* PrivacyInfo.xcprivacy in Resources */,
 				518EBD7649EF6AD715A5F764 /* temml.min.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

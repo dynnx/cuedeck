@@ -12,7 +12,7 @@ export const LEAVE_OUT = new Set(['icons/icon.svg']);
 const junk = (name) => name.startsWith('.') || name === 'Thumbs.db' || name === 'desktop.ini' || name.endsWith('~');
 
 /** The files to ship, as sorted "dir/file" paths relative to `ext`. */
-export function packageFiles(ext) {
+export function packageFiles(ext, { store = false } = {}) {
   const out = [];
   (function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -23,7 +23,20 @@ export function packageFiles(ext) {
       else if (ent.isFile() && !LEAVE_OUT.has(rel)) out.push(rel);
     }
   })(ext);
-  return out.sort();
+  return (store ? out.filter((f) => !STORE_LEAVES_OUT.some((d) => f.startsWith(d))) : out).sort();
+}
+
+// The Chrome Web Store package. It has no natural lesson voice: its phonemizer contains eSpeak NG
+// (GPL-3.0), and extension/study/kokoro-voice.js falls back to the computer's voice without it.
+const STORE_LEAVES_OUT = ['vendor/kokoro/'];
+
+// transformers.js names a CDN as where its WebAssembly would come from by default. CueDeck always
+// points it at vendor/ort, but the store's review looks for remote code, so the address goes too.
+const CDN = /https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@\$\{[^}]*\}\/dist\//g;
+
+/** A file's contents as the store package has them. */
+export function storeContents(file, data) {
+  return file === 'vendor/transformers.min.js' ? Buffer.from(data.toString('utf8').replace(CDN, '/vendor/ort/')) : data;
 }
 
 const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#|$)/i; // https:, data:, chrome:, mailto:, //host, #id
@@ -117,8 +130,8 @@ export function missingReferences(ext, files = packageFiles(ext)) {
 }
 
 /** The zip: packaged files at its root (manifest.json at the top, as Chrome expects). */
-export async function makeZip(ext, { files = packageFiles(ext), level = 9 } = {}) {
+export async function makeZip(ext, { files = packageFiles(ext), level = 9, contents = (f, data) => data } = {}) {
   const zip = new JSZip();
-  for (const f of files) zip.file(f, fs.readFileSync(path.join(ext, f)), { createFolders: false });
+  for (const f of files) zip.file(f, contents(f, fs.readFileSync(path.join(ext, f))), { createFolders: false });
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level } });
 }
