@@ -185,7 +185,7 @@ final class AppModel {
         for w in share.waiting() {
             let p: MarginLink.Package
             do {
-                p = try MarginLink.read(w.data ?? Data(), fileName: w.url.lastPathComponent, now: now)
+                p = try MarginLink.read(w.data ?? Data(), fileName: w.fileName, now: now)
             } catch MarginLink.ReadError.newerVersion {
                 continue
             } catch {

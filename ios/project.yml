@@ -56,9 +56,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSSupportsOpeningDocumentsInPlace: false
         UISupportsDocumentBrowser: false
-        # The folder shared with Margin (docs/MARGIN.md), named after the team that signs the app, so
-        # a build by someone else gets a group of their own. The same string is in the entitlements.
-        SharedGroup: group.$(DEVELOPMENT_TEAM).study
+        # The keychain group shared with Margin (docs/MARGIN.md), named after the team that signs the
+        # app, so a build by someone else gets a group of their own. Also in the entitlements.
+        SharedGroup: $(DEVELOPMENT_TEAM).dynnx.study
         # dynnx-cuedeck://deck/<recording> opens a recording's deck; only versions with the link have it.
         CFBundleURLTypes:
           - CFBundleURLName: io.github.dynnx.cuedeck
@@ -75,8 +75,10 @@ targets:
     entitlements:
       path: App/CueDeck.entitlements
       properties:
-        com.apple.security.application-groups:
-          - group.$(DEVELOPMENT_TEAM).study
+        # The app's own group comes first: that is where its sign-in goes by default.
+        keychain-access-groups:
+          - $(DEVELOPMENT_TEAM).$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(DEVELOPMENT_TEAM).dynnx.study
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.dynnx.cuedeck

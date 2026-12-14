@@ -1,50 +1,64 @@
-import Foundation
 import CueDeckCore
+import Foundation
+import Security
 
-/// The folder CueDeck and Margin both open (docs/MARGIN.md): Margin leaves packages in to-cuedeck,
-/// CueDeck answers in from-cuedeck/status.json. Each file has one writer, so there are no locks.
+/// What CueDeck and Margin leave for each other (docs/MARGIN.md), as items in a keychain group both
+/// apps can open: Margin leaves packages under to-cuedeck, CueDeck answers in from-cuedeck/status.json.
+/// Each item has one writer, so there are no locks.
 struct MarginShare {
-    /// Nil when this build has no App Group (signed without one): the link is off then.
+    /// Nil when this build was signed without the shared group: the link is off then.
     static let shared = MarginShare()
 
-    private let inbox: URL
-    private let status: URL
+    private static let inbox = "to-cuedeck/"
+    private static let status = "from-cuedeck/status.json"
+    private let all: [CFString: Any]
 
     private init?() {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
-        let folder = container.appendingPathComponent("StudyLink", isDirectory: true)
-        inbox = folder.appendingPathComponent("to-cuedeck", isDirectory: true)
-        status = folder.appendingPathComponent("from-cuedeck/status.json")
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else { return nil }
+        all = [kSecClass: kSecClassGenericPassword, kSecAttrService: "StudyLink", kSecAttrAccessGroup: group]
+        if SecItemCopyMatching(all as CFDictionary, nil) == errSecMissingEntitlement { return nil }
+    }
+
+    private func item(_ name: String) -> [CFString: Any] { all.merging([kSecAttrAccount: name]) { $1 } }
+
+    private func read(_ name: String) -> Data? {
+        var found: CFTypeRef?
+        let query = item(name).merging([kSecReturnData: true]) { $1 }
+        return SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess ? found as? Data : nil
     }
 
     struct Waiting {
-        let url: URL
-        /// Nil: bigger than any package, so it wasn't read.
+        /// `<recording>.json`
+        let fileName: String
+        /// Nil: bigger than any package.
         let data: Data?
     }
 
-    /// The package files. One that can't be read now is left out and stays for the next time.
+    /// The packages. One that can't be read now is left out and stays for the next time.
     func waiting() -> [Waiting] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-        let files = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: Array(keys))) ?? []
-        return files.filter { $0.pathExtension == "json" }.compactMap { url in
-            guard let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true else { return nil }
-            if (v.fileSize ?? 0) > MarginLink.maxBytes { return Waiting(url: url, data: nil) }
-            return (try? Data(contentsOf: url)).map { Waiting(url: url, data: $0) }
+        var found: CFTypeRef?
+        let query = all.merging([kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]) { $1 }
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return [] }
+        return (found as? [[CFString: Any]] ?? []).compactMap { attributes in
+            guard let name = attributes[kSecAttrAccount] as? String, name.hasPrefix(Self.inbox), name.hasSuffix(".json"),
+                  let data = read(name) else { return nil }
+            return Waiting(fileName: String(name.dropFirst(Self.inbox.count)), data: data.count > MarginLink.maxBytes ? nil : data)
         }
     }
 
     /// Deletes a package CueDeck is done with, unless Margin has replaced it since it was read.
     func remove(_ w: Waiting) {
-        if let data = w.data, (try? Data(contentsOf: w.url)) != data { return }
-        try? FileManager.default.removeItem(at: w.url)
+        let name = Self.inbox + w.fileName
+        if let data = w.data, read(name) != data { return }
+        SecItemDelete(item(name) as CFDictionary)
     }
 
-    var hasStatus: Bool { FileManager.default.fileExists(atPath: status.path) }
+    var hasStatus: Bool { read(Self.status) != nil }
 
     func write(status data: Data) {
-        try? FileManager.default.createDirectory(at: status.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: status, options: .atomic)
+        if SecItemUpdate(item(Self.status) as CFDictionary, [kSecValueData: data] as CFDictionary) == errSecItemNotFound {
+            let new = item(Self.status).merging([kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
+            SecItemAdd(new as CFDictionary, nil)
+        }
     }
 }

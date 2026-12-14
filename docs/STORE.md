@@ -62,7 +62,7 @@ Everything to paste is below. The pictures are in `store/`.
 
 TestFlight gives people a link that installs the app; no Xcode and no 7-day limit.
 
-1. **Register the app's id, once:** run `ios/scripts/testflight.sh --check`, then look for `io.github.dynnx.cuedeck` under [Identifiers](https://developer.apple.com/account/resources/identifiers/list). If it isn't there, add it (App IDs → App, explicit) with one capability, **App Groups**, and the group `group.<your team id>.study`, which the app shares with Margin ([MARGIN.md](MARGIN.md)). The same group must be on Margin's id.
+1. **Register the app's id, once:** run `ios/scripts/testflight.sh --check`, then look for `io.github.dynnx.cuedeck` under [Identifiers](https://developer.apple.com/account/resources/identifiers/list). If it isn't there, add it (App IDs → App, explicit). It needs no extra capabilities.
 2. **Create the app, once:** [App Store Connect](https://appstoreconnect.apple.com/apps) → **+** → **New App**: iOS, name *CueDeck: Flashcards* (a name must be free on the App Store), English, that bundle id, SKU `cuedeck`.
 3. **Upload:** `ios/scripts/testflight.sh`. It builds, checks and uploads in one command.
 4. **Make the link:** TestFlight → make an internal group first, then **External Testing +** → add the build. Fill in the beta description and review contact, submit, and after Apple approves that first build press **Create Public Link**.

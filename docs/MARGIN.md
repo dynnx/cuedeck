@@ -6,10 +6,12 @@ Margin shows which cards are due and which keep slipping.
 
 This file is the contract between the apps (version 1), and this copy is the canonical one; Margin has
 a copy in `docs/CUEDECK.md`. CueDeck's side is `ios/Core/Sources/CueDeckCore/MarginLink.swift` (the
-rules, with tests), `ios/App/MarginShare.swift` (the folder) and `takeFromMargin` in `AppModel.swift`.
+rules, with tests), `ios/App/MarginShare.swift` (the shared keychain group) and `takeFromMargin` in `AppModel.swift`.
 The two JSON examples below are fixtures of CueDeck's tests (`margin-package.json`, `margin-status.json`).
 
-- An **App Group folder** carries data both ways. Each file has one writer.
+- A **shared keychain group** carries data both ways, as named items. Each item has one writer. Below, an
+  item is called a file and its account name is the path. A keychain group works with any provisioning
+  profile; an App Group would first have to be registered with Apple.
 - **URLs** only navigate. They never carry cards: any web page can open a URL.
 - From CueDeck on, a deck travels to Chrome and other iPhones through the normal sync
   ([SYNC.md](SYNC.md)). An import only ever writes ids that start with `ios-margin-`.
@@ -19,12 +21,13 @@ The two JSON examples below are fixtures of CueDeck's tests (`margin-package.jso
 ## 1. Location and rules
 
 ```
-<group container>/StudyLink/to-cuedeck/<recording-uuid>.json   written by Margin, deleted by CueDeck once saved
-<group container>/StudyLink/from-cuedeck/status.json           written by CueDeck, read by Margin
+to-cuedeck/<recording-uuid>.json   written by Margin, deleted by CueDeck once saved
+from-cuedeck/status.json           written by CueDeck, read by Margin
 ```
 
-- Info.plist key `SharedGroup` = `group.$(DEVELOPMENT_TEAM).study`, the same string as the entitlement.
-- Write with `Data.write(options: .atomic)` and create folders as needed. Use no file coordinator and no locks.
+- Generic passwords with service `StudyLink`, in the access group named by the Info.plist key `SharedGroup` =
+  `$(DEVELOPMENT_TEAM).dynnx.study`. The same string is in `keychain-access-groups`, after the app's own group.
+- Accessible after the first unlock, this device only. Update an item if it exists, else add it. No locks.
 - UUIDs are lowercase. Times are milliseconds since 1970, as JSON numbers. `t` is seconds in the audio.
 - Readers ignore unknown fields. `version` rises only for a breaking change.
 - If `version` is higher than the reader knows, CueDeck leaves the file in place and Margin ignores the status.
@@ -168,7 +171,7 @@ How CueDeck reads the cases the tables don't settle. None of them asks anything 
 a package must stay under the size limit.
 
 - 1 MB is 1,048,576 bytes. The file is `<recording>.json`, with `recording` in lowercase. Only
-  `.json` files are looked at; anything else in the folder is neither read nor deleted.
+  `.json` files are looked at; anything else in the group is neither read nor deleted.
 - Text is trimmed. A field that isn't text counts as empty. `exam.said` is cut to 600 characters, and
   an `exam` without a real day is left out without failing the file.
 - `sent` more than a day ahead counts as now, as every stamp in [SYNC.md](SYNC.md) does; otherwise no
@@ -185,8 +188,9 @@ a package must stay under the size limit.
 
 ## Building
 
-The group is `group.$(DEVELOPMENT_TEAM).study`, so a build signed by another team gets its own, and both
-apps have to be signed by the same team. Without an App Group, containerURL is nil and the link is off.
+The group is `$(DEVELOPMENT_TEAM).dynnx.study`, so a build signed by another team gets its own, and both
+apps have to be signed by the same team. Without the group the keychain answers `errSecMissingEntitlement`
+and the link is off.
 
 The Simulator build in [LESSONS.md](LESSONS.md) (`CODE_SIGNING_ALLOWED=NO`) has no entitlements, so no
 group either. Sign only the app to test the link there:
@@ -196,5 +200,4 @@ xcodebuild -project ios/CueDeck.xcodeproj -scheme CueDeck -destination 'platform
   'CODE_SIGNING_ALLOWED=$(SIGN_$(TARGET_NAME):default=NO)' SIGN_CueDeck=YES build
 ```
 
-`xcrun simctl get_app_container <udid> io.github.dynnx.cuedeck groups` prints the folder. Launch with
-`-CueDeckNoSync YES` to stay off the gist.
+Launch with `-CueDeckNoSync YES` to stay off the gist.

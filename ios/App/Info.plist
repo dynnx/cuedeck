@@ -51,7 +51,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>SharedGroup</key>
-	<string>group.$(DEVELOPMENT_TEAM).study</string>
+	<string>$(DEVELOPMENT_TEAM).dynnx.study</string>
 	<key>UISupportsDocumentBrowser</key>
 	<false/>
 </dict>
