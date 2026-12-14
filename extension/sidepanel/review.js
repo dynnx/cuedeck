@@ -5,6 +5,7 @@ import { h, icon } from './ui.js';
 import { sanitizeHtml, stripHtml, fmtTime } from '../lib/util.js';
 import * as visuals from '../lib/visuals.js';
 import { renderMath } from '../lib/math.js';
+import { isMarginDeckId } from '../lib/phone-decks.js';
 
 const { renderVisual } = visuals;
 // visuals.cardVisual (1.3): the card's diagram, or an automatic graph of its function, or null
@@ -149,7 +150,7 @@ export function openReview(app, cards, { title = 'Review', onClose } = {}) {
       const ctx = (c.context || '').trim();
       if (ctx && design.context !== false) {
         card.append(h('figure', { class: 'rv-ctx' },
-          h('figcaption', { class: 'small muted' }, c.page != null ? 'From the document' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
+          h('figcaption', { class: 'small muted' }, c.page != null ? 'From the document' : isMarginDeckId(c.id) ? 'From the recording' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
           h('p', {}, ctx)));
       }
       if (c.t != null && app.source?.frameId != null) card.append(h('button', { class: 'link small rv-watch', onclick: () => app.seek(c.t) }, icon('play', 11), 'Watch this part ', h('span', { class: 'num' }, fmtTime(c.t))));

@@ -6,6 +6,7 @@
 // LaTeX turned into MathML (lib/math.js renderMath) as the very last step before innerHTML.
 import { sanitizeHtml, stripHtml, escapeHtml } from '../lib/util.js';
 import { renderCloze } from '../lib/studyqueue.js';
+import { isMarginDeckId } from '../lib/phone-decks.js';
 import { h, icon } from './dom.js';
 
 // Optional modules other parts of 1.3 add. The page works without them (math stays as written,
@@ -139,7 +140,7 @@ export function renderFace(sc, side, { deck, design = {}, hintOpen = false, onHi
   const ctx = String(c.context || '').trim();
   if (ctx && design.context !== false) {
     face.append(h('figure', { class: 'context' },
-      h('figcaption', {}, c.page != null ? `From the document · p. ${c.page}` : 'From the video'),
+      h('figcaption', {}, c.page != null ? `From the document · p. ${c.page}` : isMarginDeckId(c.id) ? 'From the recording' : 'From the video'),
       h('blockquote', { html: escapeHtml(ctx) })));
   }
   const link = momentURL(deck?.source, c.t);

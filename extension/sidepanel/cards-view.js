@@ -12,6 +12,7 @@ import * as prompts from '../lib/prompts.js';
 import { openReview, cardVisual } from './review.js';
 import { renderMath, hasMath } from '../lib/math.js';
 import { shownName } from '../lib/deck-name.js';
+import { isMarginDeckId } from '../lib/phone-decks.js';
 import { askRename } from './rename.js';
 import { openImport } from './import-view.js';
 
@@ -704,7 +705,7 @@ function contextNode(app, c, redraw) {
   } }, 'More') : null;
   return h('figure', { class: 'ctx' },
     h('figcaption', { class: 'ctx-head' },
-      h('span', {}, c.page != null && c.t == null ? 'From the document' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
+      h('span', {}, c.page != null && c.t == null ? 'From the document' : isMarginDeckId(c.id) ? 'From the recording' : 'From the video', c.t != null ? h('span', { class: 'num' }, ' · ' + fmtTime(c.t)) : c.page != null ? h('span', { class: 'num' }, ' · p. ' + c.page) : null),
       h('span', { class: 'grow' }),
       more,
       h('button', { class: 'icon-btn mini', title: 'Remove context', onclick: () => { c.context = ''; app.saveSetSoon(); redraw(); } }, icon('x', 11))),

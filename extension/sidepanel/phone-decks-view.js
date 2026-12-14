@@ -5,7 +5,7 @@ import { h, icon, menu, toast, errorText, download, confirmDialog } from './ui.j
 import { buildApkg } from '../lib/apkg.js';
 import { toAnkiTsv, toQuizletText, toKahootXlsx, toBlooketCsv, toGimkitCsv, safeFileName } from '../lib/exporters.js';
 import { toQuizItems, KAHOOT_LIMITS } from '../lib/quiz.js';
-import { PHONE_DECKS_KEY, deckToSet } from '../lib/phone-decks.js';
+import { PHONE_DECKS_KEY, deckToSet, isMarginDeckId } from '../lib/phone-decks.js';
 import { moveToLibrary, getSet } from '../lib/db.js';
 import { defaultDeckName } from '../lib/sync.js';
 
@@ -37,7 +37,7 @@ export function phoneSection(app, decks, q = '') {
 function phoneRow(app, d) {
   const n = d.cards?.length || 0;
   const when = d.updated ? new Date(d.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
-  const kind = d.source?.kind === 'pdf' ? 'PDF' : 'iPhone';
+  const kind = isMarginDeckId(d.id) ? 'Margin' : d.source?.kind === 'pdf' ? 'PDF' : 'iPhone';
   const open = (e) => phoneMenu(app, d, e.currentTarget);
   return h('div', { class: 'librow' },
     h('button', { class: 'lib-main', onclick: open, 'aria-haspopup': 'menu' },

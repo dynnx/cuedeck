@@ -10,6 +10,13 @@ export const MOVED_PREFIX = 'mv-';
 
 export const isPhoneDeckId = (id) => typeof id === 'string' && id.startsWith('ios-');
 
+/**
+ * Made from a recording in the Margin app (docs/MARGIN.md): the id of its deck, of the set it becomes
+ * after "Move to library", or of one of its cards. Only the id tells: `source.kind` doesn't survive a
+ * move, and a card doesn't carry its source.
+ */
+export const isMarginDeckId = (id) => typeof id === 'string' && /^(?:mv-)?ios-margin-/.test(id);
+
 /** The live phone decks of a sync file, newest first. */
 export function phoneDecksFrom(doc) {
   return Object.values(doc?.decks || {})
