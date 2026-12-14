@@ -441,8 +441,11 @@ test('working added afterwards: Chrome built-in AI has a per-section budget; ser
   // not after 20 s per card.
   let calls = 0;
   const stuck = { generate: ({ signal }) => { calls++; return new Promise((_, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))); } };
-  const t0 = Date.now();
-  const c = await addWorking(cards, { provider: stuck, builtin: true, system: 'S', budgetMs: 80 });
+  // A timer may fire a moment before the clock reaches its time: hold the clock just short of it.
+  const t0 = Date.now(), now = Date.now;
+  Date.now = () => Math.min(now(), t0 + 79);
+  let c;
+  try { c = await addWorking(cards, { provider: stuck, builtin: true, system: 'S', budgetMs: 80 }); } finally { Date.now = now; }
   assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
   assert.equal(calls, 1, 'no new call starts once the budget is spent');
   assert.deepEqual(c, cards);

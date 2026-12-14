@@ -437,6 +437,7 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
   if (!todo.length || !provider || signal?.aborted) return cards;
   const budget = budgetMs ?? (builtin ? WORKING_BUILTIN_BUDGET_MS : 0);
   const deadline = budget ? Date.now() + budget : Infinity;
+  let spent = false; // set by the timer too, which may fire a moment before the clock gets there
   const word = wordFor(doc);
   const done = new Map();
   const one = async (c) => {
@@ -446,7 +447,7 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
     const stop = () => ac.abort();
     signal?.addEventListener?.('abort', stop);
     const ms = Math.min(builtin ? WORKING_BUILTIN_MS : Infinity, left);
-    const timer = Number.isFinite(ms) ? setTimeout(stop, ms) : null;
+    const timer = Number.isFinite(ms) ? setTimeout(() => { spent = ms === left; stop(); }, ms) : null;
     try {
       const raw = await provider.generate({ system, user: word(rewritePrompt({ ...c, tLabel: doc ? String(c.page ?? '') : c.t != null ? fmtTime(c.t) : '' }, 'steps')), schema, signal: ac.signal });
       const r = parseCardsJson(raw).map((x) => normalizeCard(x, null, { doc })).filter(Boolean)[0];
@@ -474,7 +475,7 @@ export async function addWorking(cards, { provider, builtin = false, system, sch
   const lanes = builtin ? 1 : 3;
   const queue = [...todo];
   await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
-    while (queue.length && !signal?.aborted && Date.now() < deadline) await one(queue.shift());
+    while (queue.length && !signal?.aborted && !spent && Date.now() < deadline) await one(queue.shift());
   }));
   if (signal?.aborted) throw abortError();
   return cards.map((c) => done.get(c) || c);
