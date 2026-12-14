@@ -19,6 +19,8 @@ CueDeck has no account, no server of its own, no ads and no analytics. Its maker
 
 Your AI key goes only to the service it belongs to. Those services have their own privacy policies.
 
+**Margin on the same iPhone:** if you also use the Margin app, the two share a folder on that iPhone. CueDeck reads the cards you send from Margin there, and writes back those decks' names, test dates, and which of their cards are due or often missed. Nothing about your other decks goes in it, and the folder isn't sent anywhere.
+
 **Page access:** CueDeck looks at the pages you visit for one thing: subtitle files a video player loads, which it keeps in that page's memory until you ask for a transcript. It reads a page's text only when you make cards from it. It does not record what you visit.
 
 **Limited use:** CueDeck uses the data above only to make, study and sync your flashcards. It is never sold, never used for advertising or credit decisions, and no person reads it. The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.

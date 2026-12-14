@@ -57,6 +57,8 @@ The app studies your decks with the same FSRS scheduler as the Chrome study page
 
 **Editing on iPhone.** Long-press a card in the app to edit or delete it. Changes to decks made in Chrome are sent through the sync file and applied by Chrome on its next sync.
 
+**Margin.** [Margin](docs/MARGIN.md) is an iPhone app that records lectures and makes cards from them. With both apps on the same iPhone, **Send to CueDeck** in Margin makes the recording's cards a deck here, and sending again updates it: your edits, deleted cards and progress stay. The back of a card has **Hear it in Margin**, which plays the recording from that moment. A test date heard in the lecture is offered on the deck's screen and set only if you tap it. Margin shows how many cards are due and which ones you keep missing. The decks sync to Chrome like any deck made on the phone. Both apps must be signed by the same team.
+
 **Renaming on iPhone.** Long-press a deck in the list (or tap the deck's title) and choose **Rename**. A deck made in Chrome gets the new name in Chrome on its next sync.
 
 **Pictures on iPhone.** When the app reads scanned or photographed pages, it also finds the diagrams, graphs and pictures on them. A card that asks about one ("What is labeled A?") shows it with the question; other cards show their picture with the answer. Before you save the cards you can put a picture from the pages on a card, or switch **Show with the question** off. Picture questions made in Chrome look the same in the app.

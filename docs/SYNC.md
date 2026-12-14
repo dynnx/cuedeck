@@ -206,6 +206,11 @@ the one exception to "browsers own `decks`": the phone owns these entries, and o
   `page` is the PDF page the card comes from (1-based). Apps show it as plain text
   ("From Calculus I Lecture Notes, p. 12") where a video deck has its link; this applies to any deck
   whose `source.kind` is `"pdf"`, browser-made ones included.
+- **Decks from Margin** ([MARGIN.md](MARGIN.md)) are phone decks with the id `ios-margin-<recording>`, card
+  ids `<deckId>-f-<uuid>` or `<deckId>-q-<uuid>`, `source.channel` "Margin", `source.kind` "recording",
+  and one more key, `margin` (`{ v, sent, base, exam }`), which the iPhone needs to merge the next
+  version of the recording's cards. Every app carries `margin` along as it is. After **Move to
+  library** (`mv-ios-margin-…`) it is gone, and the phone doesn't import into that deck again.
 - The phone keeps its decks in its own storage too, so they work with no token. On sync it merges
   them with the `ios-` entries in the file (other iPhones' decks come in), per id the newer
   `updated` wins and on a tie the tombstone wins, then writes the file. Browser entries are left
@@ -240,7 +245,8 @@ text (`&lt;`, `&gt;`). Inside LaTeX (`\( \)`, `\[ \]`, `$$ $$`, `$ $`) a `<` is 
 `\(a<b\)` stays as written.
 `image` must be a data URL. Chrome never shows a deck's `diagram` markup (it draws `visual`
 itself); the iPhone keeps only the SVG elements and attributes `visuals.js` draws. The iPhone's
-card page loads nothing from the network and navigates nowhere but the card itself.
+card page loads nothing from the network and navigates nowhere but the card itself; a tap opens only an
+http(s) link, or the link the page makes to a card's moment in Margin ([MARGIN.md](MARGIN.md)).
 
 ## Limits
 
