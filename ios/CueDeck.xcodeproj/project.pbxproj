@@ -33,6 +33,7 @@
 		8A410687BE4DCC7B426B42A5 /* CardEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08D506EDE772F6A554D68F3E /* CardEditView.swift */; };
 		941B6BD1CB0DB22E562B2FAA /* GitHubSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */; };
 		9596E36611A5F1E1A1BCDCBC /* StudyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB9B1F039C947C0D15DCDB5 /* StudyView.swift */; };
+		9F9DFEA827AC02A1D9D892D3 /* MarginShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BB53E4B23F3E7C54D1037D /* MarginShare.swift */; };
 		A64E66222455729B4CC1BB62 /* PracticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A8D707C6EFA247B90ABB3F /* PracticeView.swift */; };
 		A9C20E10A8B4C1347DAAFC7F /* TestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04BB1F3032F2F858028F994D /* TestView.swift */; };
 		B25E9E5B672856E9EDA77239 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 58378E667B3D5C78447C2D22 /* Assets.xcassets */; };
@@ -104,10 +105,12 @@
 		4A429B1242BF0B02D41B45D2 /* MatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchView.swift; sourceTree = "<group>"; };
 		4F556C4865EC56454BF0B82A /* ImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportView.swift; sourceTree = "<group>"; };
 		53E9AE6B45B20E5F88DEECD6 /* GitHubSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSignInView.swift; sourceTree = "<group>"; };
+		541C030E0CAFF6E0BA723F45 /* CueDeck.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CueDeck.entitlements; sourceTree = "<group>"; };
 		58378E667B3D5C78447C2D22 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5D9D645CF076CC2F315A4EF7 /* PracticeParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeParts.swift; sourceTree = "<group>"; };
 		60A8D707C6EFA247B90ABB3F /* PracticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeView.swift; sourceTree = "<group>"; };
 		6195486E68C451E54A1BAF42 /* CueDeckExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueDeckExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		64BB53E4B23F3E7C54D1037D /* MarginShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarginShare.swift; sourceTree = "<group>"; };
 		7CE9850591FE970E6B44BCBD /* PDFReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReader.swift; sourceTree = "<group>"; };
 		7DA0DBC59C6D8701DF03E264 /* FlashcardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlashcardsView.swift; sourceTree = "<group>"; };
 		8B93ACE1F4627F71FF49EEF1 /* LessonMaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonMaker.swift; sourceTree = "<group>"; };
@@ -207,6 +210,7 @@
 				D385CD9B9BAB9A417BE1321A /* CardMaker.swift */,
 				F01DA859CBEB802580427997 /* CardWebView.swift */,
 				438F399B160BBCE35C91B72F /* Config.swift */,
+				541C030E0CAFF6E0BA723F45 /* CueDeck.entitlements */,
 				C496D67200B4E20FD6E4A7AE /* CueDeckApp.swift */,
 				447AC3DCD8708152C7BEB094 /* DeckListView.swift */,
 				41F53BBEE4F211465ADAFC5F /* DeckView.swift */,
@@ -215,6 +219,7 @@
 				4F556C4865EC56454BF0B82A /* ImportView.swift */,
 				3DF2D0591563D60545FB4CDB /* Info.plist */,
 				074086BD2BA90EAD352EE635 /* Keychain.swift */,
+				64BB53E4B23F3E7C54D1037D /* MarginShare.swift */,
 				7CE9850591FE970E6B44BCBD /* PDFReader.swift */,
 				CA82D62C5AF36DCEDB3DBF56 /* PrivacyInfo.xcprivacy */,
 				0710A93A639F8D99963E2EE5 /* Scratchpad.swift */,
@@ -404,6 +409,7 @@
 				82C8B988384B6480456188B5 /* LessonPlayer.swift in Sources */,
 				688E3A19748F078C4E34DD83 /* LessonStore.swift in Sources */,
 				89734CC7859A4AC1E90D6DEE /* LessonView.swift in Sources */,
+				9F9DFEA827AC02A1D9D892D3 /* MarginShare.swift in Sources */,
 				DAF9861A3C75FAE6288F65FC /* MatchView.swift in Sources */,
 				1BCA229C0BF2390418DE1765 /* NativeKokoro.swift in Sources */,
 				347481696A1CDB51AA31EA47 /* NaturalVoice.swift in Sources */,
@@ -466,7 +472,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 2VR5L58D7U;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -487,7 +493,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -550,7 +556,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 2VR5L58D7U;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -565,7 +571,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -581,6 +587,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/CueDeck.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -625,6 +632,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/CueDeck.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;

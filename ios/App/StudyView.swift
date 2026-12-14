@@ -32,7 +32,8 @@ struct StudyView: View {
                 if let card = current {
                     CardWebView(html: CardPage.html(card, side: revealed ? .back : .front,
                                                     deck: model.deck(card.deckId), design: model.design, hint: showHint,
-                                                    math: CardMath.transform, textScale: typeSize.cardTextScale),
+                                                    math: CardMath.transform, textScale: typeSize.cardTextScale,
+                                                    marginInstalled: model.marginInstalled),
                                 onLongPress: { cardActions = true })
                         .id(card.id)
                         .transition(.opacity)

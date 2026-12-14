@@ -11,7 +11,7 @@ struct PracticeCard: View {
 
     var body: some View {
         CardWebView(html: CardPage.html(item.displayCard, side: back ? .back : .front, deck: deck, design: model.design,
-                                        math: CardMath.transform, textScale: typeSize.cardTextScale))
+                                        math: CardMath.transform, textScale: typeSize.cardTextScale, marginInstalled: model.marginInstalled))
     }
 }
 

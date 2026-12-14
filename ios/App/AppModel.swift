@@ -33,6 +33,12 @@ final class AppModel {
     }
     /// A PDF handed to the app ("Open in CueDeck"), waiting for the import screen.
     var openedPDF: URL?
+    /// The deck to show (Margin's "open in CueDeck"), waiting for the deck list.
+    var openedDeck: String?
+    /// Whether cards can link to their recording: checked when the app comes to the front.
+    private(set) var marginInstalled = false
+    /// A recording whose deck was asked for before it was here; it opens if the sync brings it.
+    private var wantedRecording: String?
     /// Bumped once a minute so due counts move on their own.
     var tick = 0
 
@@ -46,6 +52,9 @@ final class AppModel {
     private var changes = 0
     /// A sync was asked for while one was running: run another when it ends.
     private var syncAgain = false
+    /// False when a file of ours is there but couldn't be read. Nothing is imported then: saving
+    /// would replace decks this launch doesn't know about.
+    private var filesRead = true
     private let defaults = UserDefaults.standard
     private let dir: URL
 
@@ -75,6 +84,10 @@ final class AppModel {
     private var editsURL: URL { dir.appendingPathComponent("pending-edits.json") }
 
     private func load() {
+        filesRead = [phoneURL, progressURL, docURL].allSatisfy { url in
+            !FileManager.default.fileExists(atPath: url.path)
+                || (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) is [String: Any]
+        }
         if let d = try? Data(contentsOf: phoneURL), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
             phoneDecks = o.compactMapValues { $0 as? [String: Any] }
         }
@@ -102,8 +115,11 @@ final class AppModel {
         if let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: progressURL, options: .atomic) }
     }
 
-    private func savePhoneDecks() {
-        if let d = try? JSONSerialization.data(withJSONObject: phoneDecks) { try? d.write(to: phoneURL, options: .atomic) }
+    /// Whether the decks are on disk now.
+    @discardableResult
+    private func savePhoneDecks() -> Bool {
+        guard let d = try? JSONSerialization.data(withJSONObject: phoneDecks) else { return false }
+        return (try? d.write(to: phoneURL, options: .atomic)) != nil
     }
 
     private func savePendingEdits() {
@@ -148,6 +164,74 @@ final class AppModel {
         apply(doc)
         changed()
         Task { await sync() }
+    }
+
+    // MARK: Margin (docs/MARGIN.md)
+
+    /// Takes in the decks Margin has sent; true if one changed. `synced`: a sync has just succeeded,
+    /// or there is none to wait for. With a token and no sync, only decks that are new here come in
+    /// (MarginLink.step), and none at all until the first sync: after a reinstall the gist has the
+    /// person's edits, and a fresh copy would replace them. Never syncs itself: `sync()` calls it.
+    @discardableResult
+    private func takeFromMargin(synced: Bool) -> Bool {
+        guard let share = MarginShare.shared, filesRead else { return false }
+        let current = synced || !hasToken
+        guard current || lastSync != nil else { return false }
+        let now = nowMs()
+        let studied = Set(reviews.filter { $0.value.state != .new }.map { String($0.key.prefix { $0 != "|" }) })
+        let before = phoneDecks
+        var done: [MarginShare.Waiting] = []
+        var imported = false
+        for w in share.waiting() {
+            let p: MarginLink.Package
+            do {
+                p = try MarginLink.read(w.data ?? Data(), fileName: w.url.lastPathComponent, now: now)
+            } catch MarginLink.ReadError.newerVersion {
+                continue
+            } catch {
+                share.remove(w)
+                continue
+            }
+            let id = MarginLink.deckId(p.recording)
+            let moved = MarginLink.deck(p.recording, in: decks).map { $0.id != id } ?? false
+            switch MarginLink.step(p, entry: phoneDecks[id], moved: moved, current: current, studied: studied, now: now) {
+            case .wait: continue
+            case .discard: break
+            case .save(let entry): phoneDecks[id] = entry; imported = true
+            }
+            done.append(w)
+        }
+        guard !done.isEmpty else { return false }
+        // Only a deck that is on disk may lose its package; otherwise all of it waits for next time.
+        guard savePhoneDecks() else { phoneDecks = before; return false }
+        done.forEach(share.remove)
+        if imported { apply(doc); changed() }
+        return imported
+    }
+
+    /// Tells Margin which of its cards are due and which keep slipping.
+    func publishToMargin() {
+        guard let share = MarginShare.shared, share.hasStatus || decks.contains(where: { MarginLink.recording(deckId: $0.id) != nil }) else { return }
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        if let data = MarginLink.status(decks: decks, reviews: reviews, exams: exams, app: app, now: nowMs()) { share.write(status: data) }
+    }
+
+    /// "dynnx-cuedeck://deck/<recording>": brings in what is waiting and shows that deck.
+    func openMarginDeck(_ recording: String) {
+        takeFromMargin(synced: false)
+        wantedRecording = recording
+        showWantedDeck()
+        Task { await sync() }
+    }
+
+    private func showWantedDeck() {
+        guard let r = wantedRecording, let deck = MarginLink.deck(r, in: decks) else { return }
+        wantedRecording = nil
+        openedDeck = deck.id
+    }
+
+    func checkForMargin() {
+        marginInstalled = URL(string: "dynnx-margin://recording").map(UIApplication.shared.canOpenURL) ?? false
     }
 
     // MARK: Renaming decks
@@ -315,7 +399,9 @@ final class AppModel {
         Keychain.token = t.isEmpty ? nil : t
         hasToken = !t.isEmpty
         gistId = nil
+        lastSync = nil // none with this token yet
         syncError = nil
+        saveProgress()
         if hasToken { await sync() }
     }
 
@@ -323,6 +409,7 @@ final class AppModel {
         Keychain.token = nil
         hasToken = false
         gistId = nil
+        lastSync = nil
         syncError = nil
         gistHasNoDecks = false
         saveProgress()
@@ -330,12 +417,25 @@ final class AppModel {
 
     func sync() async {
         guard !syncing else { syncAgain = true; return }
-        guard let token = Keychain.token else { syncError = nil; return }
+        let saved = Keychain.token
+        if saved == nil { syncError = nil }
         // Testing: `-CueDeckNoSync YES` at launch keeps a simulator off the real gist.
-        if defaults.bool(forKey: "CueDeckNoSync") { return }
+        guard let token = saved, !defaults.bool(forKey: "CueDeckNoSync") else {
+            takeFromMargin(synced: true)
+            showWantedDeck()
+            wantedRecording = nil
+            publishToMargin()
+            return
+        }
+        takeFromMargin(synced: false)
         syncing = true
         await syncOnce(token: token)
         syncing = false
+        // The decks are up to date now: what waited for that comes in, and goes out with another sync.
+        if syncError == nil, Keychain.token == token, takeFromMargin(synced: true) { syncAgain = true }
+        showWantedDeck()
+        if !syncAgain { wantedRecording = nil }
+        publishToMargin()
         // A deck or card changed while that sync was out: send it now rather than at the next launch.
         if syncAgain {
             syncAgain = false

@@ -105,7 +105,15 @@ struct DeckView: View {
                     teach: { c in teaching = LessonTarget(card: c.card, deckId: deck.id) })
         PracticeSection(deck: deck) { mode in practicing = PracticeTarget(deckId: deck.id, mode: mode) }
         Section("Progress") { ProgressRows(deck: deck) }
-        if deck.source.kind == "pdf" {
+        if MarginLink.recording(deckId: deck.id) != nil {
+            Section("Source") {
+                if model.marginInstalled, let url = MarginLink.recordingURL(deckId: deck.id, t: nil) {
+                    Link(destination: url) { recordingSource(deck) }
+                } else {
+                    recordingSource(deck)
+                }
+            }
+        } else if deck.source.kind == "pdf" {
             Section("Source") {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(deck.source.title.isEmpty ? "PDF" : deck.source.title).lineLimit(2)
@@ -143,6 +151,13 @@ struct DeckView: View {
         }
     }
 
+    private func recordingSource(_ deck: Deck) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(deck.source.title.isEmpty ? "Recording" : deck.source.title).lineLimit(2)
+            Text("Recorded in Margin").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     private func stat(_ label: String, _ n: Int, _ color: Color) -> some View {
         VStack(spacing: 2) {
             Text("\(n)").font(.title.weight(.semibold)).monospacedDigit().foregroundStyle(n > 0 ? color : .secondary)
@@ -175,6 +190,17 @@ private struct ExamSection: View {
             planned(ex, now: now)
         } else {
             Section {
+                if let heard, let day = Exam.midnight(heard.day).map({ Date(timeIntervalSince1970: $0 / 1000) }) {
+                    Button { model.setExam(deck.id, day: day) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Use \(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                                Text(heard.said.isEmpty ? "Heard in the recording." : "Heard in the recording: “\(heard.said)”")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "waveform") }
+                    }
+                }
                 Button { picking = true } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
@@ -187,6 +213,13 @@ private struct ExamSection: View {
             }
             .sheet(isPresented: $picking) { pickSheet }
         }
+    }
+
+    /// A test date heard in the recording, offered until the deck has had a date (a removed one
+    /// keeps an empty entry) or the day has passed. It could be misheard, so it is never set by itself.
+    private var heard: MarginLink.HeardExam? {
+        guard model.exams[deck.id] == nil, let h = deck.heard, Exam(day: h.day, updated: 0).isActive(now: nowMs()) else { return nil }
+        return h
     }
 
     @ViewBuilder private func planned(_ ex: Exam, now: Double) -> some View {
@@ -370,7 +403,7 @@ struct CardPreview: View {
     var body: some View {
         NavigationStack {
             CardWebView(html: CardPage.html(card, side: .back, deck: deck, design: model.design, math: CardMath.transform,
-                                            textScale: typeSize.cardTextScale))
+                                            textScale: typeSize.cardTextScale, marginInstalled: model.marginInstalled))
                 .background(Color(.systemBackground))
                 .navigationTitle("Card")
                 .navigationBarTitleDisplayMode(.inline)

@@ -16,8 +16,10 @@ struct CueDeckApp: App {
                 // "Open in CueDeck" from Files, Safari or Mail: the PDF arrives as a file URL.
                 .onOpenURL { url in
                     if url.isFileURL && url.pathExtension.lowercased() == "pdf" { model.openedPDF = url }
+                    // A tap in Margin: "dynnx-cuedeck://deck/<recording>".
+                    if let recording = MarginLink.deckLink(url) { model.openMarginDeck(recording) }
                 }
-                .onAppear { Appearance.apply(appearance); model.practiceStore = practice }
+                .onAppear { Appearance.apply(appearance); model.practiceStore = practice; model.checkForMargin() }
                 .onChange(of: appearance) { _, a in Appearance.apply(a) }
                 .task { model.practiceStore = practice; await model.sync() }
                 .task { await SelfTest.runIfAsked() }
@@ -34,7 +36,9 @@ struct CueDeckApp: App {
                 }
         }
         .onChange(of: phase) { _, p in
-            if p == .active { model.tick += 1; Appearance.apply(appearance); Task { await model.sync() } }
+            if p == .active { model.tick += 1; Appearance.apply(appearance); model.checkForMargin(); Task { await model.sync() } }
+            // Margin may be the next app on screen: give it today's numbers.
+            if p != .active { model.publishToMargin() }
             if p == .background { Task { await model.syncIfDirty() } }
         }
     }

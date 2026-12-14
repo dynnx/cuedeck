@@ -31,10 +31,27 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.dynnx.cuedeck</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dynnx-cuedeck</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>dynnx-margin</string>
+	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>SharedGroup</key>
+	<string>group.$(DEVELOPMENT_TEAM).study</string>
 	<key>UISupportsDocumentBrowser</key>
 	<false/>
 </dict>

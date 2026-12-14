@@ -21,8 +21,8 @@ packages:
     exactVersion: 0.29.1
 settings:
   base:
-    MARKETING_VERSION: "1.8.0"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "1.9.0"
+    CURRENT_PROJECT_VERSION: "8"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 2VR5L58D7U
@@ -56,12 +56,27 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSSupportsOpeningDocumentsInPlace: false
         UISupportsDocumentBrowser: false
+        # The folder shared with Margin (docs/MARGIN.md), named after the team that signs the app, so
+        # a build by someone else gets a group of their own. The same string is in the entitlements.
+        SharedGroup: group.$(DEVELOPMENT_TEAM).study
+        # dynnx-cuedeck://deck/<recording> opens a recording's deck; only versions with the link have it.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.dynnx.cuedeck
+            CFBundleURLSchemes:
+              - dynnx-cuedeck
+        LSApplicationQueriesSchemes:
+          - dynnx-margin
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF document
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - com.adobe.pdf
+    entitlements:
+      path: App/CueDeck.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(DEVELOPMENT_TEAM).study
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.dynnx.cuedeck

@@ -15,9 +15,11 @@ struct DeckListView: View {
     @State private var importInput: ImportInput?
     @State private var deleting: Deck?
     @State private var renaming: Deck?
+    /// The deck on screen, if any.
+    @State private var path: [String] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if model.decks.isEmpty {
                     emptyState
@@ -107,6 +109,15 @@ struct DeckListView: View {
                 guard let url else { return }
                 model.openedPDF = nil
                 importInput = .pdf(url)
+            }
+            .onChange(of: model.openedDeck, initial: true) { _, id in
+                guard let id else { return }
+                model.openedDeck = nil
+                // Already there: leave it as it was left, a study session included.
+                guard path != [id] else { return }
+                showSettings = false
+                studying = nil
+                path = [id]
             }
             .fullScreenCover(item: $studying) { t in
                 StudyView(deckIds: t.deckIds)
