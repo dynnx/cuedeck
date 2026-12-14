@@ -47,7 +47,8 @@ public enum Cloze {
 public enum CardPage {
     public enum Side { case front, back }
 
-    /// What the card web view does with a navigation: a tapped http(s) link opens in Safari;
+    /// What the card web view does with a navigation: a tapped http(s) link opens in Safari, and the
+    /// link to a card's moment in its recording opens Margin (no other address of Margin's does);
     /// the page itself (about:blank from loadHTMLString) loads; anything else (a meta refresh,
     /// a form, another scheme) is cancelled.
     public enum Navigation: Equatable { case load, openOutside(URL), cancel }
@@ -55,7 +56,7 @@ public enum CardPage {
     public static func navigation(to url: URL?, linkActivated: Bool) -> Navigation {
         let scheme = url?.scheme?.lowercased() ?? ""
         if linkActivated {
-            if let url, scheme == "http" || scheme == "https" { return .openOutside(url) }
+            if let url, scheme == "http" || scheme == "https" || MarginLink.isRecordingURL(url) { return .openOutside(url) }
             return .cancel
         }
         return scheme == "about" && url?.absoluteString.lowercased().hasPrefix("about:blank") == true ? .load : .cancel
@@ -66,8 +67,10 @@ public enum CardPage {
     /// LaTeX → MathML); the diagram, context and deck name never go through it.
     /// `textScale`: the reader's text size (Dynamic Type) relative to the default; every font size
     /// on the page is multiplied by it.
+    /// `marginInstalled`: a card from a recording links to its moment in Margin; without Margin the
+    /// page says where it is from.
     public static func html(_ sc: StudyCard, side: Side, deck: Deck?, design: Design, hint: Bool = false,
-                            math: ((String) -> String)? = nil, textScale: Double = 1) -> String {
+                            math: ((String) -> String)? = nil, textScale: Double = 1, marginInstalled: Bool = false) -> String {
         let c = sc.card
         let math = math ?? { $0 }
         let m = { math(CardHTML.sanitize($0)) }
@@ -111,10 +114,20 @@ public enum CardPage {
             let diagram = CardHTML.sanitizeDiagram(c.diagram)
             if !diagram.isEmpty { body += "<div class=\"diagram\">\(diagram)</div>" }
             if let img = c.image { body += "<div class=\"media\"><img src=\"\(esc(img))\" alt=\"Picture\"></div>" }
+            let deckId = deck?.id ?? sc.deckId
+            let recorded = MarginLink.recording(deckId: deckId) != nil
             if design.context && !c.context.isEmpty {
-                body += "<blockquote class=\"context\"><div class=\"label\">From the video</div>\(esc(c.context))</blockquote>"
+                body += "<blockquote class=\"context\"><div class=\"label\">From the \(recorded ? "recording" : "video")</div>\(esc(c.context))</blockquote>"
             }
-            if let deck, let from = sourceLine(deck.source, page: c.page) {
+            if recorded {
+                let t = MarginLink.time(c.t)
+                if marginInstalled, let t, let url = MarginLink.recordingURL(deckId: deckId, t: t) {
+                    body += "<a class=\"source\" href=\"\(esc(url.absoluteString))\">Hear it in Margin · \(clock(t))</a>"
+                } else if let deck {
+                    let title = deck.source.title.isEmpty ? "a recording" : deck.source.title
+                    body += "<div class=\"source from\">\(esc("From \(title)" + (t.map { " at " + clock($0) } ?? "")))</div>"
+                }
+            } else if let deck, let from = sourceLine(deck.source, page: c.page) {
                 body += "<div class=\"source from\">\(esc(from))</div>"
             } else if let deck, let link = momentURL(deck.source, t: c.t) {
                 let at = c.t.map { " at " + clock($0) } ?? ""

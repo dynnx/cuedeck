@@ -108,7 +108,7 @@ public enum CardEdits {
         }
         guard touched else { return deck }
         return Deck(id: deck.id, title: title, deckName: deck.deckName, source: deck.source, updated: deck.updated,
-                    cards: cards, origin: deck.origin)
+                    cards: cards, origin: deck.origin, heard: deck.heard)
     }
 }
 

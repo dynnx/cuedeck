@@ -1,0 +1,4 @@
+{ "format": "cuedeck-status", "version": 1, "app": "1.9.0", "written": 1797206500000,
+  "decks": { "6f1c2a52-8e0b-4b7e-9d1a-3c5f0e7a9b21": {
+      "state": "live", "title": "Cell Biology, Lecture 4", "exam": "2026-12-18",
+      "cards": { "f-0b9d7c1e-52f4-4a0e-8a53-1f2e3d4c5b6a": { "state": 2, "due": 1797300000000, "lapses": 3, "weak": true } } } } }

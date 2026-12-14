@@ -1,0 +1,14 @@
+{ "format": "margin-deck", "version": 1,
+  "recording": "6f1c2a52-8e0b-4b7e-9d1a-3c5f0e7a9b21",
+  "title": "Cell Biology, Lecture 4",
+  "sent": 1797206400000,
+  "cards": [
+    { "key": "f-0b9d7c1e-52f4-4a0e-8a53-1f2e3d4c5b6a",
+      "front": "What does ATP do?", "back": "Stores energy when a<b & c", "extra": "",
+      "context": "ATP is the molecule that stores energy.", "t": 222.5, "wrong": [] },
+    { "key": "q-7e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+      "front": "Where is the Krebs cycle?", "back": "In the matrix",
+      "extra": "The lecturer places it in the matrix.", "context": "", "t": null,
+      "wrong": ["In the nucleus", "In the cytoplasm", "Outside the cell"] }
+  ],
+  "exam": { "day": "2026-12-18", "said": "The exam is on Friday.", "t": 2530 } }

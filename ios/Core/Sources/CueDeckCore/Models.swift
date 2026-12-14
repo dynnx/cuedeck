@@ -53,7 +53,8 @@ public struct Source: Hashable, Sendable {
     public let url: String
     public let videoId: String
     public let channel: String
-    /// "pdf" for decks made from a PDF on the iPhone; "" for videos and web pages.
+    /// "pdf" for decks made from a PDF on the iPhone, "recording" for Margin's (MarginLink); "" for
+    /// videos and web pages.
     public let kind: String
 
     public init(title: String, url: String, videoId: String, channel: String, kind: String = "") {
@@ -70,10 +71,13 @@ public struct Deck: Identifiable, Hashable, Sendable {
     public let cards: [Card]
     /// "iphone" for decks made on the phone (id prefix `ios-`); "" for decks from a browser.
     public let origin: String
+    /// A test date heard in the recording a Margin deck comes from (`margin.exam`): an offer only.
+    public let heard: MarginLink.HeardExam?
 
-    public init(id: String, title: String, deckName: String, source: Source, updated: Double, cards: [Card], origin: String = "") {
+    public init(id: String, title: String, deckName: String, source: Source, updated: Double, cards: [Card], origin: String = "",
+                heard: MarginLink.HeardExam? = nil) {
         self.id = id; self.title = title; self.deckName = deckName; self.source = source; self.updated = updated
-        self.cards = cards; self.origin = origin
+        self.cards = cards; self.origin = origin; self.heard = heard
     }
 
     /// Made on this or another iPhone: the phone owns it and may delete it.
@@ -178,7 +182,8 @@ public extension Deck {
                   deckName: J.str(o["deck"]),
                   source: Source(title: J.str(src["title"]), url: J.str(src["url"]), videoId: J.str(src["videoId"]),
                                  channel: J.str(src["channel"]), kind: J.str(src["kind"])),
-                  updated: J.num(o["updated"]) ?? 0, cards: cards, origin: J.str(o["origin"]))
+                  updated: J.num(o["updated"]) ?? 0, cards: cards, origin: J.str(o["origin"]),
+                  heard: MarginLink.recording(deckId: id) == nil ? nil : MarginLink.HeardExam(json: (o["margin"] as? [String: Any])?["exam"]))
     }
 }
 
